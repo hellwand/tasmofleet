@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,13 @@ func moveConfirmed(t *testing.T, ctx context.Context, target string) context.Con
 	return ctx
 }
 
+// question is q without the record, which differs in every process; acceptrecord_test.go covers it.
+func question(q *UnprovenMoveError) UnprovenMoveError {
+	c := *q
+	c.Record = ""
+	return c
+}
+
 // lastAccept is the newest audit row of an accept.
 func (e *env) lastAccept(t *testing.T) model.AuditEvent {
 	t.Helper()
@@ -148,7 +156,7 @@ func TestAnAddressHTTPDoesNotProveIsAskedAboutAndNeverAppliedAlone(t *testing.T)
 					if !errors.As(err, &q) {
 						t.Fatalf("err = %v, want the question to the person", err)
 					}
-					if want := (UnprovenMoveError{Target: moveTarget, WebAuth: password != "", HTTP: c.want, MQTT: proven}); *q != want {
+					if want := (UnprovenMoveError{Target: moveTarget, WebAuth: password != "", HTTP: c.want, MQTT: proven}); question(q) != want {
 						t.Errorf("question = %+v, want %+v", *q, want)
 					}
 					if got := e.address(t, id); got != "172.31.13.31" {
@@ -261,7 +269,7 @@ func TestAnAnswerOverHTTPIsAProofOnlyWithoutAPassword(t *testing.T) {
 		e.ver.macs[moveNew] = moveMAC
 		_, err := e.mgr.AcceptVersion(bg, "admin", p.ID, p.Version)
 		var q *UnprovenMoveError
-		if !errors.As(err, &q) || *q != (UnprovenMoveError{Target: moveTarget, WebAuth: true, HTTP: HTTPMatched, MQTT: proven}) || e.address(t, id) != "172.31.13.31" {
+		if !errors.As(err, &q) || question(q) != (UnprovenMoveError{Target: moveTarget, WebAuth: true, HTTP: HTTPMatched, MQTT: proven}) || e.address(t, id) != "172.31.13.31" {
 			t.Errorf("with a password, proven over MQTT %v: err %v (%+v), at %s", proven, err, q, e.address(t, id))
 		}
 	}
@@ -296,7 +304,7 @@ func TestAnAnswerToAProvenQuestionDoesNotCoverAMoveWithoutTheProof(t *testing.T)
 			}
 			mq.err, e.ver.errs = errors.New("nothing heard"), map[string]error{moveNew: tasmota.ErrAuth}
 			q, err := accept(confirm(WithProofShown(bg)))
-			if want := (UnprovenMoveError{Target: moveTarget, WebAuth: password != "", HTTP: HTTPNeedsPassword}); q == nil || *q != want {
+			if want := (UnprovenMoveError{Target: moveTarget, WebAuth: password != "", HTTP: HTTPNeedsPassword}); q == nil || question(q) != want {
 				t.Fatalf("err = %v (%+v), want the question without the proof", err, q)
 			}
 			if got := e.address(t, id); got != "172.31.13.31" {
@@ -461,10 +469,11 @@ func TestWhatCountsAsAProofOverMQTT(t *testing.T) {
 // compare-and-set cannot see.
 func TestAProofForAnotherSnapshotOfTheDeviceIsStale(t *testing.T) {
 	for name, change := range map[string]func(*model.Device){
-		"another topic":    func(d *model.Device) { d.Topic = "lamp2" },
-		"another MAC":      func(d *model.Device) { d.MAC = moveEthMAC },
-		"another MAC list": func(d *model.Device) { d.MACs = []string{moveMAC} },
-		"another device":   func(d *model.Device) { d.ID++ },
+		"another topic":      func(d *model.Device) { d.Topic = "lamp2" },
+		"another full topic": func(d *model.Device) { d.FullTopic = "home/%topic%/%prefix%/" },
+		"another MAC":        func(d *model.Device) { d.MAC = moveEthMAC },
+		"another MAC list":   func(d *model.Device) { d.MACs = []string{moveMAC} },
+		"another device":     func(d *model.Device) { d.ID++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, id, p := moveEnv(t, "", &mqttAnswers{answer: proof(moveNew), change: change})
@@ -608,5 +617,90 @@ func TestAPasswordStoredDuringTheCheckIsStale(t *testing.T) {
 	}
 	if got := e.address(t, id); got != "172.31.13.31" {
 		t.Fatalf("the password of the device follows it to %s", got)
+	}
+}
+
+// Why (security check H1): discovery moved the device to an address that proved its MAC over HTTP. The proposal about
+// the older address is settled by that; left in the list, an open question about it would take the device away again.
+func TestAProvenMoveDropsTheDevicesOtherNewAddress(t *testing.T) {
+	for _, mq := range []*mqttAnswers{nil, {answer: proof(moveNew)}} {
+		e, id, p := moveEnv(t, "", mq)
+		other, err := e.inv.Create(bg, "t", model.Device{Name: "fan", Address: "172.31.13.32", MAC: "02:00:5e:d2:2c:77", Topic: "fan"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.mgr.handleMessage(bg, discoveryMsg("02005ED22C77", "172.31.13.41", "fan"))
+		e.mgr.handleMessage(bg, discoveryMsg("02005ED22C78", "172.31.13.42", "unknown"))
+		e.mgr.handleMessage(bg, discoveryMsg("02005ED22C79", "172.31.13.43", "lamp")) // another board claims the topic: a warning about this device
+		e.ver.macs["172.31.13.50"] = moveEthMAC                                       // its other interface, so the sighting does not replace the row of the first MAC
+		e.mgr.handleMessage(bg, discoveryMsg("02005ED22C15", "172.31.13.50", "lamp"))
+		if got := e.address(t, id); got != "172.31.13.50" {
+			t.Fatalf("the proven move: at %s", got)
+		}
+		for _, x := range mustProposals(t, e) {
+			if x.ID == p.ID {
+				t.Error("the proposal of the older address is still listed")
+			}
+		}
+		_, err = e.mgr.AcceptVersion(moveConfirmed(t, bg, moveTarget), "admin", p.ID, p.Version)
+		if got := e.address(t, id); got != "172.31.13.50" {
+			t.Fatalf("err %v: the answer to the old question moved the device from its proven address to %s", err, got)
+		}
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("err = %v, want ErrNotFound", err)
+		}
+		left := mustProposals(t, e)
+		if len(left) != 3 || !slices.ContainsFunc(left, func(x Proposal) bool { return x.ExistingID == id && x.Kind == KindConflict }) ||
+			!slices.ContainsFunc(left, func(x Proposal) bool { return x.ExistingID == other && x.Kind == KindAddressChange }) ||
+			!slices.ContainsFunc(left, func(x Proposal) bool { return x.Kind == KindNew }) {
+			t.Errorf("a proposal of another device, or the conflict, went with it: %+v", left)
+		}
+	}
+	// an ignored one stays ignored (D11): dropped, it would be back in the list with the next retained announcement
+	e, id, p := moveEnv(t, "", nil)
+	if err := e.mgr.Dismiss(bg, "admin", p.ID, p.Version); err != nil {
+		t.Fatal(err)
+	}
+	e.ver.macs["172.31.13.50"] = moveEthMAC
+	e.mgr.handleMessage(bg, discoveryMsg("02005ED22C15", "172.31.13.50", "lamp"))
+	ignored, err := e.mgr.Ignored(bg)
+	if err != nil || e.address(t, id) != "172.31.13.50" || len(ignored) != 1 || ignored[0].ID != p.ID {
+		t.Errorf("err %v, at %s, ignored %+v: want the ignored proposal kept", err, e.address(t, id), ignored)
+	}
+}
+
+// Why: binding a MAC to a record that had none is no move: the record stays at its hostname. Nothing is settled about
+// the address another MAC announced for it, so the admin must still see that.
+func TestBindingAMACMovesNothingAndKeepsTheNewAddress(t *testing.T) {
+	e, _ := resolverEnv(t, nil)
+	id, err := e.inv.Create(bg, "t", model.Device{Name: "lamp", Address: "lamp.lan", Topic: "lamp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mgr.handleMessage(bg, discoveryMsg("02005ED22C14", moveNew, "lamp")) // nobody proves it
+	before := mustProposals(t, e)
+	if len(before) != 1 || before[0].Kind != KindAddressChange || before[0].ExistingID != id {
+		t.Fatalf("proposals = %+v", before)
+	}
+	e.ver.macs["lamp.lan"] = moveEthMAC
+	e.mgr.handleMessage(bg, discoveryMsg("02005ED22C15", "172.31.13.31", "lamp"))
+	d, err := e.inv.Get(bg, id)
+	if err != nil || d.MAC != moveEthMAC || d.Address != "lamp.lan" {
+		t.Fatalf("err %v, %s at %s: not the case this test is about", err, d.MAC, d.Address)
+	}
+	if left := mustProposals(t, e); !slices.ContainsFunc(left, func(x Proposal) bool { return x.ID == before[0].ID }) {
+		t.Errorf("the proposal is gone: %+v", left)
+	}
+}
+
+// Why: only a move that happened settles the others. A sighting that changes nothing or needs a person leaves them.
+func TestASightingThatMovesNothingKeepsTheNewAddress(t *testing.T) {
+	e, id, p := moveEnv(t, "", nil)
+	e.mgr.handleMessage(bg, discoveryMsg("02005ED22C15", "172.31.13.31", "lamp")) // where it is stored
+	clear(e.mgr.last)                                                             // the next sighting is more than minMessageGap later
+	e.mgr.handleMessage(bg, discoveryMsg("02005ED22C15", "172.31.13.51", "lamp")) // proves nothing
+	left := mustProposals(t, e)
+	if len(left) != 2 || !slices.ContainsFunc(left, func(x Proposal) bool { return x.ID == p.ID && x.ExistingID == id }) {
+		t.Errorf("want it and the one of the second sighting: %+v", left)
 	}
 }

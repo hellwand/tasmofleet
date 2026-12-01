@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -209,7 +210,7 @@ func TestADeviceWithoutAPasswordMovesOnTheConfirmation(t *testing.T) {
 		t.Fatalf("status %d: no question", status)
 	}
 	token := confirmToken(t, body)
-	if status, _ := w.apply(t, p, "forged"); status != 409 || w.addr(t, id) != "10.0.0.60" {
+	if status, _ := w.apply(t, p, "forged"); status != 200 || w.addr(t, id) != "10.0.0.60" {
 		t.Fatalf("a forged token: status %d, address %s", status, w.addr(t, id))
 	}
 	if status, _ := w.apply(t, p, token); status != 303 || w.addr(t, id) != "10.0.0.61" {
@@ -255,20 +256,26 @@ func TestATokenCountsOnlyForTheKindOfDeviceItWasAskedFor(t *testing.T) {
 // Why: the part of the token before the target is compared as a whole. The target holds ":" itself (a port, IPv6), so a
 // token that is split there could be read as another proposal, version or kind.
 func TestAMoveTokenIsReadAsAWhole(t *testing.T) {
-	for _, target := range []string{"10.0.0.51:80", "2001:db8::1:80", "plain:10.0.0.51:80"} {
+	record := strings.Repeat("0a", 32)
+	for _, target := range []string{"10.0.0.51:80", "2001:db8::1:80", "plain:10.0.0.51:80", record + ":10.0.0.51:80"} {
 		for _, proof := range []string{confirmProven, confirmUnproven} {
-			if ctx, ok := confirmMove(context.Background(), movePrefix(2, "v2", confirmWithPassword, proof)+target, 2, "v2"); !ok || !inventory.UnverifiedMoveConfirmed(ctx, target) {
+			if ctx, ok := confirmMove(context.Background(), movePrefix(2, "v2", confirmWithPassword, proof)+record+":"+target, 2, "v2"); !ok || !inventory.UnverifiedMoveConfirmed(ctx, target) {
 				t.Errorf("the token of a device with a password (%s) did not confirm %q", proof, target)
 			}
-			ctx, ok := confirmMove(context.Background(), movePrefix(2, "v2", confirmPlain, proof)+target, 2, "v2")
+			ctx, ok := confirmMove(context.Background(), movePrefix(2, "v2", confirmPlain, proof)+record+":"+target, 2, "v2")
 			if !ok || inventory.UnverifiedMoveConfirmed(ctx, target) {
 				t.Errorf("the token of a device without a password (%s): ok %v, or it confirms inventory's question for %q", proof, ok, target)
 			}
 		}
 	}
-	for _, cmd := range []string{"", "accept:2:v2:10.0.0.51:80", "accept:2:v2:other:proven:10.0.0.51:80", "accept:2:v:plain:proven:10.0.0.51:80", "accept:22:v2:plain:proven:10.0.0.51:80",
-		"accept:2:v2:plain:10.0.0.51:80", "accept:2:v2:password:10.0.0.51:80", "accept:2:v2:plain:other:10.0.0.51:80", "accept:2:v2:plain:PROVEN:10.0.0.51:80", "accept:2:v2:proven:plain:10.0.0.51:80",
-		"edit:2:10.0.0.51:80", "xaccept:2:v2:plain:proven:10.0.0.51:80", "accept:2:v2:PLAIN:proven:10.0.0.51:80"} {
+	for _, cmd := range []string{"", "accept:2:v2:R:T", "accept:2:v2:other:proven:R:T", "accept:2:v:plain:proven:R:T", "accept:22:v2:plain:proven:R:T",
+		"accept:2:v2:plain:R:T", "accept:2:v2:password:R:T", "accept:2:v2:plain:other:R:T", "accept:2:v2:plain:Proven:R:T", "accept:2:v2:proven:plain:R:T",
+		"edit:2:T", "xaccept:2:v2:plain:proven:R:T", "accept:2:v2:Plain:proven:R:T",
+		// without the stored device it was asked about, whole, a token is no confirmation
+		"accept:2:v2:plain:proven:T", "accept:2:v2:password:unproven:T", "accept:2:v2:plain:proven::T", "accept:2:v2:password:proven::T", "accept:2:v2:plain:proven:R",
+		"accept:2:v2:plain:proven:" + record[:62] + ":T", "accept:2:v2:plain:proven:" + record[:63] + ":T", "accept:2:v2:password:proven:R0a:T",
+		"accept:2:v2:plain:proven:" + strings.Repeat("xy", 32) + ":T", "accept:2:v2:plain:proven: R:T"} {
+		cmd = strings.NewReplacer("R", record, "T", "10.0.0.51:80").Replace(cmd)
 		if ctx, ok := confirmMove(context.Background(), cmd, 2, "v2"); ok || ctx != context.Background() {
 			t.Errorf("%q counts as a confirmation of proposal 2 v2", cmd)
 		}
@@ -396,4 +403,237 @@ func TestANewAddressRowShowsWhenTheDeviceWasLastHeard(t *testing.T) {
 	if _, got := rows(""); !strings.Contains(got[1], "10.0.0.61") || !strings.Contains(got[1], ">6h ago</time>") {
 		t.Errorf("a device that was never heard: %s", got[1])
 	}
+}
+
+// changed stores the device after change, as another admin would with the edit form.
+func (w *whyEnv) changed(t *testing.T, id model.DeviceID, change func(*model.Device)) {
+	t.Helper()
+	d, err := w.inv.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(&d)
+	ctx := inventory.WithUnverifiedMoveConfirmed(t.Context(), inventory.MoveTarget(d.Address, d.Port))
+	if err := w.inv.Update(ctx, "other admin", d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const askedAgain = "Nothing was applied."
+
+// Why (security check H1): the question names a stored device, its topic, the address it leaves and the password that
+// goes along. An answer given after another admin changed one of them agreed to something else: the old answer moved a
+// device that was just set right by hand, and sent a password nobody was asked about. It asks again and moves nothing,
+// and the answer to that second question applies.
+func TestAnAnswerDoesNotCoverADeviceEditedSinceTheQuestion(t *testing.T) {
+	address := func(d *model.Device) { d.Address = "10.0.0.62" }
+	topic := func(d *model.Device) { d.Topic = "lamp2" }
+	name := func(d *model.Device) { d.Name = "lantern" }
+	for _, c := range []struct {
+		name, password string
+		change         func(*model.Device)
+	}{
+		{"address", "", address},
+		{"topic", "", topic},
+		{"name", "", name},
+		{"address", "secret", address},
+		{"topic", "secret", topic},
+		{"password", "secret", func(d *model.Device) { d.HTTPPassword = "replaced" }},
+		{"name", "secret", name},
+		// where the topic is asked: a proof heard under another pattern is another proof
+		{"full topic", "", func(d *model.Device) { d.FullTopic = "home/%topic%/%prefix%/" }},
+		{"user", "secret", func(d *model.Device) { d.HTTPUser = "root" }},
+		{"port", "", func(d *model.Device) { d.Port = 81 }},
+	} {
+		for _, proven := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s edited, password %v, proven over MQTT %v", c.name, c.password != "", proven), func(t *testing.T) {
+				w := newWhyEnv(t)
+				if at := netip.MustParseAddr("10.0.0.61"); proven {
+					w.net.onTopic.Store(&at)
+				}
+				id, p := w.moved(t, c.password)
+				_, body := w.apply(t, p, "")
+				token := confirmToken(t, body)
+				w.changed(t, id, c.change)
+				before := w.addr(t, id)
+				status, body := w.apply(t, p, token)
+				if got := w.addr(t, id); got != before || got == "10.0.0.61" {
+					t.Fatalf("the old answer moved the edited device from %s to %s", before, got)
+				}
+				if status != 200 || !strings.Contains(confirmFormOf(body, p), askedAgain) {
+					t.Fatalf("status %d: it must ask again and say so", status)
+				}
+				if status, _ := w.apply(t, p, confirmToken(t, body)); status != 303 || w.addr(t, id) != "10.0.0.61" {
+					t.Errorf("the answer to the second question: status %d, address %s", status, w.addr(t, id))
+				}
+			})
+		}
+	}
+}
+
+// confirmFormOf is the confirmation of proposal p on the Add page, "" without one.
+func confirmFormOf(body string, p discovery.Proposal) string {
+	_, after, ok := strings.Cut(body, `<form method="post" action="/tf/discovery/proposals/`+strconv.FormatInt(p.ID, 10)+`/accept">`)
+	if !ok {
+		return ""
+	}
+	form, _, _ := strings.Cut(after, "</form>")
+	return form
+}
+
+// Why (security check H1, no second admin needed): discovery moves a device without a password to an address that
+// proves its MAC over HTTP. The answer to the older question about another address must not overwrite the proven one.
+func TestAnAnswerDoesNotOverwriteAnAddressProvenSinceTheQuestion(t *testing.T) {
+	for _, proven := range []bool{false, true} {
+		w := newWhyEnv(t)
+		if at := netip.MustParseAddr("10.0.0.61"); proven {
+			w.net.onTopic.Store(&at)
+		}
+		id, p := w.moved(t, "")
+		_, body := w.apply(t, p, "")
+		w.net.mu.Lock()
+		w.net.macs["10.0.0.70"] = "02:00:5e:00:00:07"
+		w.net.mu.Unlock()
+		// what discovery does on a sighting; the proposal for .61 is still listed, as after another announcement of it
+		if _, _, err := w.inv.UpsertExisting(t.Context(), "discovery", id, model.Device{Name: "lamp", Address: "10.0.0.70", Port: 80, MAC: "02:00:5e:00:00:07"}); err != nil {
+			t.Fatal(err)
+		}
+		status, body := w.apply(t, p, confirmToken(t, body))
+		if got := w.addr(t, id); got != "10.0.0.70" {
+			t.Fatalf("proven over MQTT %v: the old answer moved the device from its proven address to %s", proven, got)
+		}
+		if status != 200 || !strings.Contains(confirmFormOf(body, p), askedAgain) {
+			t.Errorf("proven over MQTT %v: status %d, it must ask again", proven, status)
+		}
+	}
+}
+
+// Why: a question does not survive a restart (the token and the key are gone), nor its ten minutes. That is nobody's
+// mistake: the admin gets the question again with the reason instead of an error, and nothing moved on the way. An
+// unknown token is no confirmation, so a forged one gets no further than that either.
+func TestAnAnswerToALostQuestionAsksAgain(t *testing.T) {
+	for _, password := range []string{"", "secret"} {
+		w := newWhyEnv(t)
+		id, p := w.moved(t, password)
+		_, body := w.apply(t, p, "")
+		token := confirmToken(t, body)
+		e := w.restarted(t)
+		for _, posted := range []string{token, "forged"} {
+			status, body := e.apply(t, p, posted)
+			if got := e.addr(t, id); got != "10.0.0.60" {
+				t.Fatalf("token %q of before the restart moved the device to %s", posted, got)
+			}
+			if form := confirmFormOf(body, p); status != 200 || !strings.Contains(form, "The earlier question is no longer valid") || !strings.Contains(form, askedAgain) {
+				t.Fatalf("token %q: status %d, want the question again with the reason:\n%s", posted, status, form)
+			}
+			token = confirmToken(t, body)
+		}
+		if status, _ := e.apply(t, p, token); status != 303 || e.addr(t, id) != "10.0.0.61" {
+			t.Errorf("the new answer: status %d, address %s", status, e.addr(t, id))
+		}
+	}
+}
+
+// Why: the binding must not cost the normal case. Nothing changed between question and answer: the answer applies, and
+// the first question does not claim that there was an earlier one.
+func TestAnAnswerForTheUnchangedDeviceApplies(t *testing.T) {
+	for _, password := range []string{"", "secret"} {
+		for _, proof := range []string{"none", "MQTT", "HTTP", "both"} {
+			t.Run(fmt.Sprintf("password %v, proof %s", password != "", proof), func(t *testing.T) {
+				w := newWhyEnv(t)
+				if at := netip.MustParseAddr("10.0.0.61"); proof == "MQTT" || proof == "both" {
+					w.net.onTopic.Store(&at)
+				}
+				id, p := w.moved(t, password)
+				if proof == "HTTP" || proof == "both" {
+					w.net.mu.Lock()
+					w.net.macs["10.0.0.61"] = "02:00:5e:00:00:07"
+					w.net.mu.Unlock()
+				}
+				status, body := w.apply(t, p, "")
+				if password != "" || proof == "none" || proof == "MQTT" {
+					if status != 200 || w.addr(t, id) != "10.0.0.60" || strings.Contains(body, askedAgain) {
+						t.Fatalf("status %d, address %s: want the first question", status, w.addr(t, id))
+					}
+					status, _ = w.apply(t, p, confirmToken(t, body))
+				}
+				if status != 303 || w.addr(t, id) != "10.0.0.61" {
+					t.Errorf("status %d, address %s", status, w.addr(t, id))
+				}
+			})
+		}
+	}
+}
+
+// Why: the server holds the tokens of every question. One of another question, or of a new device's Add, says nothing
+// about this device: it is asked about, and not moved.
+func TestTheTokenOfAnotherQuestionConfirmsNothing(t *testing.T) {
+	e, fd := moveFixture(t)
+	fd.unproven = true
+	_, body := e.do(t, "POST", "/discovery/proposals/2/accept", "admin", url.Values{"version": {"v2"}})
+	token := confirmToken(t, body)
+	for _, p := range fd.props {
+		if p.ID != 4 {
+			continue
+		}
+		r, body := e.do(t, "POST", "/discovery/proposals/4/accept", "admin", url.Values{"version": {p.Version}, "token": {token}})
+		if r.StatusCode != 200 || !strings.Contains(body, "The earlier question is no longer valid") || len(fd.accepted)+len(fd.confirmed) != 0 {
+			t.Errorf("status %d, accepted %v, confirmed %v: want the question about this device", r.StatusCode, fd.accepted, fd.confirmed)
+		}
+	}
+	for _, posted := range []string{token, "forged"} { // a new device has no question: nothing to ask again
+		fd.unproven = false
+		if r, _ := e.do(t, "POST", "/discovery/proposals/1/accept", "admin", url.Values{"version": {"v1"}, "token": {posted}}); r.StatusCode != 409 || len(fd.accepted) != 0 {
+			t.Errorf("a new device with a token: status %d, accepted %v", r.StatusCode, fd.accepted)
+		}
+	}
+}
+
+// sessionGuard has login sessions, as the real one does.
+type sessionGuard struct{ fakeGuard }
+
+func (sessionGuard) SessionKey(r *http.Request) string { return r.Header.Get("X-Test-Session") }
+
+// Why: the answer belongs to the login session that was asked. Another admin who posts its token gets the question
+// themselves and moves nothing, and does not use it up. It counts once: after the device went back to where it was and
+// was announced again, proposal, version and stored device all fit, and only that is left to refuse it.
+func TestATokenBelongsToTheSessionThatWasAskedAndCountsOnce(t *testing.T) {
+	w := newWhyEnvWith(t, func(d *Deps) { d.Guard = sessionGuard{} })
+	id, p := w.moved(t, "")
+	stored, err := w.inv.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := w.st.GetProposal(t.Context(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(session, token string) (int, string) {
+		t.Helper()
+		r, body := w.do(t, "POST", "/discovery/proposals/"+strconv.FormatInt(p.ID, 10)+"/accept", "admin",
+			url.Values{"version": {p.Version}, "token": {token}}, "X-Test-Session", session)
+		return r.StatusCode, body
+	}
+	asksAgain := func(session, token string) {
+		t.Helper()
+		status, body := post(session, token)
+		if got := w.addr(t, id); got != "10.0.0.60" {
+			t.Fatalf("session %s moved the device to %s", session, got)
+		}
+		if status != 200 || !strings.Contains(confirmFormOf(body, p), "The earlier question is no longer valid") {
+			t.Fatalf("session %s: status %d, want the question again", session, status)
+		}
+	}
+	_, body := post("a", "")
+	token := confirmToken(t, body)
+	asksAgain("b", token)
+	if status, _ := post("a", token); status != 303 || w.addr(t, id) != "10.0.0.61" {
+		t.Fatalf("its own session: status %d, address %s", status, w.addr(t, id))
+	}
+	w.changed(t, id, func(d *model.Device) { *d = stored })
+	again, err := w.st.UpsertProposal(t.Context(), row, 0)
+	if err != nil || again.ID != p.ID {
+		t.Fatalf("err %v, number %d: not the case this test is about", err, again.ID)
+	}
+	asksAgain("a", token)
 }

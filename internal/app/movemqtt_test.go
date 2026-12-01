@@ -180,7 +180,7 @@ func TestADeviceReachableOnlyOverMQTTIsMovedOnConfirmationAfterItsProof(t *testi
 	if !errors.As(err, &q) {
 		t.Fatalf("Apply: %v, want the question to the person", err)
 	}
-	if want := (discovery.UnprovenMoveError{Target: inventory.MoveTarget(newHost, port), HTTP: discovery.HTTPNoConnection, MQTT: true}); *q != want {
+	if want := (discovery.UnprovenMoveError{Target: inventory.MoveTarget(newHost, port), HTTP: discovery.HTTPNoConnection, MQTT: true, Record: q.Record}); q.Record == "" || *q != want {
 		t.Fatalf("question = %+v, want %+v", *q, want)
 	}
 	if waited != 1 {
@@ -192,7 +192,7 @@ func TestADeviceReachableOnlyOverMQTTIsMovedOnConfirmationAfterItsProof(t *testi
 	if err := accept(inventory.WithUnverifiedMoveConfirmed(ctx, q.Target)); err == nil || stored() != "127.0.0.2" {
 		t.Fatalf("the confirmation for a device with a password counted for one without: %v", err)
 	}
-	if err := accept(discovery.WithMoveConfirmed(ctx, q.Target)); err != nil {
+	if err := accept(discovery.WithMoveConfirmed(discovery.WithRecordShown(ctx, q.Record), q.Target)); err != nil {
 		t.Fatalf("confirmed: %v", err)
 	}
 	if got := stored(); got != newHost {

@@ -100,6 +100,12 @@ func newWhyEnvWith(t *testing.T, mutate func(*Deps)) *whyEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return whyEnvOver(t, st, inv, rec, n, nets, mutate)
+}
+
+// whyEnvOver is the manager and the pages over a store.
+func whyEnvOver(t *testing.T, st *store.SQLite, inv *inventory.Manager, rec *fakeAudit, n *whyNet, nets []netip.Prefix, mutate func(*Deps)) *whyEnv {
+	t.Helper()
 	mgr, err := discovery.New(discovery.Options{Inventory: inv, Store: st, Audit: rec, Networks: nets, Verifier: n, MQTTVerifier: n, Asker: n})
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +122,12 @@ func newWhyEnvWith(t *testing.T, mutate func(*Deps)) *whyEnv {
 		}
 	})
 	return &whyEnv{env: e, st: st, inv: inv, mgr: mgr, net: n}
+}
+
+// restarted is a new process over the same database: another manager and other pages.
+func (w *whyEnv) restarted(t *testing.T) *whyEnv {
+	t.Helper()
+	return whyEnvOver(t, w.st, w.inv, &fakeAudit{}, w.net, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}, nil)
 }
 
 // waitFor polls cond for at most 5 s (the manager works on its own goroutine).

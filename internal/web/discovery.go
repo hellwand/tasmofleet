@@ -3,6 +3,8 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -757,7 +759,7 @@ func (h *handler) shownProposal(r *http.Request, id int64) (shownProposal, bool)
 
 // moveConfirm is what an address change that HTTP does not prove asks the admin (discovery.UnprovenMoveError): Title and
 // Why say what was found, Risk and the target what an Apply means. The token is held on the server and tied to the
-// proposal, its version, the kind of device, whether the question showed a proof over MQTT, and the target.
+// proposal, its version, the kind of device, whether the question showed a proof over MQTT, the stored device, and the target.
 type moveConfirm struct {
 	unverifiedMove
 	Title, Why, Risk, Apply string
@@ -777,31 +779,57 @@ const (
 	confirmUnproven = "unproven"
 )
 
-// movePrefix is the part of the token before the target (which holds ":" itself, so it comes last and is never split).
+// movePrefix is the part of the token before the record of the stored device and the target (which holds ":" itself, so
+// it comes last and is never split).
 func movePrefix(id int64, version, kind, proof string) string {
 	return fmt.Sprintf("accept:%d:%s:%s:%s:", id, version, kind, proof)
 }
 
-// confirmMove marks ctx with the one confirmation the token's command cmd was given for, and with the proof its question
-// showed; false when it is not one for this proposal and version.
+// moveRecord splits what follows movePrefix into the record (discovery.UnprovenMoveError.Record: 64 hex digits, so it
+// holds no ":") and the target. A token without a whole record is none: it would not be bound to the stored device.
+func moveRecord(s string) (record, target string, ok bool) {
+	record, target, ok = strings.Cut(s, ":")
+	b, err := hex.DecodeString(record)
+	return record, target, ok && err == nil && len(b) == sha256.Size
+}
+
+// confirmMove marks ctx with the one confirmation the token's command cmd was given for, and with the proof and the stored
+// device its question showed; false when it is not one for this proposal and version.
 func confirmMove(ctx context.Context, cmd string, id int64, version string) (context.Context, bool) {
 	for _, proof := range []string{confirmProven, confirmUnproven} {
 		asked := ctx
 		if proof == confirmProven {
 			asked = discovery.WithProofShown(ctx)
 		}
-		if target, ok := strings.CutPrefix(cmd, movePrefix(id, version, confirmWithPassword, proof)); ok {
-			return inventory.WithUnverifiedMoveConfirmed(asked, target), true
-		}
-		if target, ok := strings.CutPrefix(cmd, movePrefix(id, version, confirmPlain, proof)); ok {
+		for _, kind := range []string{confirmWithPassword, confirmPlain} {
+			rest, ok := strings.CutPrefix(cmd, movePrefix(id, version, kind, proof))
+			if !ok {
+				continue
+			}
+			record, target, ok := moveRecord(rest)
+			if !ok {
+				return ctx, false
+			}
+			asked = discovery.WithRecordShown(asked, record)
+			if kind == confirmWithPassword {
+				return inventory.WithUnverifiedMoveConfirmed(asked, target), true
+			}
 			return discovery.WithMoveConfirmed(asked, target), true
 		}
 	}
 	return ctx, false
 }
 
-// moveQuestion is the confirmation for q, which the accept of p (name: the stored device's) asked for.
-func (h *handler) moveQuestion(r *http.Request, p discovery.Proposal, version, name string, q *discovery.UnprovenMoveError) *moveConfirm {
+// Why a question is asked again although an answer was posted. A restart forgets every question (the tokens are in
+// memory), so that is not the admin's mistake and no error.
+const (
+	moveAskedLost    = "The earlier question is no longer valid (it expired, or TasmoFleet was restarted). Nothing was applied. "
+	moveAskedChanged = "The stored device, or what TasmoFleet found, changed since you were asked. Nothing was applied. "
+)
+
+// moveQuestion is the confirmation for q, which the accept of p (name: the stored device's) asked for. again says why it
+// is asked once more, "" the first time.
+func (h *handler) moveQuestion(r *http.Request, p discovery.Proposal, version, name, again string, q *discovery.UnprovenMoveError) *moveConfirm {
 	addr := netaddr.Display(p.Device.Address, p.Device.Port, "http")
 	kind, proof := confirmPlain, confirmUnproven
 	c := &moveConfirm{Title: "Could not confirm the new address " + addr + ".", Apply: "Apply without proof",
@@ -816,11 +844,12 @@ func (h *handler) moveQuestion(r *http.Request, p discovery.Proposal, version, n
 		c.Title = "The new address " + addr + " may be another host."
 		c.Why = moveHTTPWhy(q.HTTP, name) + " There is no proof over MQTT."
 	}
+	c.Why = again + c.Why
 	if q.WebAuth {
 		kind, c.Risk = confirmWithPassword, "The stored web password of "+name+" will be sent to "
 	}
 	c.unverifiedMove = unverifiedMove{Target: q.Target, ProposalID: p.ID, Version: version, Name: name,
-		Token: h.cmds.put(h.d.Clock.Now(), h.bindingOf(r), movePrefix(p.ID, version, kind, proof)+q.Target, nil)}
+		Token: h.cmds.put(h.d.Clock.Now(), h.bindingOf(r), movePrefix(p.ID, version, kind, proof)+q.Record+":"+q.Target, nil)}
 	return c
 }
 
@@ -905,13 +934,18 @@ func (h *handler) discoveryAccept(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusConflict, "The form is out of date. Reload the page and try again.")
 		return
 	}
-	ctx := r.Context()
+	ctx, again := r.Context(), ""
 	if token := r.PostFormValue("token"); token != "" {
+		again = moveAskedChanged
 		pc, ok := h.cmds.take(h.d.Clock.Now(), token, h.bindingOf(r))
 		if ok {
 			ctx, ok = confirmMove(ctx, pc.cmd, id, version)
 		}
-		if !ok {
+		switch {
+		case ok:
+		case shown.P.Kind == discovery.KindAddressChange:
+			again = moveAskedLost // nothing is confirmed in ctx, so this is the first Apply again
+		default:
 			fail(http.StatusConflict, "The confirmation expired. Press \"Apply\" again.")
 			return
 		}
@@ -921,9 +955,7 @@ func (h *handler) discoveryAccept(w http.ResponseWriter, r *http.Request) {
 	}
 	devID, err := h.d.Discovery.AcceptVersion(ctx, actor(r), id, version)
 	var question *discovery.UnprovenMoveError
-	if um := (*inventory.UnverifiedMoveError)(nil); !errors.As(err, &question) && errors.As(err, &um) {
-		question = &discovery.UnprovenMoveError{Target: um.Target, WebAuth: true} // the inventory's own check asks (the device got a password meanwhile)
-	}
+	errors.As(err, &question)
 	if shown.P.Kind == discovery.KindAddressChange && err != nil {
 		p := h.discoveryData(r)
 		moved := model.Device{ID: shown.P.ExistingID, Name: nameOr(shown.P)}
@@ -931,7 +963,7 @@ func (h *handler) discoveryAccept(w http.ResponseWriter, r *http.Request) {
 			moved = d
 		}
 		if question != nil {
-			p.Unverified = h.moveQuestion(r, shown.P, version, moved.Name, question)
+			p.Unverified = h.moveQuestion(r, shown.P, version, moved.Name, again, question)
 			h.discoveryRender(w, r, http.StatusOK, p)
 			return
 		}

@@ -79,7 +79,7 @@ func (f *fakeDiscovery) AcceptVersion(ctx context.Context, actor string, id int6
 	if f.unproven {
 		const target = "10.0.0.51:80"
 		if !inventory.UnverifiedMoveConfirmed(ctx, target) {
-			return 0, &inventory.UnverifiedMoveError{Target: target}
+			return 0, &discovery.UnprovenMoveError{Target: target, WebAuth: true, Record: strings.Repeat("a1", 32)}
 		}
 		f.confirmed = append(f.confirmed, target)
 	}

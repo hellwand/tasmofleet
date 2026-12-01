@@ -2,6 +2,8 @@ package discovery
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -139,6 +141,8 @@ type Manager struct {
 	// cannot change between the check and the write of an Accept.
 	cmu sync.Mutex
 
+	recordKey []byte // keys recordOf; a new one per process, so no question survives a restart
+
 	qmu     sync.Mutex
 	pending map[string]mqttbus.Message
 	qbytes  int
@@ -204,8 +208,11 @@ func New(o Options) (*Manager, error) {
 	if o.Resolver == nil {
 		o.Resolver = net.DefaultResolver
 	}
+	key := make([]byte, sha256.Size)
+	_, _ = rand.Read(key) // crypto/rand.Read never returns an error (Go >= 1.24)
 	return &Manager{
-		o: o, clk: o.Clock, log: o.Logger,
+		recordKey: key,
+		o:         o, clk: o.Clock, log: o.Logger,
 		pending: map[string]mqttbus.Message{}, wake: make(chan struct{}, 1),
 		last: map[string]time.Time{}, refused: map[string]map[string]struct{}{}, scans: map[ScanID]*scan{},
 		topics: map[string]*topicState{}, reprobed: map[model.DeviceID]time.Time{}, askGrace: askGrace,
@@ -529,6 +536,9 @@ func (m *Manager) consider(ctx context.Context, c candidate) (string, error) {
 	_, _, err = m.o.Inventory.UpsertExisting(ctx, "discovery", rec.ID, in)
 	switch {
 	case err == nil:
+		if how == matchMAC { // only then the address above is another one
+			m.dropMoves(ctx, rec.ID)
+		}
 		return outMoved, nil
 	case errors.Is(err, inventory.ErrConflict):
 		m.log.Debug("discovery: claim dropped, the device changed meanwhile", "mac", c.mac, "via", c.via)
@@ -543,6 +553,25 @@ func (m *Manager) consider(ctx context.Context, c candidate) (string, error) {
 		return outConflict, m.propose(ctx, c, store.ProposalConflict, rec.ID, reason)
 	default:
 		return "", err
+	}
+}
+
+// dropMoves removes the open address-change proposals of a device that just moved to a proven address: they, and the
+// questions asked about them, are about where it was before. One that still holds is proposed again by the next
+// sighting. Ignored ones stay ignored (D11).
+func (m *Manager) dropMoves(ctx context.Context, id model.DeviceID) {
+	rows, err := m.o.Store.ListProposals(ctx)
+	if err != nil {
+		m.log.Warn("discovery: drop the proposals of a moved device", "device", id, "err", err)
+		return
+	}
+	for _, r := range rows {
+		if r.Kind != store.ProposalAddressChange || r.ExistingID != id {
+			continue
+		}
+		if err := m.o.Store.DeleteProposal(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			m.log.Warn("discovery: drop the proposal of a moved device", "id", r.ID, "err", err)
+		}
 	}
 }
 
@@ -878,7 +907,8 @@ func (m *Manager) acceptNew(ctx context.Context, actor string, row store.Proposa
 // address HTTP did not prove (#1338). Both are asked over MQTT
 // (provenOverMQTT), whatever HTTP said: the host that is checked must not decide
 // whether the device's topic can refuse. Its proof only changes what the admin
-// is asked, and the answer to a question that showed it covers no move without it.
+// is asked, and the answer to a question that showed it covers no move without it. An answer also covers only the
+// stored device as it was when the question was asked (recordOf).
 //
 // No confirmation overrides a refusal: another MAC at the address
 // (ErrOtherMAC), another device on the stored topic (ErrTopicShared), another
@@ -913,7 +943,7 @@ func (m *Manager) acceptMove(ctx context.Context, actor string, row store.Propos
 	if cerr := ctx.Err(); cerr != nil {
 		return 0, cerr // before anything err says: the end of the request looks like a timeout of the device
 	}
-	q := &UnprovenMoveError{Target: inventory.MoveTarget(row.Device.Address, port), WebAuth: cur.HasCredentials(), HTTP: httpCheck(err)}
+	q := &UnprovenMoveError{Target: inventory.MoveTarget(row.Device.Address, port), WebAuth: cur.HasCredentials(), HTTP: httpCheck(err), Record: m.recordOf(cur)}
 	switch {
 	case err == nil:
 		if got, err = inventory.NormaliseMAC(got); err != nil || got != row.Device.MAC {
@@ -943,6 +973,18 @@ func (m *Manager) acceptMove(ctx context.Context, actor string, row store.Propos
 	default:
 		return 0, err
 	}
+}
+
+// recordOf stands for everything about the stored device d that an answer to the question about its move depends on: what
+// the question names, where the device is, who it is, where its topic is asked and what goes to the new address. It is
+// keyed, because it leaves this package and covers the web password: without the key, nobody can guess one against it.
+func (m *Manager) recordOf(d model.Device) string {
+	h := hmac.New(sha256.New, m.recordKey)
+	fields := []string{fmt.Sprint(int64(d.ID)), d.Name, d.Address, fmt.Sprint(d.Port), d.MAC, d.Topic, d.FullTopic, d.HTTPUser, d.HTTPPassword}
+	for _, f := range append(fields, slices.Sorted(slices.Values(d.MACs))...) {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(f), f) // hash.Hash.Write never fails
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func notInNetworks(row store.ProposalRow) error {
@@ -986,7 +1028,7 @@ func (m *Manager) provenOverMQTT(ctx context.Context, cur model.Device, mac stri
 	case err != nil:
 		m.log.Debug("discovery: the new address could not be checked over MQTT", "device", cur.ID, "err", err)
 		return false, nil
-	case a.Asked.ID != cur.ID || a.Asked.Topic != cur.Topic || a.Asked.MAC != cur.MAC || !slices.Equal(a.Asked.MACs, cur.MACs):
+	case a.Asked.ID != cur.ID || a.Asked.Topic != cur.Topic || a.Asked.FullTopic != cur.FullTopic || a.Asked.MAC != cur.MAC || !slices.Equal(a.Asked.MACs, cur.MACs):
 		// UpdateIf sees a change that lasts, not one that was taken back while the topic was asked.
 		return false, fmt.Errorf("%w: the device changed meanwhile", ErrStale)
 	}

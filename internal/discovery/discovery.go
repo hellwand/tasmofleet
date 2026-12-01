@@ -19,6 +19,7 @@ package discovery
 
 import (
 	"context"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -82,13 +83,17 @@ const (
 //
 // The confirmation is bound to Target, and to the kind of device: with a password only
 // inventory.WithUnverifiedMoveConfirmed counts, without one only WithMoveConfirmed, never either. An answer to a
-// question that showed the proof over MQTT (WithProofShown) counts only while that proof still holds.
+// question that showed the proof over MQTT (WithProofShown) counts only while that proof still holds, and an answer to a
+// question about a device (WithRecordShown) only while the stored device is the one it was about.
 type UnprovenMoveError struct {
 	Target  string // address:port (inventory.MoveTarget)
 	WebAuth bool   // a stored web password goes there
 	HTTP    HTTPCheck
 	// MQTT: exactly one device answered on the stored topic, with the MAC of the proposal, and it reports the address.
 	MQTT bool
+	// Record stands for the stored device the question is about (Manager.recordOf): another value is another device
+	// record, or another process. It says nothing about what is stored.
+	Record string
 }
 
 func (e *UnprovenMoveError) Error() string { return e.Unwrap().Error() }
@@ -103,6 +108,9 @@ func (e *UnprovenMoveError) Unwrap() error {
 
 func (e *UnprovenMoveError) confirmed(ctx context.Context) bool {
 	if !e.MQTT && ctx.Value(proofShownKey{}) != nil {
+		return false
+	}
+	if shown, ok := ctx.Value(recordShownKey{}).(string); ok && !hmac.Equal([]byte(shown), []byte(e.Record)) {
 		return false
 	}
 	if e.WebAuth {
@@ -126,6 +134,15 @@ type proofShownKey struct{}
 // proved its MAC over MQTT, so the answer does not cover a move for which that proof is gone. It confirms nothing.
 func WithProofShown(ctx context.Context) context.Context {
 	return context.WithValue(ctx, proofShownKey{}, true)
+}
+
+type recordShownKey struct{}
+
+// WithRecordShown restricts the confirmation in ctx, of either kind: the question the admin answered was about the
+// stored device record stands for (UnprovenMoveError.Record), so the answer does not cover a device that was edited or
+// moved since. It confirms nothing.
+func WithRecordShown(ctx context.Context, record string) context.Context {
+	return context.WithValue(ctx, recordShownKey{}, record)
 }
 
 // MQTTVerifier asks a stored device for its MAC and addresses on its stored topic.
