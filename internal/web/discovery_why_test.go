@@ -41,6 +41,8 @@ type whyNet struct {
 	probes atomic.Int32
 	asks   atomic.Int32
 	pubs   atomic.Int32
+
+	onTopic atomic.Pointer[netip.Addr] // the address the device proves on its topic (#1338); nil: nothing is heard there
 }
 
 func (n *whyNet) VerifyMAC(_ context.Context, address string, _ int) (string, error) {
@@ -56,6 +58,14 @@ func (n *whyNet) VerifyMAC(_ context.Context, address string, _ int) (string, er
 func (n *whyNet) Do(context.Context, model.Device, string) (json.RawMessage, error) {
 	n.asks.Add(1)
 	return nil, errors.New("the lookup must not ask a device")
+}
+
+func (n *whyNet) VerifyMACOverMQTT(_ context.Context, d model.Device) (discovery.MQTTAnswer, error) {
+	ip := n.onTopic.Load()
+	if ip == nil {
+		return discovery.MQTTAnswer{}, errors.New("nothing heard")
+	}
+	return discovery.MQTTAnswer{Asked: d, MACs: []string{d.MAC}, Addrs: []netip.Addr{*ip}}, nil
 }
 
 func (n *whyNet) Subscribe([]mqttbus.Kind, func(mqttbus.Message)) func() { return func() {} }
@@ -90,7 +100,7 @@ func newWhyEnvWith(t *testing.T, mutate func(*Deps)) *whyEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := discovery.New(discovery.Options{Inventory: inv, Store: st, Audit: rec, Networks: nets, Verifier: n, Asker: n})
+	mgr, err := discovery.New(discovery.Options{Inventory: inv, Store: st, Audit: rec, Networks: nets, Verifier: n, MQTTVerifier: n, Asker: n})
 	if err != nil {
 		t.Fatal(err)
 	}

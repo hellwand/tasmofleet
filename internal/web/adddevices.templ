@@ -191,10 +191,13 @@ templ discBanners(p discView) {
 			<input type="hidden" name="csrf" value={ p.CSRF }/>
 			<input type="hidden" name="version" value={ p.Unverified.Version }/>
 			<input type="hidden" name="token" value={ p.Unverified.Token }/>
-			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Alert: true, Class: "add-confirm", Text: "Could not verify that ", Action: &ui.Btn{Label: "Update address anyway", Type: "submit"}}) {
-				<code>{ p.Unverified.Target }</code>{ " is the same device as " + p.Unverified.Name + " (MAC). The stored web password will be sent there, possibly to a different host. You can also " }<a href={ templ.SafeURL(p.Base + "/devices/new") }>go back</a>{ "." }
+			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Alert: true, Class: "add-confirm", Title: p.Unverified.Title, Text: p.Unverified.Why, Action: &ui.Btn{Label: p.Unverified.Apply, Type: "submit"}}) {
+				{ " " + p.Unverified.Risk }<code>{ p.Unverified.Target }</code>{ ", possibly to a different host. If you are not sure, use Ignore in its row or " }<a href={ templ.SafeURL(p.Base + "/devices/new") }>go back</a>{ "." }
 			}
 		</form>
+	}
+	if p.Refused != nil {
+		@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Alert: true, Title: p.Refused.Title, Text: p.Refused.Why, Action: &ui.Btn{Label: "Edit device", Href: p.Refused.EditHref}})
 	}
 }
 
@@ -545,7 +548,14 @@ templ moveCard(p discView, m moveRow) {
 			if m.Why != "" {
 				<span class="add-card-why">{ m.Why }</span>
 			}
-			<span class="add-card-src">{ m.Source } · last seen <time datetime={ m.Seen.UTC().Format("2006-01-02T15:04:05Z") }>{ m.LastText }</time></span>
+			<span class="add-card-src">
+				if m.FoundText != "" {
+					// the device was heard since the sighting the source belongs to: two moments, each with its own words
+					last seen <time datetime={ m.Seen.UTC().Format("2006-01-02T15:04:05Z") }>{ m.LastText }</time> · { m.Source } <time datetime={ m.Found.UTC().Format("2006-01-02T15:04:05Z") }>{ m.FoundText }</time>
+				} else {
+					{ m.Source } · last seen <time datetime={ m.Seen.UTC().Format("2006-01-02T15:04:05Z") }>{ m.LastText }</time>
+				}
+			</span>
 			if m.Ignored {
 				@moveActs(p, m, ui.Btn{Class: "add-card-btn"}, ui.Btn{Class: "add-card-btn"}, ui.Btn{Kind: "primary"})
 			} else {

@@ -391,7 +391,7 @@ func TestUpdateAddressOfCredentialedDeviceAsksAgainWhenMACIsUnproven(t *testing.
 	d.HTTPPassword = "pw"
 	e.inv.devs[2] = d
 	r, body := e.do(t, "POST", "/discovery/proposals/2/accept", "admin", url.Values{"version": {"v2"}})
-	if r.StatusCode != 200 || !strings.Contains(body, "Could not verify that") || !strings.Contains(body, "10.0.0.51:80") || len(fd.accepted) != 0 {
+	if r.StatusCode != 200 || !strings.Contains(body, "Could not confirm the new address 10.0.0.51.") || !strings.Contains(body, "The stored web password of attic will be sent to <code>10.0.0.51:80</code>") || len(fd.accepted) != 0 {
 		t.Fatalf("status %d accepted %v: %s", r.StatusCode, fd.accepted, body)
 	}
 	// Why (#1091, DS-009): the confirmation is one danger banner inside the form that posts it, with one action (the
@@ -402,7 +402,7 @@ func TestUpdateAddressOfCredentialedDeviceAsksAgainWhenMACIsUnproven(t *testing.
 		t.Fatalf("no confirmation form: %s", body)
 	}
 	form := body[i : i+j]
-	for _, want := range []string{`name="csrf"`, `name="version" value="v2"`, `name="token"`, `<div class="banner t-danger add-confirm" role="alert">`, `<button type="submit" class="banner-btn">Update address anyway</button>`, `<a href="/tf/devices/new">go back</a>`} {
+	for _, want := range []string{`name="csrf"`, `name="version" value="v2"`, `name="token"`, `<div class="banner t-danger add-confirm" role="alert">`, `<button type="submit" class="banner-btn">Apply without proof</button>`, `<a href="/tf/devices/new">go back</a>`} {
 		if !strings.Contains(form, want) {
 			t.Errorf("the confirmation lacks %q:\n%s", want, form)
 		}

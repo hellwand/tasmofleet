@@ -87,9 +87,10 @@ type discView struct {
 	LastAnnounce     time.Time
 	LastAnnounceText string // the moment as a day stamp: an announcement can be days old
 	Error            string
-	// Unverified is the stronger confirmation for "Apply" when the new address could not
-	// prove the device's MAC.
-	Unverified *unverifiedMove
+	// Unverified is the confirmation "Apply" asks for when HTTP does not prove the new address, or a web password
+	// would go there. Refused is the answer to an Apply that no confirmation can overrule.
+	Unverified *moveConfirm
+	Refused    *moveRefused
 	// Unident are the topics MQTT saw that are no proposal yet, with the reason.
 	Unident []moveRow
 	// Why is the answer of the lookup (#713), nil without ?why=; WhyQuery is the text in its field.
@@ -141,15 +142,18 @@ type propRow struct {
 // moveRow is a known device that announced itself at a new address (or a conflict): a row of the
 // Discovered table. The same type carries the topics MQTT saw but could not identify (Unident).
 type moveRow struct {
-	ID       int64
-	Version  string
-	Name     string
-	Href     string // the stored device
-	Seen     time.Time
-	SeenText string // "4 min ago · MQTT discovery" (the unidentified topics)
-	Source   string // "MQTT discovery", "Network scan": the Source column of the table
-	LastText string // "4 min ago": the Last seen column
-	Old, New string
+	ID      int64
+	Version string
+	Name    string
+	Href    string // the stored device
+	// Seen is the moment the row shows as "last seen": when the device was last heard for a New address, the sighting
+	// for the others. Found is the sighting, which Source belongs to.
+	Seen, Found time.Time
+	SeenText    string // "4 min ago · online" (the unidentified topics)
+	Source      string // "MQTT discovery", "Network scan": the Source column of the table
+	LastText    string // "4 min ago": the Last seen column
+	FoundText   string // "6 h ago", where the sighting is not what Seen shows
+	Old, New    string
 	// Why is the row's own exception (a stored hostname or password, a refusal). What holds for every
 	// row of its kind is said once above the table (discView.Help).
 	Why      string
@@ -161,7 +165,7 @@ type moveRow struct {
 // The sentences above the Discovered table, one per kind of row that is listed (not ignored). A row
 // repeats none of them.
 const (
-	moveHelp     = "Known devices marked New address announced themselves at a new IP and can’t be moved automatically. The new address must answer with the device’s MAC before TasmoFleet uses it."
+	moveHelp     = "Known devices marked New address announced themselves at a new IP and can’t be moved automatically. The new address must answer with the device’s MAC, or you confirm it, before TasmoFleet uses it."
 	conflictHelp = "A Conflict means another device claims the address or MQTT topic of a known device. Nothing is changed until you resolve it in the inventory (edit or delete the stored device), then ignore it."
 )
 
@@ -298,6 +302,7 @@ func (h *handler) discoveryData(r *http.Request) discView {
 		v.Rows = kept
 	}
 	sortRows(v.Rows, v.Sort, v.Dir)
+	sortMoves(v.Moves, v.Sort, v.Dir)
 	return v
 }
 
@@ -313,14 +318,17 @@ func (v *discView) addMove(m moveRow) {
 // moveRowOf is the row of an address change or a conflict; an ignored one can only be restored.
 func (h *handler) moveRowOf(ctx context.Context, base string, now time.Time, p discovery.Proposal, ignored bool) moveRow {
 	src := viaText(p.Via)
-	m := moveRow{ID: p.ID, Version: p.Version, Name: p.Device.Name, Seen: p.SeenAt, Ignored: ignored, Conflict: p.Kind == discovery.KindConflict,
-		SeenText: agoWords(now, p.SeenAt) + " · " + src, Source: strings.ToUpper(src[:1]) + src[1:], LastText: agoWords(now, p.SeenAt), New: netaddr.Display(p.Device.Address, p.Device.Port, "http"),
+	m := moveRow{ID: p.ID, Version: p.Version, Name: p.Device.Name, Seen: p.SeenAt, Found: p.SeenAt, Ignored: ignored, Conflict: p.Kind == discovery.KindConflict,
+		Source: strings.ToUpper(src[:1]) + src[1:], New: netaddr.Display(p.Device.Address, p.Device.Port, "http"),
 		CanApply: p.Kind == discovery.KindAddressChange && !ignored}
 	if p.ExistingID != 0 {
 		if d, err := h.d.Inventory.Get(ctx, p.ExistingID); err == nil {
 			m.Name, m.Href, m.Old = d.Name, base+"/devices/"+strconv.FormatInt(int64(d.ID), 10), netaddr.Display(d.Address, d.Port, "http")
 			m.Why = moveWhy(p, d)
 			if p.Kind == discovery.KindAddressChange {
+				if seen := lastContact(d, h.d.Health.Get(d.ID)); !seen.IsZero() {
+					m.Seen, m.FoundText = seen, agoWords(now, p.SeenAt)
+				}
 				if merr := discovery.MoveRefusal(d); merr != nil {
 					m.CanApply = false
 					m.Why = capitalize(strings.TrimPrefix(merr.Error(), discovery.ErrNotAcceptable.Error()+": ")) + ". Change it in the device edit form, then ignore this."
@@ -331,6 +339,7 @@ func (h *handler) moveRowOf(ctx context.Context, base string, now time.Time, p d
 	if p.Kind == discovery.KindConflict {
 		m.Why = "" // conflictHelp says it once above the table
 	}
+	m.LastText = agoWords(now, m.Seen)
 	return m
 }
 
@@ -492,6 +501,21 @@ func sortRows(rows []propRow, key, dir string) {
 			return c < 0
 		}
 		return a.ID < b.ID
+	})
+}
+
+// sortMoves orders the New address rows by the moment they show: the latest first, unless the table is sorted by Last
+// seen the other way. The ignored ones stay after the open ones, as in sortRows.
+func sortMoves(rows []moveRow, key, dir string) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.Ignored != b.Ignored {
+			return !a.Ignored
+		}
+		if key == "last" && dir == "asc" {
+			a, b = b, a
+		}
+		return a.Seen.After(b.Seen)
 	})
 }
 
@@ -731,6 +755,125 @@ func (h *handler) shownProposal(r *http.Request, id int64) (shownProposal, bool)
 	return sp, true
 }
 
+// moveConfirm is what an address change that HTTP does not prove asks the admin (discovery.UnprovenMoveError): Title and
+// Why say what was found, Risk and the target what an Apply means. The token is held on the server and tied to the
+// proposal, its version, the kind of device, whether the question showed a proof over MQTT, and the target.
+type moveConfirm struct {
+	unverifiedMove
+	Title, Why, Risk, Apply string
+}
+
+// The kinds of device a confirmation of an address change is for: which of the two confirmations (inventory's or
+// discovery's) it sets is fixed in the token when it is asked, never read from the form or from the device again.
+const (
+	confirmWithPassword = "password"
+	confirmPlain        = "plain"
+)
+
+// What the question showed: an answer to the one that showed the proof over MQTT does not cover a move without it; an
+// answer to the other covers both.
+const (
+	confirmProven   = "proven"
+	confirmUnproven = "unproven"
+)
+
+// movePrefix is the part of the token before the target (which holds ":" itself, so it comes last and is never split).
+func movePrefix(id int64, version, kind, proof string) string {
+	return fmt.Sprintf("accept:%d:%s:%s:%s:", id, version, kind, proof)
+}
+
+// confirmMove marks ctx with the one confirmation the token's command cmd was given for, and with the proof its question
+// showed; false when it is not one for this proposal and version.
+func confirmMove(ctx context.Context, cmd string, id int64, version string) (context.Context, bool) {
+	for _, proof := range []string{confirmProven, confirmUnproven} {
+		asked := ctx
+		if proof == confirmProven {
+			asked = discovery.WithProofShown(ctx)
+		}
+		if target, ok := strings.CutPrefix(cmd, movePrefix(id, version, confirmWithPassword, proof)); ok {
+			return inventory.WithUnverifiedMoveConfirmed(asked, target), true
+		}
+		if target, ok := strings.CutPrefix(cmd, movePrefix(id, version, confirmPlain, proof)); ok {
+			return discovery.WithMoveConfirmed(asked, target), true
+		}
+	}
+	return ctx, false
+}
+
+// moveQuestion is the confirmation for q, which the accept of p (name: the stored device's) asked for.
+func (h *handler) moveQuestion(r *http.Request, p discovery.Proposal, version, name string, q *discovery.UnprovenMoveError) *moveConfirm {
+	addr := netaddr.Display(p.Device.Address, p.Device.Port, "http")
+	kind, proof := confirmPlain, confirmUnproven
+	c := &moveConfirm{Title: "Could not confirm the new address " + addr + ".", Apply: "Apply without proof",
+		Why:  moveHTTPWhy(q.HTTP, name) + " There is no proof over MQTT either.",
+		Risk: "Settings and passwords that TasmoFleet writes over HTTP to " + name + " later go to "}
+	switch {
+	case q.MQTT:
+		proof = confirmProven
+		c.Title, c.Apply = "Apply the new address "+addr+" to "+name+"?", "Apply"
+		c.Why = name + " proved its MAC over MQTT and reports this address. " + moveHTTPWhy(q.HTTP, name)
+	case q.HTTP == discovery.HTTPMatched: // a device with a web password cannot give this answer: a sign of another host
+		c.Title = "The new address " + addr + " may be another host."
+		c.Why = moveHTTPWhy(q.HTTP, name) + " There is no proof over MQTT."
+	}
+	if q.WebAuth {
+		kind, c.Risk = confirmWithPassword, "The stored web password of "+name+" will be sent to "
+	}
+	c.unverifiedMove = unverifiedMove{Target: q.Target, ProposalID: p.ID, Version: version, Name: name,
+		Token: h.cmds.put(h.d.Clock.Now(), h.bindingOf(r), movePrefix(p.ID, version, kind, proof)+q.Target, nil)}
+	return c
+}
+
+// moveHTTPWhy says what the MAC check over HTTP found at the new address of the device name. Only where nobody answered
+// is "only reachable over MQTT" an explanation. An answer with its MAC is asked about only when a password is stored.
+func moveHTTPWhy(c discovery.HTTPCheck, name string) string {
+	const overMQTT = "; this is expected if it is now only reachable over MQTT."
+	switch c {
+	case discovery.HTTPTimeout:
+		return "TasmoFleet cannot reach the device over HTTP there (timeout)" + overMQTT
+	case discovery.HTTPNoConnection:
+		return "TasmoFleet cannot reach the device over HTTP there (no connection)" + overMQTT
+	case discovery.HTTPNeedsPassword:
+		return "The host there asks for a web password, so TasmoFleet cannot read its MAC over HTTP."
+	case discovery.HTTPCommandsOff:
+		return "The host there refuses commands over HTTP, so TasmoFleet cannot read its MAC there."
+	case discovery.HTTPMatched:
+		return "A host there answers with the MAC of " + name + " and asks for no password, although one is stored."
+	case discovery.HTTPUnproven:
+	}
+	return "TasmoFleet got no usable answer over HTTP there."
+}
+
+// moveRefused says why an address change was not applied and links the place where the admin can still make it.
+type moveRefused struct{ Title, Why, EditHref string }
+
+// moveRefusal words err for the stored device d, nil when err is none of the refusals of an address change. What a
+// device reported is shown only as parsed addresses.
+func moveRefusal(base string, p discovery.Proposal, d model.Device, err error) *moveRefused {
+	addr := netaddr.Display(p.Device.Address, p.Device.Port, "http")
+	var other *discovery.OtherAddressError
+	var why string
+	switch {
+	case errors.Is(err, discovery.ErrOtherMAC):
+		why = "Another device answers there: its MAC is not the one of " + d.Name + "."
+	case errors.Is(err, discovery.ErrTopicShared):
+		why = "Another device answers on the MQTT topic stored for " + d.Name + ", so nothing heard there says where it is."
+	case errors.As(err, &other):
+		var ips []string
+		for _, ip := range other.Reported {
+			ips = append(ips, ip.String())
+		}
+		why = d.Name + " reports " + strings.Join(ips, ", ") + " over MQTT, not this address."
+	case errors.Is(err, discovery.ErrNotAcceptable):
+		why = "TasmoFleet cannot check the address of " + d.Name + " from here."
+	default:
+		return nil
+	}
+	return &moveRefused{Title: "The new address " + addr + " was not applied.",
+		Why:      why + " Ignore it in its row, or, if you know the address is right, change it on the device’s Edit page.",
+		EditHref: base + "/devices/" + strconv.FormatInt(int64(d.ID), 10) + "/edit"}
+}
+
 // discoveryAccept adds a new device or applies an address change ("Apply").
 func (h *handler) discoveryAccept(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r)
@@ -758,21 +901,45 @@ func (h *handler) discoveryAccept(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnprocessableEntity, "The form is out of date. Reload the page and try again.")
 		return
 	}
+	if shown.P.Version != version { // what is said about the accept below (question, refusal, kind) is read from shown
+		fail(http.StatusConflict, "The form is out of date. Reload the page and try again.")
+		return
+	}
 	ctx := r.Context()
-	prefix := fmt.Sprintf("accept:%d:%s:", id, version)
 	if token := r.PostFormValue("token"); token != "" {
 		pc, ok := h.cmds.take(h.d.Clock.Now(), token, h.bindingOf(r))
-		if !ok || !strings.HasPrefix(pc.cmd, prefix) {
+		if ok {
+			ctx, ok = confirmMove(ctx, pc.cmd, id, version)
+		}
+		if !ok {
 			fail(http.StatusConflict, "The confirmation expired. Press \"Apply\" again.")
 			return
 		}
-		ctx = inventory.WithUnverifiedMoveConfirmed(ctx, strings.TrimPrefix(pc.cmd, prefix))
 	}
 	if pw := h.defaultPasswordFor(r); pw != "" {
 		ctx = discovery.WithDevicePassword(ctx, pw)
 	}
 	devID, err := h.d.Discovery.AcceptVersion(ctx, actor(r), id, version)
-	var um *inventory.UnverifiedMoveError
+	var question *discovery.UnprovenMoveError
+	if um := (*inventory.UnverifiedMoveError)(nil); !errors.As(err, &question) && errors.As(err, &um) {
+		question = &discovery.UnprovenMoveError{Target: um.Target, WebAuth: true} // the inventory's own check asks (the device got a password meanwhile)
+	}
+	if shown.P.Kind == discovery.KindAddressChange && err != nil {
+		p := h.discoveryData(r)
+		moved := model.Device{ID: shown.P.ExistingID, Name: nameOr(shown.P)}
+		if d, derr := h.d.Inventory.Get(ctx, shown.P.ExistingID); derr == nil {
+			moved = d
+		}
+		if question != nil {
+			p.Unverified = h.moveQuestion(r, shown.P, version, moved.Name, question)
+			h.discoveryRender(w, r, http.StatusOK, p)
+			return
+		}
+		if p.Refused = moveRefusal(httpBase(r), shown.P, moved, err); p.Refused != nil {
+			h.discoveryRender(w, r, http.StatusConflict, p)
+			return
+		}
+	}
 	switch {
 	case err == nil && shown.P.Kind == discovery.KindAddressChange:
 		redirect(w, r, discBack(r, "moved"))
@@ -782,11 +949,6 @@ func (h *handler) discoveryAccept(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/") // the dashboard's Needs attention: the row leaves it, the device joins the fleet
 	case errors.Is(err, discovery.ErrNeedsPassword):
 		redirect(w, r, needPasswordPath(id))
-	case errors.As(err, &um):
-		token := h.cmds.put(h.d.Clock.Now(), h.bindingOf(r), prefix+um.Target, nil)
-		p := h.discoveryData(r)
-		p.Unverified = &unverifiedMove{Target: um.Target, Token: token, ProposalID: id, Version: version, Name: shown.P.Device.Name}
-		h.discoveryRender(w, r, http.StatusOK, p)
 	case errors.Is(err, discovery.ErrNotFound):
 		h.notFound(w, r)
 	case errors.Is(err, discovery.ErrNotAcceptable), errors.Is(err, discovery.ErrStale):

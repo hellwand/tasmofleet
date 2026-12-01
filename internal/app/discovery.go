@@ -41,7 +41,7 @@ func (a *runtime) setupDiscovery() error {
 func (a *runtime) discoveryOptions(scanClient tasmota.Client, asker discovery.StatusAsker) discovery.Options {
 	return discovery.Options{
 		Asker: asker, Inventory: a.svc.Inventory, Store: a.svc.Store, Audit: a.svc.Audit, Client: scanClient,
-		Verifier: macVerifier{client: a.svc.HTTP}, NetworkSet: a.svc.Networks,
+		Verifier: macVerifier{client: a.svc.HTTP}, MQTTVerifier: a.svc.Prober, NetworkSet: a.svc.Networks,
 		Concurrency: scanConcurrency, ProbeTimeout: scanTimeout, Logger: a.log,
 		OnDropped:    func(kind string) { a.svc.Std.DiscoveryDropped.With(kind).Inc() },
 		OnAccepted:   a.identifyLater,

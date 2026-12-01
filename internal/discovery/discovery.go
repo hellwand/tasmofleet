@@ -20,9 +20,11 @@ package discovery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/inventory"
 	"github.com/hellwand/tasmofleet/internal/model"
 )
 
@@ -37,7 +39,109 @@ var (
 	// ErrNeedsPassword: the address answered the unauthenticated MAC check with 401, so the device is behind a web
 	// password. Nothing was created; the admin adds it by address with its password (#1110).
 	ErrNeedsPassword = errors.New("discovery: the device needs its web password")
+
+	// The refusals of an address change that no confirmation overrides (D8). Their texts carry nothing a device
+	// reported: they go into the audit as they are.
+
+	// ErrOtherMAC: the host at the new address answers the check over HTTP with another MAC.
+	ErrOtherMAC = fmt.Errorf("%w: another MAC answers at the new address", ErrStale)
+	// ErrTopicShared: the check that hears every reply on the device's stored topic heard another device there. One
+	// reply with another MAC and a second reply look the same from here, so it does not say which.
+	ErrTopicShared = errors.New("discovery: another device answers on the stored MQTT topic")
+	// ErrOtherAddress: the device itself reports another address over MQTT (OtherAddressError).
+	ErrOtherAddress = errors.New("discovery: the device reports another address over MQTT")
+	// ErrMoveUnconfirmed: an address change that HTTP does not prove needs a person's confirmation
+	// (UnprovenMoveError). For a device with a web password the sentinel is inventory.ErrMoveUnverified.
+	ErrMoveUnconfirmed = errors.New("discovery: the new address is not proven over HTTP and was not confirmed")
 )
+
+// OtherAddressError is ErrOtherAddress with the addresses the device reported, parsed (it is untrusted device text).
+// Its text does not name them.
+type OtherAddressError struct{ Reported []netip.Addr }
+
+func (e *OtherAddressError) Error() string { return ErrOtherAddress.Error() }
+func (e *OtherAddressError) Unwrap() error { return ErrOtherAddress }
+
+// HTTPCheck is what the MAC check without credentials learnt at the new address of an address change.
+type HTTPCheck int
+
+// The outcomes of the check that do not stop the move. The zero value is the one that says least.
+const (
+	HTTPUnproven      HTTPCheck = iota // no usable answer: a reset, an answer without a MAC, an unknown error
+	HTTPMatched                        // it answered with the MAC
+	HTTPTimeout                        // nothing answered in time
+	HTTPNoConnection                   // no connection could be made
+	HTTPNeedsPassword                  // the host asks for a web password
+	HTTPCommandsOff                    // the host answers, but refuses commands over HTTP
+)
+
+// UnprovenMoveError asks for a person's confirmation of an address change. HTTP did not prove that the device is at the
+// new address, or the device has a web password, for which no answer without it is a proof. A proof over MQTT is part
+// of the question, never an answer to it: it says that the device is on its topic and reports the address, not which
+// host TasmoFleet will reach there.
+//
+// The confirmation is bound to Target, and to the kind of device: with a password only
+// inventory.WithUnverifiedMoveConfirmed counts, without one only WithMoveConfirmed, never either. An answer to a
+// question that showed the proof over MQTT (WithProofShown) counts only while that proof still holds.
+type UnprovenMoveError struct {
+	Target  string // address:port (inventory.MoveTarget)
+	WebAuth bool   // a stored web password goes there
+	HTTP    HTTPCheck
+	// MQTT: exactly one device answered on the stored topic, with the MAC of the proposal, and it reports the address.
+	MQTT bool
+}
+
+func (e *UnprovenMoveError) Error() string { return e.Unwrap().Error() }
+
+// Unwrap makes it inventory's own question for a device with a password, and ErrMoveUnconfirmed for one without.
+func (e *UnprovenMoveError) Unwrap() error {
+	if e.WebAuth {
+		return &inventory.UnverifiedMoveError{Target: e.Target}
+	}
+	return ErrMoveUnconfirmed
+}
+
+func (e *UnprovenMoveError) confirmed(ctx context.Context) bool {
+	if !e.MQTT && ctx.Value(proofShownKey{}) != nil {
+		return false
+	}
+	if e.WebAuth {
+		return inventory.UnverifiedMoveConfirmed(ctx, e.Target)
+	}
+	t, ok := ctx.Value(moveConfirmedKey{}).(string)
+	return ok && t == e.Target
+}
+
+type moveConfirmedKey struct{}
+
+// WithMoveConfirmed marks ctx as coming from a request in which the admin confirmed, for exactly this target, the
+// unproven address change of a device without a web password.
+func WithMoveConfirmed(ctx context.Context, target string) context.Context {
+	return context.WithValue(ctx, moveConfirmedKey{}, target)
+}
+
+type proofShownKey struct{}
+
+// WithProofShown restricts the confirmation in ctx, of either kind: the question the admin answered said that the device
+// proved its MAC over MQTT, so the answer does not cover a move for which that proof is gone. It confirms nothing.
+func WithProofShown(ctx context.Context) context.Context {
+	return context.WithValue(ctx, proofShownKey{}, true)
+}
+
+// MQTTVerifier asks a stored device for its MAC and addresses on its stored topic.
+type MQTTVerifier interface {
+	// VerifyMACOverMQTT sends one Status 5 and hears every reply on the topic. ErrTopicShared: another device answers
+	// there. Any other error: nothing was learnt.
+	VerifyMACOverMQTT(ctx context.Context, d model.Device) (MQTTAnswer, error)
+}
+
+// MQTTAnswer is the one reply on the topic, from one of the stored device's MACs.
+type MQTTAnswer struct {
+	Asked model.Device // the stored device whose topic was asked, read again right before
+	MACs  []string
+	// Addrs are the reported addresses of every interface that parse; an unset one (0.0.0.0) may be among them.
+	Addrs []netip.Addr
+}
 
 // Proposal kinds and sources (Proposal.Kind, Proposal.Via).
 const (

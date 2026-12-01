@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/audit"
+	"github.com/hellwand/tasmofleet/internal/discovery"
 	"github.com/hellwand/tasmofleet/internal/events"
 	"github.com/hellwand/tasmofleet/internal/fwselect"
 	"github.com/hellwand/tasmofleet/internal/inventory"
@@ -94,8 +96,9 @@ const unknownReply = `{"Command":"Unknown"}`
 type probed struct {
 	identity model.Identity
 	mac      string
-	ethMAC   string // Ethernet MAC of boards that have one, else ""
-	topic    string // resolved: what the device publishes under, never a %06X placeholder
+	ethMAC   string       // Ethernet MAC of boards that have one, else ""
+	topic    string       // resolved: what the device publishes under, never a %06X placeholder
+	addrs    []netip.Addr // the addresses Status 5 reports, of the Wi-Fi and the Ethernet interface, as far as they parse
 	hostname string
 	devName  string // Tasmota DeviceName
 	mqtt     model.MQTTCapability
@@ -584,6 +587,11 @@ func parseStatus5(raw json.RawMessage, out *probed) (model.NetFacts, error) {
 	if eth := strings.ToLower(s.StatusNET.Ethernet.Mac); eth != "" && eth != out.mac && eth != "00:00:00:00:00:00" {
 		out.ethMAC = eth
 	}
+	for _, a := range []string{s.StatusNET.IPAddress, s.StatusNET.Ethernet.IPAddress} {
+		if ip, err := netip.ParseAddr(a); err == nil {
+			out.addrs = append(out.addrs, ip)
+		}
+	}
 	// The hostname is the device's own text (#747): cleaned like discovery cleans it, since it ends
 	// up in notifications and on the pages.
 	out.hostname = inventory.CleanName(s.StatusNET.Hostname)
@@ -801,8 +809,8 @@ type topicHeard struct {
 // included), another MAC or a reply without a MAC marks it (errAnotherDeviceOnTopic). Tasmota always reports its MAC in
 // Status 5, so a reply without one is another device, as over HTTP (VerifyAddress); minimal firmware answers Unknown,
 // which is TopicStatus5's error. Nothing heard, a window cut short, MQTT not usable, or a reply that does not parse is
-// not ok: nothing is known, and a mark stays. It is the identity probe's check over MQTT (probeOverMQTT, #682) and the
-// check that may end a mark (recheckTopic).
+// not ok: nothing is known, and a mark stays. It is the identity probe's check over MQTT (probeOverMQTT, #682), the
+// check that may end a mark (recheckTopic) and the check of a discovered address change (VerifyMACOverMQTT, #1338).
 func (p *Prober) hearTopic(ctx context.Context, tc topicChecker, d model.Device) (h topicHeard, ok bool, err error) {
 	h.ctx = ctx
 	asked, replies, err := tc.TopicStatus5(ctx, d.ID)
@@ -876,6 +884,27 @@ func topicUnchecked(topic string) error {
 // reply is whichever device answered first. Nothing read on the topic is used.
 func topicUnheard(topic string) error {
 	return fmt.Errorf("%w: nothing showed the device alone on its MQTT topic %s; nothing read there is used", tasmota.ErrUnreachable, topic)
+}
+
+// errNotHeard: the check that hears every reply on a topic learnt nothing.
+var errNotHeard = errors.New("the check on the device's MQTT topic learnt nothing")
+
+// VerifyMACOverMQTT implements discovery.MQTTVerifier for a device whose new address HTTP does not prove (#1338): the
+// check that hears every reply on the stored topic (hearTopic). It is asked also while the device is held off its topic
+// or read over HTTP: the question is who answers on the topic, which HTTP cannot say.
+func (p *Prober) VerifyMACOverMQTT(ctx context.Context, d model.Device) (discovery.MQTTAnswer, error) {
+	h, ok, err := p.hearTopicOf(ctx, d)
+	switch {
+	case err != nil: // first: hearTopic is ok together with it
+		return discovery.MQTTAnswer{}, discovery.ErrTopicShared
+	case !ok:
+		return discovery.MQTTAnswer{}, errNotHeard
+	}
+	a := discovery.MQTTAnswer{Asked: h.asked, MACs: []string{h.reply.mac}, Addrs: h.reply.addrs}
+	if h.reply.ethMAC != "" {
+		a.MACs = append(a.MACs, h.reply.ethMAC)
+	}
+	return a, nil
 }
 
 // recheckMarked is recheckTopic for the broker reader's own schedule of marked devices (#852, recheckTopics): it reads

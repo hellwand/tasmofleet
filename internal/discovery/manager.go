@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,8 @@ const (
 	// maxRefusedReasons bounds the reasons kept per MAC (badClaim has a handful of fixed texts).
 	maxRefusedEntries = 4096
 	maxRefusedReasons = 8
+	// mqttProofTimeout bounds the check over MQTT of an address change. Accept holds cmu meanwhile.
+	mqttProofTimeout = 15 * time.Second
 	// dropQueueFull is the OnDropped kind of a message the queue had no room for.
 	dropQueueFull = "queue_full"
 )
@@ -78,10 +81,16 @@ type Options struct {
 	// fails.
 	Client tasmota.Client
 	// Verifier, if set, is asked at Accept time which MAC answers at the
-	// proposed address of a new device; an answer with another MAC refuses
-	// the accept (stale proposal). A device that cannot answer is accepted.
+	// proposed address; an answer with another MAC refuses the accept (stale
+	// proposal). A new device that cannot answer is accepted. The address
+	// change of a stored device that cannot answer needs the admin's
+	// confirmation, and without a Verifier it is refused (D8).
 	Verifier inventory.Verifier
-	Networks []netip.Prefix // DEVICE_NETWORKS
+	// MQTTVerifier, if set, is asked when the Verifier does not prove the MAC of an address change, and for a device with
+	// a web password always. What it learns refuses the change or goes into the question to the admin; it never applies
+	// one (D8).
+	MQTTVerifier MQTTVerifier
+	Networks     []netip.Prefix // DEVICE_NETWORKS
 	// Resolver compares stored hostnames with discovered IPs (default net.DefaultResolver).
 	Resolver Resolver
 	// NetworkSet, if set, replaces Networks and can change while the manager runs.
@@ -156,6 +165,8 @@ type Manager struct {
 	lastAsk  time.Time
 	askGrace time.Duration // askGrace; tests shorten it
 	reprobed map[model.DeviceID]time.Time
+	// mqttProof is mqttProofTimeout; tests shorten it.
+	mqttProof time.Duration
 	// seenNets are the device networks recheckNetworks last saw (Run goroutine only).
 	seenNets []netip.Prefix
 }
@@ -198,6 +209,7 @@ func New(o Options) (*Manager, error) {
 		pending: map[string]mqttbus.Message{}, wake: make(chan struct{}, 1),
 		last: map[string]time.Time{}, refused: map[string]map[string]struct{}{}, scans: map[ScanID]*scan{},
 		topics: map[string]*topicState{}, reprobed: map[model.DeviceID]time.Time{}, askGrace: askGrace,
+		mqttProof: mqttProofTimeout,
 	}, nil
 }
 
@@ -720,9 +732,10 @@ func (m *Manager) audit(ctx context.Context, actor, action, target string, detai
 //   - "new": the device is created through inventory.Create (full
 //     validation). If a Verifier is set and the address now answers with
 //     another MAC, the proposal is stale and refused.
-//   - "address-change": the new address is probed without credentials and
-//     must answer with the candidate's and the device's MAC, then the stored
-//     device gets it through inventory.Update (see acceptMove).
+//   - "address-change": the new address is probed without credentials. If it
+//     answers with the candidate's and the device's MAC, or the admin confirms
+//     what it could not prove, the stored device gets it through
+//     inventory.UpdateIf (see acceptMove).
 //   - "conflict": refused, the admin resolves it in the inventory.
 func (m *Manager) Accept(ctx context.Context, actor string, id int64) (model.DeviceID, error) {
 	return m.AcceptVersion(ctx, actor, id, "")
@@ -852,15 +865,25 @@ func (m *Manager) acceptNew(ctx context.Context, actor string, row store.Proposa
 	return id, err
 }
 
-// acceptMove applies a confirmed address change (always an admin action; the
-// scan itself never gets here for a device with a password). The new address
-// is probed WITHOUT credentials and must answer with the MAC of the candidate
-// and of the stored device. A password-protected device cannot answer that
-// probe, so for it an unproven MAC needs the admin's explicit confirmation for
-// exactly this address (inventory.WithUnverifiedMoveConfirmed), because the
-// stored password then goes to a host that may be an impostor; the audit entry
-// carries "mac_unverified". A wrong MAC stops the move in every case (audit
-// row 14, 2026-10-21, security review).
+// acceptMove applies an address change (always an admin action; the scan itself
+// never gets here for a device with a password). The new address is probed
+// WITHOUT credentials. If it answers with the MAC of the candidate and of the
+// stored device, a device without a password moves.
+//
+// Everything else needs the admin's explicit confirmation for exactly this
+// address (UnprovenMoveError), and the audit entry of a confirmed move carries
+// "mac_unverified": a device with a password, always, because a genuine one
+// cannot answer that probe and the password then goes to a host that may be an
+// impostor (audit row 14, 2026-10-21, security review); and a device whose new
+// address HTTP did not prove (#1338). Both are asked over MQTT
+// (provenOverMQTT), whatever HTTP said: the host that is checked must not decide
+// whether the device's topic can refuse. Its proof only changes what the admin
+// is asked, and the answer to a question that showed it covers no move without it.
+//
+// No confirmation overrides a refusal: another MAC at the address
+// (ErrOtherMAC), another device on the stored topic (ErrTopicShared), another
+// address reported over MQTT (ErrOtherAddress). Every check runs again when the
+// confirmed request comes.
 func (m *Manager) acceptMove(ctx context.Context, actor string, row store.ProposalRow, det map[string]any) (model.DeviceID, error) {
 	cur, err := m.o.Inventory.Get(ctx, row.ExistingID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -877,43 +900,107 @@ func (m *Manager) acceptMove(ctx context.Context, actor string, row store.Propos
 	}
 	ip, err := netip.ParseAddr(row.Device.Address)
 	if err != nil || !tasmota.IPAllowed(ip.Unmap(), m.networks()) {
-		return 0, fmt.Errorf("%w: %s is not an address of the device networks", ErrStale, row.Device.Address)
+		return 0, notInNetworks(row)
 	}
 	port := portOf(row.Device)
 	if row.Device.Port == 0 {
 		port = portOf(cur)
 	}
-	var got string
-	err = errors.New("no verifier configured")
-	if m.o.Verifier != nil {
-		got, err = m.o.Verifier.VerifyMAC(ctx, row.Device.Address, port)
+	if m.o.Verifier == nil {
+		return 0, fmt.Errorf("%w: no verifier configured", ErrNotAcceptable)
 	}
-	if err == nil {
-		if got, err = inventory.NormaliseMAC(got); err != nil || got != row.Device.MAC {
-			return 0, fmt.Errorf("%w: %s now answers with another MAC", ErrStale, row.Device.Address)
-		}
+	got, err := m.o.Verifier.VerifyMAC(ctx, row.Device.Address, port)
+	if cerr := ctx.Err(); cerr != nil {
+		return 0, cerr // before anything err says: the end of the request looks like a timeout of the device
 	}
+	q := &UnprovenMoveError{Target: inventory.MoveTarget(row.Device.Address, port), WebAuth: cur.HasCredentials(), HTTP: httpCheck(err)}
 	switch {
-	case cur.HasCredentials():
-		// An answer without the password is no proof for a password-protected
-		// device (see inventory.checkCredentialedMove): always the explicit confirmation.
-		target := inventory.MoveTarget(row.Device.Address, port)
-		if !inventory.UnverifiedMoveConfirmed(ctx, target) {
-			return 0, &inventory.UnverifiedMoveError{Target: target}
+	case err == nil:
+		if got, err = inventory.NormaliseMAC(got); err != nil || got != row.Device.MAC {
+			return 0, ErrOtherMAC
 		}
-		det["mac_unverified"] = true
-	case err != nil:
-		return 0, fmt.Errorf("%w: %s did not prove its MAC: %w", ErrNotAcceptable, row.Device.Address, err)
+	case errors.Is(err, tasmota.ErrForbiddenAddr):
+		return 0, notInNetworks(row) // the networks changed meanwhile
+	}
+	if q.WebAuth || q.HTTP != HTTPMatched { // HTTP is no proof for this device
+		if q.MQTT, err = m.provenOverMQTT(ctx, cur, row.Device.MAC, ip.Unmap()); err != nil {
+			return 0, err
+		}
+		if !q.confirmed(ctx) {
+			return 0, q
+		}
+		det["mac_unverified"] = true // also after a proof over MQTT: nothing proved the host at the address
 	}
 	next := cur
 	next.Address, next.Port = row.Device.Address, port
-	if err := m.o.Inventory.UpdateIf(ctx, actor, cur, next); err != nil {
-		if errors.Is(err, inventory.ErrConflict) {
-			return 0, fmt.Errorf("%w: the device changed meanwhile", ErrStale)
-		}
+	switch err := m.o.Inventory.UpdateIf(ctx, actor, cur, next); {
+	case err == nil:
+		return cur.ID, nil
+	case errors.Is(err, inventory.ErrConflict):
+		return 0, fmt.Errorf("%w: the device changed meanwhile", ErrStale)
+	case errors.Is(err, inventory.ErrIdentityMismatch):
+		return 0, ErrOtherMAC // a host appeared there since the first check
+	default:
 		return 0, err
 	}
-	return cur.ID, nil
+}
+
+func notInNetworks(row store.ProposalRow) error {
+	return fmt.Errorf("%w: %s is not an address of the device networks", ErrStale, row.Device.Address)
+}
+
+// httpCheck words the error of the MAC check at the new address. tasmota.NotSent is also true for a 401 and for
+// refused commands (ErrHTTPAPIRefused, which is an ErrUnreachable as well), so these come first.
+func httpCheck(err error) HTTPCheck {
+	switch {
+	case err == nil:
+		return HTTPMatched
+	case errors.Is(err, tasmota.ErrAuth):
+		return HTTPNeedsPassword
+	case errors.Is(err, tasmota.ErrHTTPAPIRefused):
+		return HTTPCommandsOff
+	case errors.Is(err, tasmota.ErrTimeout):
+		return HTTPTimeout
+	case tasmota.NotSent(err):
+		return HTTPNoConnection
+	}
+	return HTTPUnproven
+}
+
+// provenOverMQTT asks cur on its stored topic whether it is the device with this MAC at this address. Any reported
+// address together with the MAC is enough: discovery may announce the Wi-Fi MAC with the Ethernet address. An error
+// refuses the move. Not proven and no error: nothing was learnt (MQTT not usable, no reply, no address).
+func (m *Manager) provenOverMQTT(ctx context.Context, cur model.Device, mac string, ip netip.Addr) (bool, error) {
+	if m.o.MQTTVerifier == nil {
+		return false, nil
+	}
+	mctx, cancel := context.WithTimeout(ctx, m.mqttProof)
+	defer cancel()
+	a, err := m.o.MQTTVerifier.VerifyMACOverMQTT(mctx, cur)
+	if cerr := ctx.Err(); cerr != nil {
+		return false, cerr // the request ended; the end of mctx alone is "nothing learnt"
+	}
+	switch {
+	case errors.Is(err, ErrTopicShared):
+		return false, ErrTopicShared
+	case err != nil:
+		m.log.Debug("discovery: the new address could not be checked over MQTT", "device", cur.ID, "err", err)
+		return false, nil
+	case a.Asked.ID != cur.ID || a.Asked.Topic != cur.Topic || a.Asked.MAC != cur.MAC || !slices.Equal(a.Asked.MACs, cur.MACs):
+		// UpdateIf sees a change that lasts, not one that was taken back while the topic was asked.
+		return false, fmt.Errorf("%w: the device changed meanwhile", ErrStale)
+	}
+	var reported []netip.Addr
+	for _, r := range a.Addrs {
+		// a zone is free text of the device, and no part of which address it is
+		if r = r.Unmap().WithZone(""); r.IsValid() && !r.IsUnspecified() && r.Is4() == ip.Is4() { // the other family says nothing about ip
+			reported = append(reported, r)
+		}
+	}
+	if len(reported) > 0 && !slices.Contains(reported, ip) {
+		return false, &OtherAddressError{Reported: reported}
+	}
+	return len(reported) > 0 && slices.Contains(a.MACs, mac), nil
 }
 
 // MoveRefusal says why a stored device's address cannot be changed through

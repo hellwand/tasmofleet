@@ -196,6 +196,7 @@ func TestDashboardAndAuditUseTheSameVerbs(t *testing.T) {
 // exception (here: a stored web password).
 func TestAddressChangesAreRowsOfTheTable(t *testing.T) {
 	e, _ := moveFixture(t)
+	e.health[1] = model.Health{State: model.HealthOnline, LastSeen: time.Now().Add(-time.Hour)} // the rows follow "Last seen": device 2 first
 	_, body := e.do(t, "GET", "/devices/new", "admin", nil)
 	if strings.Contains(body, `class="add-moves"`) {
 		t.Error("an Address changed or Conflicts card is still rendered")
