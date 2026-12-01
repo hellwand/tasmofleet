@@ -55,7 +55,7 @@ templ comparePage(p compareView) {
 // olderDecoderHint says that a shown value comes from a decoder older than the firmware (backup.DecodedByOlder). Compare
 // and the restore's preview show it, once, whichever side it is about.
 templ olderDecoderHint() {
-	@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Title: "Decoded by an older decoder:", Text: "values may be off if the settings layout changed."})
+	@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Title: "Decoded by an older decoder:", Text: "values may be off if the settings layout changed, so the comparison shows which settings differ, and of its values only those an exact copy holds too."})
 }
 
 // compareUndecoded is the comparison when there is nothing to compare: the backups exist but

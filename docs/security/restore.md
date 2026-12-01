@@ -121,7 +121,7 @@ system before the settings. Code: `internal/restore/files.go`. The archive is se
 
 | ID  | Invariant                                                                                                                                                                                                                                                                           |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | A **secret** setting is never rendered, in either role. Secret = any key of the path is secret by the one rule the console's redaction uses too (`cmdpolicy.SecretName`, command-policy P4, #809): Wi-Fi, web, MQTT (with `mqtt_user`), range extender (`rgx_ssid` too), Telegram (`telegram_chatid`), InfluxDB (`influxdb_org`), KeeLoq, PN532, Zigbee keys and the network names (`sta_ssid`, `wifi_bssid`). TLS fingerprints (`mqtt_fingerprint1/2`, `telegram_fingerprint`) are compared and shown: each is the SHA-1 of a server's public certificate. `TestDiffAndCommandPolicyAgreeOnEverySecret` holds the two sides together. |
+| D1  | A **secret** setting is never rendered, in either role. Secret = any key of the path is secret by the one rule the console's redaction uses too (`cmdpolicy.SecretName`, command-policy P4, #809): Wi-Fi, web, MQTT (with `mqtt_user`), range extender (`rgx_ssid` too), Telegram (`telegram_chatid`), InfluxDB (`influxdb_org`), KeeLoq, PN532, Zigbee keys and the network names (`sta_ssid`, `wifi_bssid`). TLS fingerprints (`mqtt_fingerprint1/2`, `telegram_fingerprint`) are compared and shown: each is the SHA-1 of a server's public certificate. `TestDiffAndCommandPolicyAgreeOnEverySecret` holds the two sides together. In a copy decoded by an older decoder (spec 12.2) the name proves nothing, so no value of it, of any type, is rendered, for both roles, in Compare and in the preview of a restore, unless the other copy is exact and holds the identical value; the masks of D1 to D4 come first (`backup.HideMisread`, `TestAMisreadPasswordIsNeverRendered`, `TestHideMisreadShowsOnlyWhatAnExactCopyHolds`, `TestAnIdenticalSecretIsNotShownBecauseTheExactCopyHoldsIt`). |
 | D2  | The row of a secret setting says only that it changed (no old, no new value, no length). A key present on one side only is still a secret row.                                                                                                                                       |
 | D3  | A string value in which **any** credential pattern matches (URL userinfo up to the last `@`, `user:pass@`, parameters with prefixed names such as `*_token`/`*_password`/`sig`, quoted values, headers incl. `X-API-Key`, Bearer/Basic, JSON members, Tasmota password/token commands, bot/webhook tokens in URL paths) is **never shown**: the row says only that a secret changed. Policy: when in doubt the whole value is a credential. |
 | D4  | Rules, scripts, Berry code, **`mems`** (Mem1..16, the API keys rules use) and **`rf_code`** (replayable RF codes) can hold secrets no pattern knows. **Operators see only that they changed; admins see them** (unless a credential pattern matches, see D3).                                                                                                                                           |
@@ -135,12 +135,19 @@ system before the settings. Code: `internal/restore/files.go`. The archive is se
   be shown (for example a bare token in a friendly name). The explicit field
   list and the key regex cover the settings decode-config v16.0.0 defines.
 - A copy decoded by an older decoder (spec 12.2) can hold a value under the name of another setting when the
-  layout changed inside the release. Masking goes by the name and by what looks like a credential, so a secret
-  could then be shown under a name that is not masked, in Compare and in the preview of a restore. Such changes
-  happen: of the 136 pairs of neighbouring builds of one release that decode-config v16.0.0 knows, the last that
+  layout changed inside the release, so its values are not shown (D1), only which settings differ. "Changed or
+  not" is still told, as for every secret row (D2): who can set a setting and take an exact backup can test one guess
+  per backup against a misread copy, and in a list of numbers one guess per element. An exact copy cannot be
+  taken while the device runs firmware newer than the decoder, but after a downgrade or a decoder update it can. An
+  operator cannot choose such a value through TasmoFleet: a command that sets one needs an admin, and of the stored
+  values only the relay states are theirs to set (command-policy P5).
+  And a value with the shape of a credential is marked as a secret (D3), which tells its shape. Layout changes inside a
+  release do happen: of the 136 pairs of neighbouring builds of one release that decode-config v16.0.0 knows, the last that
   moved a known setting is 14.4.1.1 to 14.4.1.2. The list of texts, which holds the passwords, only grew, with one
-  exception (9.2.0.4 to 9.2.0.5 on ESP32 moved the shutter parameter). Both pages say "values may be off", and the
-  preview takes no warning away: those of the newest exact copy stay.
+  exception (9.2.0.4 to 9.2.0.5 on ESP32 moved the shutter parameter). Both pages say "values may be off" and that
+  only confirmed values are shown, and the preview takes no warning away: those of the newest exact copy stay.
+- The mark compares versions only. A custom build that changed the text list under a version the decoder knows decodes
+  without a mark, its values count as exact, and a secret can be shown under another name.
 - The upload type is device state that the person at the web UI shares: a person who opens
   "Firmware upgrade" in the device's web UI between TasmoFleet's `GET /rs` and its `POST` (a few
   milliseconds) turns the restore into a firmware upload, which the device refuses ("Invalid file

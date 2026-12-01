@@ -222,7 +222,7 @@ templ backupRowTitle(b backupRow) {
 			@ui.BadgeOf(ui.BadgeData{Tone: ui.ToneNeutral, Label: "Settings only", Title: "This backup holds the device settings but no files, unlike the device's other backups. See Details."})
 		}
 		if b.OlderDecoder != "" {
-			@ui.BadgeOf(ui.BadgeData{Tone: ui.ToneWarn, Label: b.OlderDecoder, Class: "bk-older", Title: "The decoder does not know this firmware build yet, so values in Compare and in the restore preview may be off. A restore is not affected."})
+			@ui.BadgeOf(ui.BadgeData{Tone: ui.ToneWarn, Label: b.OlderDecoder, Class: "bk-older", Title: "The decoder does not know this firmware build yet, so Compare and the restore preview show only which settings differ, and the values an exact backup holds too. A restore is not affected."})
 		}
 		if b.Missing {
 			@ui.Badge(ui.ToneDanger, "File missing")

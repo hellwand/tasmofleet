@@ -212,6 +212,31 @@ func HideBodies(in []Change) []Change {
 	return out
 }
 
+// misreadText is shown instead of a value an older decoder may have misread.
+const misreadText = "value not shown (older decoder)"
+
+// HideMisread blanks, for every role, the values that may be misread: a copy an older decoder made (DecodedByOlder)
+// can hold a secret, or bytes of one, under the name of another setting (#1334). oldOlder and newOlder say which side is
+// such a copy. A value of it stays only when the other side is exact and holds the same one; two such copies that agree
+// prove nothing. It masks after the comparison, so Same, Secret and the counts come from the real values, and it only
+// removes: a secret row stays without values.
+func HideMisread(in []Change, oldOlder, newOlder bool) []Change {
+	out := make([]Change, len(in))
+	copy(out, in)
+	for i, c := range in {
+		if c.Old == c.New && oldOlder != newOlder {
+			continue
+		}
+		if oldOlder && c.Old != "" { // "" is absent
+			out[i].Old = misreadText
+		}
+		if newOlder && c.New != "" {
+			out[i].New = misreadText
+		}
+	}
+	return out
+}
+
 // volatileDecoded are the decoded settings the device rewrites by itself
 // (checksums, counters, save flags). A restore verification ignores them.
 var volatileDecoded = map[string]bool{

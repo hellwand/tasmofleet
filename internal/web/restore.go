@@ -185,6 +185,7 @@ func (h *handler) previewOf(r *http.Request, target, current model.Backup) resto
 		return restorePreview{}
 	}
 	changes = backup.FilterVolatile(changes)
+	changes = backup.HideMisread(changes, backup.DecodedByOlder(current), backup.DecodedByOlder(target)) // old is current, new is target
 	p := restorePreview{Rows: toRows(changes), Shown: true, OlderDecoder: backup.DecodedByOlder(target) || backup.DecodedByOlder(current)}
 	for _, c := range changes {
 		if strings.HasPrefix(c.Path, "sta_") || c.Path == "hostname" || strings.HasPrefix(c.Path, "ip_address") {

@@ -169,6 +169,43 @@ func TestTheVerificationComparesACopyOfAnOlderDecoderAndSaysSo(t *testing.T) {
 	}
 }
 
+// misreadDecoder is olderDecoder with a password under a harmless name, as a shifted text list puts it.
+type misreadDecoder struct{ olderDecoder }
+
+func (d *misreadDecoder) Decode(_ context.Context, dmp []byte) ([]byte, error) {
+	return []byte(fmt.Sprintf(`{"header":{"data":{"version":{"name":%q}}},"cfg_crc":%d,"tele_period":%d,"cors_domain":"FAKE-web-Zq8r-%d"}`, devBuild, dmp[0], dmp[1], dmp[1])), nil
+}
+
+func (d *misreadDecoder) DecodeIgnoringWarnings(ctx context.Context, dmp []byte) ([]byte, error) {
+	return d.Decode(ctx, dmp)
+}
+
+// Why (#1334, D1): the verification stores its result for good, in the job and in the audit log, and every role reads
+// the job. It names the settings that differ, so a misread password that differs must not come along as a value.
+func TestTheVerificationStoresNoValueOfAMisreadCopy(t *testing.T) {
+	t.Parallel()
+	e := newFlowWith(t, devBuild, &misreadDecoder{})
+	a := e.dumpBackup(t, e.dumpA)
+	e.sim.SetConfigDump(e.dumpB)
+	e.hb.hook = func(call int) {
+		if call == 2 {
+			e.sim.SetConfigDump(dumpWith(1, 99))
+		}
+	}
+	job, err := e.m.StartWith(t.Context(), "alice", a.ID, StartOptions{AllowUnknownFamily: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := e.finish(t, job.ID)
+	if !strings.Contains(done.Detail, "cors_domain, tele_period") {
+		t.Fatalf("the difference was not found, the test would show nothing: %+v", done)
+	}
+	e.audit.waitFor(t, "restore.finish")
+	if stored := fmt.Sprintf("%+v %+v", done, e.audit.events()); strings.Contains(stored, "Zq8r") {
+		t.Errorf("a misread password is stored: %s", stored)
+	}
+}
+
 // Why (#1334, #855): a dump whose row is gone (deleted or pruned meanwhile) has no readable copy, which is another
 // answer than "no decoded copy": the verification tells the two apart, and neither lookup may pass it off as missing.
 func TestALookupOfAGoneDumpIsAnError(t *testing.T) {

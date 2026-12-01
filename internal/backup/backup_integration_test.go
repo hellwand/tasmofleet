@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -219,9 +220,9 @@ func TestRealDecoderRejectsCorruptDumpButKeepsIt(t *testing.T) {
 	}
 }
 
-// dumpOfVersion is the synthetic dump with another settings version (0x10000007 is 16.0.0.7) and the CRC that goes
-// with it. A dump is stored obfuscated (make_base.py): byte i is xored with 0x5A+i from the third on.
-func dumpOfVersion(t *testing.T, version uint32) []byte {
+// dumpOfVersion is the synthetic dump with another settings version (0x10000007 is 16.0.0.7), the edits made
+// to its plain bytes, and the CRC that goes with it. A dump is stored obfuscated (make_base.py): byte i is xored with 0x5A+i from the third on.
+func dumpOfVersion(t *testing.T, version uint32, edits ...func([]byte)) []byte {
 	t.Helper()
 	dump, err := os.ReadFile(syntheticDump)
 	if err != nil {
@@ -234,6 +235,9 @@ func dumpOfVersion(t *testing.T, version uint32) []byte {
 	}
 	flip()
 	binary.LittleEndian.PutUint32(dump[8:], version)
+	for _, edit := range edits {
+		edit(dump)
+	}
 	var crc uint32 // Tasmota's CRC32 starts at 0, crc32.ChecksumIEEE at all ones
 	for _, b := range dump[:len(dump)-4] {
 		crc = crc32.IEEETable[byte(crc)^b] ^ crc>>8
@@ -284,6 +288,53 @@ func TestRealDecoderDecodesADevelopmentBuildOnlyWhenTheDumpIsSound(t *testing.T)
 				t.Errorf("dump note %q, want %q", note, c.note)
 			}
 		})
+	}
+}
+
+// Why (#1334, D1): this is the reason for HideMisread. A development build that inserts one text before the passwords
+// makes a dump the real decoder reads without a word on stderr, with the passwords under harmless names. If this stops
+// decoding one day, the masking may be reconsidered; as long as it does not, no name tells what is a secret.
+func TestRealDecoderPutsPasswordsUnderOtherNamesWhenTheTextsShift(t *testing.T) {
+	dec := realDecoder(t)
+	dv, err := dec.Version(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := append(versionParts(dv), 0)
+	version := uint32(p[0]<<24 | p[1]<<16 | p[2]<<8 | p[3] + 7) //nolint:gosec // version parts are bytes
+	dump := dumpOfVersion(t, version, func(d []byte) {
+		pool := d[0x17 : 0x17+699]
+		texts := strings.Split(string(pool), "\x00")
+		for i, v := range map[int]string{7: "FAKE-wifi2-Zq8r", 10: "FAKE-web-Zq8r", 15: "FAKE-mqtt-Zq8r"} {
+			texts[i] = v
+		}
+		texts = slices.Insert(texts, 6, "")
+		clear(pool)
+		copy(pool, strings.Join(texts, "\x00"))
+	})
+	got, err := dec.DecodeIgnoringWarnings(t.Context(), dump)
+	if err != nil {
+		t.Fatalf("the shifted dump is refused: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(got, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"hostname": "FAKE-wifi2-Zq8r", "cors_domain": "FAKE-web-Zq8r", "mqtt_fulltopic": "FAKE-mqtt-Zq8r"} {
+		if cfg[k] != want {
+			t.Errorf("%s = %v, want %q", k, cfg[k], want)
+		}
+	}
+	base, err := dec.Decode(t.Context(), mustRead(t, syntheticDump))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := Compare(base, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flat := fmt.Sprint(HideMisread(changes, false, true)); strings.Contains(flat, "Zq8r") {
+		t.Error("a password of the shifted dump is shown, as a value or in a path")
 	}
 }
 

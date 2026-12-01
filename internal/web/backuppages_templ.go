@@ -948,7 +948,7 @@ func backupRowTitle(b backupRow) templ.Component {
 			}
 		}
 		if b.OlderDecoder != "" {
-			templ_7745c5c3_Err = ui.BadgeOf(ui.BadgeData{Tone: ui.ToneWarn, Label: b.OlderDecoder, Class: "bk-older", Title: "The decoder does not know this firmware build yet, so values in Compare and in the restore preview may be off. A restore is not affected."}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.BadgeOf(ui.BadgeData{Tone: ui.ToneWarn, Label: b.OlderDecoder, Class: "bk-older", Title: "The decoder does not know this firmware build yet, so Compare and the restore preview show only which settings differ, and the values an exact backup holds too. A restore is not affected."}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

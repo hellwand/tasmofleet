@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/transport"
 )
 
-const olderHint = "Decoded by an older decoder:</b> values may be off if the settings layout changed."
+const olderHint = "Decoded by an older decoder:</b> values may be off if the settings layout changed, so the comparison shows which settings differ, and of its values only those an exact copy holds too."
 
 // markOlder makes the decoded copies ids ones that an older decoder made.
 func markOlder(list []model.Backup, ids ...model.BackupID) {
@@ -107,6 +108,108 @@ func TestAHintedComparisonMasksLikeAnExactOne(t *testing.T) {
 	if _, op := e.do(t, "GET", "/devices/1/backups/diff?a=3&b=6", "operator", nil); !strings.Contains(op, olderHint) ||
 		strings.Contains(op, "do mem1") || strings.Contains(op, "MEMKEY") || !strings.Contains(op, "visible to admins only") {
 		t.Errorf("an operator sees a body on the hinted page:\n%s", op)
+	}
+}
+
+// shiftedCopy is the decoded document with what a shifted text list makes of it (proven with the real decoder,
+// TestRealDecoderPutsPasswordsUnderOtherNamesWhenTheTextsShift): the four passwords under names that are no secret.
+func shiftedCopy(t *testing.T, doc []byte, run string) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["cors_domain"], m["hostname"], m["mqtt_fulltopic"] = "FAKE-web-Zq8r-"+run, "FAKE-wifi2-Zq8r-"+run, "FAKE-mqtt-Zq8r-"+run
+	texts, ok := m["state_text"].([]any)
+	if !ok || len(texts) < 3 {
+		t.Fatalf("the fixture has no state_text[2]: %v", m["state_text"])
+	}
+	texts[2] = "FAKE-wifi1-Zq8r-" + run
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Why (#1334, D1): a secret is never rendered, in either role. Masking goes by the name, and a misread copy has the
+// passwords under other names, so no text of such a copy may reach a page: whichever side it is, in every view, also
+// when both copies were misread the same way. The preview checks each side alone, which tells swapped sides apart. The
+// exact side keeps its ordinary values, and the same documents without the mark are shown, so the pages are not empty.
+func TestAMisreadPasswordIsNeverRendered(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		older, newer bool
+	}{{"older side", true, false}, {"newer side", false, true}, {"both", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, bk, _ := newDiffEnv(t)
+			onlyDevice1(bk)
+			base := readSyn(t, "decoded.json")
+			bk.files[3], bk.files[6] = base, base
+			var ids []model.BackupID
+			if tc.older {
+				bk.files[3], ids = shiftedCopy(t, base, "a"), append(ids, 3)
+			}
+			if tc.newer {
+				bk.files[6], ids = shiftedCopy(t, base, "b"), append(ids, 6)
+			}
+			pages := []struct{ role, path string }{{"admin", "/backups/1/restore"}}
+			for _, role := range []string{"operator", "admin"} {
+				for _, q := range []string{"", "&all=1", "&view=unified", "&all=1&view=unified"} {
+					pages = append(pages, struct{ role, path string }{role, "/devices/1/backups/diff?a=3&b=6" + q})
+				}
+			}
+			get := func(role, path string) string {
+				resp, body := e.do(t, "GET", path, role, nil)
+				if resp.StatusCode != 200 || !strings.Contains(body, "cors_domain") {
+					t.Fatalf("%s %s: status %d, no row of cors_domain", role, path, resp.StatusCode)
+				}
+				return body
+			}
+			for _, p := range pages { // the control: without the mark the documents are on every page
+				if !strings.Contains(get(p.role, p.path), "Zq8r") {
+					t.Errorf("%s %s: the fixture does not reach the page", p.role, p.path)
+				}
+			}
+			markOlder(bk.list, ids...)
+			for _, p := range pages {
+				body := get(p.role, p.path)
+				if strings.Contains(body, "Zq8r") {
+					t.Errorf("%s %s: a misread password is shown", p.role, p.path)
+				}
+				if !strings.Contains(body, "value not shown (older decoder)") {
+					t.Errorf("%s %s: no row says that its value is not shown", p.role, p.path)
+				}
+				if exact := !tc.older || !tc.newer; exact && !strings.Contains(body, "synthetic-plug") {
+					t.Errorf("%s %s: the exact side lost its hostname", p.role, p.path)
+				}
+			}
+		})
+	}
+}
+
+// Why (#1334, D1): two copies of the same older decoder prove nothing about each other, and a number can be a secret
+// or bytes of one. So nothing of them is shown, in no view and to nobody; the page still says which settings differ.
+func TestTwoCopiesOfAnOlderDecoderShowNoValue(t *testing.T) {
+	e, bk, _ := newDiffEnv(t)
+	onlyDevice1(bk)
+	bk.files[3] = []byte(`{"hostname":"FAKE-one","tele_period":54321,"light":true,"same":77123,"list":[91827]}`)
+	bk.files[6] = []byte(`{"hostname":"FAKE-two","tele_period":12345,"light":false,"same":77123,"list":[18273]}`)
+	markOlder(bk.list, 3, 6)
+	const cmp = "/devices/1/backups/diff?a=3&b=6"
+	for _, p := range []struct{ role, path string }{{"operator", cmp}, {"operator", cmp + "&all=1"}, {"operator", cmp + "&all=1&view=unified"},
+		{"admin", cmp}, {"admin", cmp + "&all=1"}, {"admin", cmp + "&all=1&view=unified"}, {"admin", "/backups/1/restore"}} {
+		_, body := e.do(t, "GET", p.path, p.role, nil)
+		for _, want := range []string{"hostname", "tele_period", "light", "list[0]", "value not shown (older decoder)"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s %s: the page lacks %q", p.role, p.path, want)
+			}
+		}
+		for _, leak := range []string{"54321", "12345", "FAKE-", "77123", "91827", "18273"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("%s %s: the page shows %q", p.role, p.path, leak)
+			}
+		}
 	}
 }
 
