@@ -216,34 +216,25 @@ func HideBodies(in []Change) []Change {
 const misreadText = "value not shown (older decoder)"
 
 // HideMisread blanks, for every role, the values that may be misread: a copy an older decoder made (DecodedByOlder)
-// can hold a secret under the name of another setting (#1334). oldOlder and newOlder say which side is such a copy. A
-// value of it stays only when the other side is exact and holds the same one, or when it is a plain number outside
-// every array (the numbers of an array can spell a text). Two such copies that agree prove nothing. It masks after the
-// comparison, so Same, Secret and the counts come from the real values.
+// can hold a secret, or bytes of one, under the name of another setting (#1334). oldOlder and newOlder say which side is
+// such a copy. A value of it stays only when the other side is exact and holds the same one; two such copies that agree
+// prove nothing. It masks after the comparison, so Same, Secret and the counts come from the real values, and it only
+// removes: a secret row stays without values.
 func HideMisread(in []Change, oldOlder, newOlder bool) []Change {
 	out := make([]Change, len(in))
 	copy(out, in)
 	for i, c := range in {
-		confirmed := c.Old == c.New && oldOlder != newOlder
-		if oldOlder && !confirmed {
-			out[i].Old = hideMisread(c.Path, c.Old)
+		if c.Old == c.New && oldOlder != newOlder {
+			continue
 		}
-		if newOlder && !confirmed {
-			out[i].New = hideMisread(c.Path, c.New)
+		if oldOlder && c.Old != "" { // "" is absent
+			out[i].Old = misreadText
+		}
+		if newOlder && c.New != "" {
+			out[i].New = misreadText
 		}
 	}
 	return out
-}
-
-// hideMisread is raw, or the fixed text when it may be a text: a JSON string keeps its quotes in raw, so it is no number.
-func hideMisread(path, raw string) string {
-	if raw == "" { // absent
-		return raw
-	}
-	if _, err := strconv.ParseFloat(raw, 64); err == nil && !strings.Contains(path, "[") {
-		return raw
-	}
-	return misreadText
 }
 
 // volatileDecoded are the decoded settings the device rewrites by itself

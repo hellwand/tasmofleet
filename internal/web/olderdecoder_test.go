@@ -14,7 +14,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/transport"
 )
 
-const olderHint = "Decoded by an older decoder:</b> values may be off if the settings layout changed, so its texts and lists are not shown unless an exact copy holds the same value."
+const olderHint = "Decoded by an older decoder:</b> values may be off if the settings layout changed, so the comparison shows which settings differ, and of its values only those an exact copy holds too."
 
 // markOlder makes the decoded copies ids ones that an older decoder made.
 func markOlder(list []model.Backup, ids ...model.BackupID) {
@@ -188,19 +188,26 @@ func TestAMisreadPasswordIsNeverRendered(t *testing.T) {
 	}
 }
 
-// Why (#1334): hiding the texts must not make the comparison useless. A changed number is what a person looks for, and
-// two copies of the same older decoder still tell it, in Compare and in the preview; a changed text says that it changed.
-func TestTwoCopiesOfAnOlderDecoderStillShowTheirNumbers(t *testing.T) {
+// Why (#1334, D1): two copies of the same older decoder prove nothing about each other, and a number can be a secret
+// or bytes of one. So nothing of them is shown, in no view and to nobody; the page still says which settings differ.
+func TestTwoCopiesOfAnOlderDecoderShowNoValue(t *testing.T) {
 	e, bk, _ := newDiffEnv(t)
 	onlyDevice1(bk)
-	bk.files[3] = []byte(`{"hostname":"one","tele_period":54321}`)
-	bk.files[6] = []byte(`{"hostname":"two","tele_period":12345}`)
+	bk.files[3] = []byte(`{"hostname":"FAKE-one","tele_period":54321,"light":true,"same":77123,"list":[91827]}`)
+	bk.files[6] = []byte(`{"hostname":"FAKE-two","tele_period":12345,"light":false,"same":77123,"list":[18273]}`)
 	markOlder(bk.list, 3, 6)
-	for _, p := range []struct{ role, path string }{{"operator", "/devices/1/backups/diff?a=3&b=6"}, {"admin", "/backups/1/restore"}} {
+	const cmp = "/devices/1/backups/diff?a=3&b=6"
+	for _, p := range []struct{ role, path string }{{"operator", cmp}, {"operator", cmp + "&all=1"}, {"operator", cmp + "&all=1&view=unified"},
+		{"admin", cmp}, {"admin", cmp + "&all=1"}, {"admin", cmp + "&all=1&view=unified"}, {"admin", "/backups/1/restore"}} {
 		_, body := e.do(t, "GET", p.path, p.role, nil)
-		for _, want := range []string{"54321", "12345", "hostname", "value not shown (older decoder)"} {
+		for _, want := range []string{"hostname", "tele_period", "light", "list[0]", "value not shown (older decoder)"} {
 			if !strings.Contains(body, want) {
-				t.Errorf("%s: the page lacks %q:\n%s", p.path, want, body)
+				t.Errorf("%s %s: the page lacks %q", p.role, p.path, want)
+			}
+		}
+		for _, leak := range []string{"54321", "12345", "FAKE-", "77123", "91827", "18273"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("%s %s: the page shows %q", p.role, p.path, leak)
 			}
 		}
 	}

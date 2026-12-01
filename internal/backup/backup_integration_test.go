@@ -333,8 +333,8 @@ func TestRealDecoderPutsPasswordsUnderOtherNamesWhenTheTextsShift(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flat := fmtChanges(HideMisread(changes, false, true)); strings.Contains(flat, "Zq8r") {
-		t.Error("a password of the shifted dump is shown")
+	if flat := fmt.Sprint(HideMisread(changes, false, true)); strings.Contains(flat, "Zq8r") {
+		t.Error("a password of the shifted dump is shown, as a value or in a path")
 	}
 }
 

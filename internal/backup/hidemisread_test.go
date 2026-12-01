@@ -1,14 +1,16 @@
 package backup
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// Why (#1334, D1): the name of a setting an older decoder read does not tell whether its value is a secret, so only
-// what cannot be one, or what an exact copy holds as well, is shown of that side. Two misread copies that agree prove
+// Why (#1334, D1): the name of a setting an older decoder read does not tell whether its value is a secret, and a
+// number can be one (or bytes of one), so only what an exact copy holds as well is shown of that side. Two misread copies that agree prove
 // nothing. The other side keeps its values: it was read exactly.
-func TestHideMisreadShowsOnlyWhatCannotBeASecret(t *testing.T) {
+func TestHideMisreadShowsOnlyWhatAnExactCopyHolds(t *testing.T) {
 	const x = "value not shown (older decoder)"
 	for _, tc := range []struct {
 		name               string
@@ -23,8 +25,12 @@ func TestHideMisreadShowsOnlyWhatCannotBeASecret(t *testing.T) {
 		{"old side equals the exact one", Change{Path: "hostname", Old: `"a"`, New: `"a"`, Same: true}, true, false, `"a"`, `"a"`},
 		{"an equal array element is confirmed too", Change{Path: "state_text[2]", Old: `"a"`, New: `"a"`, Same: true}, false, true, `"a"`, `"a"`},
 		{"two misread copies that agree", Change{Path: "hostname", Old: `"a"`, New: `"a"`, Same: true}, true, true, x, x},
-		{"different numbers", Change{Path: "tele_period", Old: `300`, New: `-1.5`}, true, true, `300`, `-1.5`},
-		{"a nested number", Change{Path: "mqtt.port", Old: `1883`, New: `1884`}, true, true, `1883`, `1884`},
+		{"different numbers", Change{Path: "tele_period", Old: `300`, New: `-1.5`}, true, true, x, x},
+		{"a nested number", Change{Path: "mqtt.port", Old: `1883`, New: `1884`}, true, true, x, x},
+		{"a number against an exact one", Change{Path: "tele_period", Old: `300`, New: `10`}, false, true, `300`, x},
+		{"a number that an exact copy holds", Change{Path: "tele_period", Old: `300`, New: `300`, Same: true}, true, false, `300`, `300`},
+		{"two misread numbers that agree", Change{Path: "tele_period", Old: `300`, New: `300`, Same: true}, true, true, x, x},
+		{"a boolean", Change{Path: "flag", Old: `true`, New: `false`}, true, true, x, x},
 		{"a number in an array", Change{Path: "bytes[0]", Old: `65`, New: `66`}, true, true, x, x},
 		{"a number below an array", Change{Path: "timer[0].time", Old: `65`, New: `66`}, true, true, x, x},
 		{"hex text", Change{Path: "flag", Old: `"0x41"`, New: `"0x42"`}, true, true, x, x},
@@ -49,5 +55,85 @@ func TestHideMisreadShowsOnlyWhatCannotBeASecret(t *testing.T) {
 				t.Errorf("the input changed to %+v", in[0])
 			}
 		})
+	}
+}
+
+// misreadPair is two documents that hold the same secret in each way the comparison knows one by: the name, the shape
+// of the value, and a body; and one under a harmless name that only the second, misread one has.
+const (
+	misreadExact = `{"mqtt_pwd":"FAKE-name-Zq8r","friendlyname":"http://u:FAKE-shape-Zq8r@h","rules":["FAKE-body-Zq8r"],"hostname":"plug"}`
+	misreadCopy  = `{"mqtt_pwd":"FAKE-name-Zq8r","friendlyname":"http://u:FAKE-shape-Zq8r@h","rules":["FAKE-body-Zq8r"],"hostname":"FAKE-shift-Zq8r"}`
+)
+
+// Why (#1334, D1 to D4): "an exact copy holds the same value" makes a value no less of a secret. The normal masks come
+// first: an identical secret is printed on neither side, and an identical body is the admins' only.
+func TestAnIdenticalSecretIsNotShownBecauseTheExactCopyHoldsIt(t *testing.T) {
+	changes, err := Compare([]byte(misreadExact), []byte(misreadCopy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := HideMisread(changes, false, true)
+	for _, leak := range []string{"FAKE-name", "FAKE-shape", "FAKE-shift"} {
+		if strings.Contains(fmt.Sprint(admin), leak) {
+			t.Errorf("an admin sees %s: %+v", leak, admin)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(admin), "FAKE-body") {
+		t.Error("the confirmed body is hidden from admins too, so the operator's check below shows nothing")
+	}
+	if op := fmt.Sprint(HideBodies(admin)); strings.Contains(op, "Zq8r") {
+		t.Errorf("an operator sees a secret: %s", op)
+	}
+}
+
+// Why (#1334): the masks run one after another, and none of them may bring back what another took away. They only
+// remove, so every order ends without a value.
+func TestNoOrderOfTheMasksRestoresAMisreadValue(t *testing.T) {
+	changes, err := Compare([]byte(misreadExact), []byte(misreadCopy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	misread := func(in []Change) []Change { return HideMisread(in, true, true) }
+	for name, masks := range map[string][]func([]Change) []Change{
+		"compare page": {misread, HideBodies},
+		"preview":      {FilterVolatile, misread},
+		"bodies first": {HideBodies, misread},
+		"filter last":  {misread, HideBodies, FilterVolatile},
+	} {
+		out := changes
+		for _, mask := range masks {
+			out = mask(out)
+		}
+		if strings.Contains(fmt.Sprint(out), "Zq8r") {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+}
+
+// Why (#1334): a fixed text that followed the value (its length, its type, whether it equals the other side) would tell
+// something about a secret. What stays on such a row is what the comparison says anyway: changed or not, and absent.
+func TestTheMaskedTextTellsNothingAboutTheValue(t *testing.T) {
+	for _, v := range []string{`"a"`, `"a much longer FAKE value"`, `""`, `0`, `-17.25`, `true`, `null`, `[]`} {
+		for _, other := range []string{v, `"other"`} {
+			got := HideMisread([]Change{{Path: "hostname", Old: v, New: other, Same: v == other}}, true, true)[0]
+			if want := (Change{Path: "hostname", Old: misreadText, New: misreadText, Same: v == other}); got != want {
+				t.Errorf("%s against %s: %+v, want %+v", v, other, got, want)
+			}
+		}
+	}
+}
+
+// Why (#1334): the path is always shown. It is made of the decoder's own names and indexes, so a text that looks like a
+// document, or like a path, must stay one value.
+func TestATextOfACopyNeverBecomesAPath(t *testing.T) {
+	doc := []byte(`{"state_text":["{\"Zq8r\":1}","[\"Zq8r\"]","Zq8r.Zq8r[0]"],"rules":["Backlog Zq8r 1; Rule1 ON Zq8r#x DO Zq8r ENDON"]}`)
+	changes, err := Compare([]byte(`{"gone":1}`), doc)
+	if err != nil || len(changes) != 5 {
+		t.Fatalf("%d rows, %v", len(changes), err)
+	}
+	for _, c := range changes {
+		if strings.Contains(c.Path, "Zq8r") {
+			t.Errorf("the path %q holds a value", c.Path)
+		}
 	}
 }
