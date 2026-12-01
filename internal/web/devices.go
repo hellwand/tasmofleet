@@ -397,6 +397,8 @@ type deviceTabs struct {
 	APIOff bool
 	// ACL shows the broker ACL notice by the Back up button: this device's backup goes over MQTT, whether or not Back up is usable right now (#853)
 	ACL bool
+	// Moved is the note that the device reports another address (movedOf, #1333); nil: nothing to say
+	Moved *movedNote
 }
 
 // tabsFor builds the device tabs for the viewer. Settings and Console are

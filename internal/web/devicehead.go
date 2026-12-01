@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ func (h *handler) headWith(v view, d model.Device, hl model.Health, running *mod
 	if pathsOK && p.Backup == transport.MQTT && h.brokerACLOpen() {
 		t.ACL = true
 	}
+	t.Moved = h.movedOf(d)
 	t.CanReplace = h.canReplace(v)
 	_, t.Drift = h.d.Backups.(LiveSnapshotter)
 	if cl, ok := h.d.Firmware.(firmware.CachedLister); ok && v.Features.Updates {
@@ -76,6 +78,47 @@ func (h *handler) headWith(v view, d model.Device, hl model.Health, running *mod
 		t.OfflineHTTP = offlineHTTPNote(hl)
 	}
 	return t
+}
+
+// movedNote is the header's note that the device reports another address than the one TasmoFleet uses (#1333).
+type movedNote struct {
+	IP, Stored string
+	At         time.Time // when the network facts were read, as Words
+	Words      string
+}
+
+// movedIP is the IP the device reports when it contradicts the stored address. The overview's IP address row is wider: it
+// shows every reading that differs (addressRows). A DNS name, an address of the other family and the same address in
+// another spelling contradict nothing. Nor does the Wi-Fi address of a board that also has Ethernet: the facts hold one
+// interface (the Wi-Fi one while it has an address), so TasmoFleet may well be using the other. An address with a zone is
+// refused: the zone is local to one host, and netip.ParseAddr takes any text as one, so a device could put a sentence into
+// the header.
+func movedIP(d model.Device) (string, bool) {
+	if d.Net.ReadAt.IsZero() || !d.Net.Wired && macShown(d, true) != d.MAC {
+		return "", false
+	}
+	ip, err := netip.ParseAddr(d.Net.IP)
+	stored, serr := netip.ParseAddr(d.Address)
+	if err != nil || serr != nil {
+		return "", false
+	}
+	ip, stored = ip.Unmap(), stored.Unmap()
+	if ip.Zone() != "" || stored.Zone() != "" || ip.IsUnspecified() || ip.Is4() != stored.Is4() || ip == stored {
+		return "", false
+	}
+	return ip.String(), true
+}
+
+// movedOf is the header's note, nil when the device reports no other address. The note takes no side and offers nothing to
+// click: nothing stored says whether the reading or the address is newer (a person may have corrected the address, and
+// nothing has read the device since), so a way to change the address could lead to undoing the correction. It is made from
+// what is stored and looks nothing up: the header is built on every page and every live refresh.
+func (h *handler) movedOf(d model.Device) *movedNote {
+	ip, ok := movedIP(d)
+	if !ok {
+		return nil
+	}
+	return &movedNote{IP: ip, Stored: d.Address, At: d.Net.ReadAt, Words: agoWords(h.d.Clock.Now(), d.Net.ReadAt)}
 }
 
 // offlineHTTPNote is what HTTP showed after the device went offline by its last will: the page's probe reaches

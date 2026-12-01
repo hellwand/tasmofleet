@@ -47,3 +47,39 @@ test("a refreshed name shows in the header, breadcrumb, title and list without a
   await page.goto(app.url + "/devices");
   await expect(page.getByRole("link", { name: NEW, exact: true })).toBeVisible();
 });
+
+// #1333: a device that moved kept the address TasmoFleet uses in its header, so it looked as if nothing had been read. The
+// header names the address the device reports next to it, at phone width too. Right after an edit the reading is older than
+// the address, so the note takes no side and is plain text: nothing in it offers to undo the edit.
+test("the header says that the device reports another address and takes no side", async ({ page }) => {
+  await page.setExtraHTTPHeaders({ "X-authentik-username": "adam", "X-authentik-groups": "adm" });
+  await page.goto(app.url + "/devices");
+  const href = await page.getByRole("link", { name: "plug-4m-http", exact: true }).getAttribute("href");
+  await page.goto(app.url + href);
+  await page.getByRole("button", { name: "Refresh identity" }).click();
+  await expect(page.getByText("Identity refreshed.")).toBeVisible();
+  const note = page.locator("#devhd-moved");
+  await expect(note).toHaveCount(0);
+  const setAddress = async (a: string) => {
+    await page.goto(app.url + href + "/edit");
+    await page.locator("input[name=address]").fill(a);
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.waitForURL(app.url + href + "**");
+  };
+  await page.goto(app.url + href + "/edit");
+  const used = await page.locator("input[name=address]").inputValue();
+  await setAddress(used.replace("127.0.0.1", "127.0.0.2"));
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const tab of ["", "/backups"]) {
+      await page.goto(app.url + href + tab);
+      await expect(note).toContainText(/^\s*Reports 127\.0\.0\.1 \(read .+\)\. TasmoFleet uses 127\.0\.0\.2\./);
+      const wider = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      await expect(note.getByRole("link")).toHaveCount(0);
+      expect(wider, `${tab || "overview"} at ${width} px scrolls sideways`).toBeLessThanOrEqual(0);
+    }
+  }
+  await setAddress(used);
+  await page.goto(app.url + href);
+  await expect(note).toHaveCount(0);
+});

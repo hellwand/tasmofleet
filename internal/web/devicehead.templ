@@ -108,6 +108,13 @@ templ deviceHead(t deviceTabs, attrs templ.Attributes) {
 				</div>
 			}
 		</div>
+		if m := t.Moved; m != nil {
+			// The address above is the one TasmoFleet uses; what the device reports differs (#1333). Neither is
+			// called the right one: the reading may be older than the address (movedOf).
+			<p class="devcard-note devhd-moved" id="devhd-moved">
+				Reports <span class="mono" data-visual-mask>{ m.IP }</span> (read <time title={ stamp(m.At) } { ui.StampAttrs(m.At, ui.StampTitle)... }>{ m.Words }</time>). TasmoFleet uses <span class="mono" data-visual-mask>{ m.Stored }</span>.
+			</p>
+		}
 		if lines := t.headReasons(); len(lines) > 0 {
 			// Why a button cannot act, in a row of its own under the buttons (the broker notice's place, #853), only where the
 			// slot's banner does not say it: a held device, an API that is off, a Back up without a path on an online device.

@@ -8551,6 +8551,13 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   flex: 1 1 100%;
   min-width: 0;
 }
+/* the device reports another address than the one TasmoFleet uses (#1333): a full row as well; an IPv6 address has no
+   break opportunity, so it breaks anywhere instead of running past the edge */
+.devhd-moved {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .devhd ~ .banner {
   margin: 0 0 var(--sp-12);
 }
