@@ -139,6 +139,22 @@ test("bulk cleanup: deleted devices' backups, unreferenced files, Prune now", as
   await page.goto(`${app.url}/devices/${live.id}/backups`);
   await expect(page.locator(".bk-row")).toHaveCount(1);
   await expect(page.locator(".bk-row .bdg", { hasText: "Newest" })).toHaveCount(1);
+
+  // --- nothing to do is no page of its own (#1126): the request goes back to the list, which says so in a banner
+  // with no button to the dashboard, and the banner ends with the next navigation
+  await page.goto(`${app.url}/devices/${live.id}/backups/delete`); // Delete selected with nothing ticked
+  await expect(page).toHaveURL(new RegExp(`/devices/${live.id}/backups\\?nothing=selected$`));
+  await expect(page.locator(".bk-nothing")).toContainText("No backup selected. Pick one in the list.");
+  await expect(page.getByRole("link", { name: "Go to the dashboard" })).toHaveCount(0);
+  await page.goto(app.url + "/devices/backups/orphans/delete"); // the same on Devices -> Backups
+  await expect(page).toHaveURL(/\/devices\/backups\?nothing=selected$/);
+  await expect(page.locator(".bk-nothing")).toContainText("No backup selected. Pick one in the list.");
+  await page.goto(app.url + "/devices/backups/prune"); // nothing is left to prune: the Prune now above took it
+  await expect(page).toHaveURL(/\/devices\/backups\?nothing=prune$/);
+  await expect(page.locator(".bk-nothing")).toContainText("Nothing to prune");
+  await expect(page.getByRole("link", { name: "Go to the dashboard" })).toHaveCount(0);
+  await page.locator(".bk-table th a").first().click(); // any navigation of the page ends it
+  await expect(page.locator(".bk-nothing")).toHaveCount(0);
 });
 
 // Why (#622): admins only. An operator sees the counts and the lists, no box and no button that

@@ -42,6 +42,8 @@ type backupsView struct {
 	CanEdit        bool   // the Edit link of the empty tab's next step (admins)
 	CanKeep        bool   // the Keep toggle (N1)
 	CanDelete      bool   // Delete per row, Delete selected, Prune now (admins)
+	// Notice is the banner a "nothing to do" answer left on the tab (deviceNothingNotice), "" for none.
+	Notice string
 
 	Rows      []backupRow
 	Prune     []backupRow // the runs the next pruning removes: the Prune now dialog
@@ -393,6 +395,7 @@ func (h *handler) backupsPage(w http.ResponseWriter, r *http.Request) {
 	if hasRet {
 		p.Retention, p.PruneText = ret.Line(), pruneText(ret)
 	}
+	pruneKnown := hasRet && err == nil
 	newest := backup.NewestRun(list)
 	runs := backupRuns(list)
 	var total int64
@@ -449,6 +452,7 @@ func (h *handler) backupsPage(w http.ResponseWriter, r *http.Request) {
 	if len(runs) > 0 {
 		p.Total = plural(len(runs), "backup") + " · " + humanBytes(total)
 	}
+	p.Notice = deviceNothingNotice(r.URL.Query(), p, pruneKnown)
 	p.Rows = withAttempts(p.Rows, ret.Attempts)
 	if v.IsAdmin {
 		h.linkPasswordForm(r.Context(), v.Base, d.ID, p.Rows)
@@ -565,6 +569,45 @@ func backupTakenText(q url.Values) string {
 	return backup.Note(kinds, q.Get("via"), q.Get("files")) + "."
 }
 
+// nothingKey is the query key of a "nothing to do" answer: Delete selected with nothing ticked, Prune now with
+// nothing to prune. Such an answer deletes nothing, so it is not a page of its own: it goes back (303) to the list the
+// person was on and the list says it in a banner (#1126). The value is a key of deviceNothing or fleetNothing and
+// never a sentence, so a link cannot put words on the page. It is not ok=, which feeds the flash (a green toast that
+// fades after a few seconds): this banner stays until the next navigation, which carries no nothing=.
+const nothingKey = "nothing"
+
+// deviceNothing words the keys of the device's Backups tab.
+var deviceNothing = map[string]string{
+	"selected": "No backup selected. Pick one in the list.",
+	"prune":    "Nothing to prune: every backup is within the retention or kept.",
+}
+
+// fleetNothing words the keys of Devices -> Backups: the bulk routes' answers. "left" and "file" have no state to
+// check on the page, so they are said as they come; "prune" and "files" are states, see fleetNothingNotice.
+var fleetNothing = map[string]string{
+	"selected": "No backup selected. Pick one in the list.",
+	"left":     "Nothing to delete: the selected backups are kept or gone. A kept backup is released before it can be deleted.",
+	"file":     "No file selected.",
+	"files":    "Nothing to delete: no file is left that no backup entry points to.",
+	"prune":    "Nothing to prune: no device has a backup beyond the retention that Prune now may take.",
+}
+
+// nothingBack answers a request that has nothing to do: back to the list at page, with the key of the reason.
+func nothingBack(w http.ResponseWriter, r *http.Request, page, key string) {
+	redirect(w, r, page+"?"+url.Values{nothingKey: {key}}.Encode())
+}
+
+// deviceNothingNotice is the banner of a nothing-to-do answer on the device's Backups tab. Only an admin sees it,
+// because only an admin's routes produce it. "Nothing to prune" is a state: it shows only while the tab itself lists
+// nothing to prune (pruneKnown: the retention was read), so an old link cannot say so above a Prune now button.
+func deviceNothingNotice(q url.Values, p backupsView, pruneKnown bool) string {
+	key := q.Get(nothingKey)
+	if !p.CanDelete || (key == "prune" && (!pruneKnown || len(p.Prune) > 0)) {
+		return ""
+	}
+	return deviceNothing[key]
+}
+
 // backupsNotice is the notice after an action that came back to the tab.
 func backupsNotice(r *http.Request) string {
 	q := r.URL.Query()
@@ -627,11 +670,14 @@ func (h *handler) backupDeleteSelectedConfirm(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ids, ok := backupIDsOf(r.URL.Query()["id"])
-	if !ok {
+	switch {
+	case !ok:
 		h.notFound(w, r)
-		return
+	case len(ids) == 0:
+		nothingBack(w, r, devPath(d.ID, "/backups"), "selected")
+	default:
+		h.confirmRunDeletion(w, r, d, ids, false)
 	}
-	h.confirmRunDeletion(w, r, d, ids, false)
 }
 
 // backupPruneConfirm is "Prune now" as a page (the dialog's twin without JavaScript): the runs
@@ -652,11 +698,7 @@ func (h *handler) backupPruneConfirm(w http.ResponseWriter, r *http.Request) {
 		ids = append(ids, b.ID)
 	}
 	if len(ids) == 0 {
-		v := h.view(r, "Nothing to prune", "device", messageData{
-			Text: "Nothing to prune: every backup of " + d.Name + " is within the retention or kept.", LinkText: "Back to the backups",
-			Link: fmt.Sprintf("/devices/%d/backups", d.ID), LinkPrimary: true})
-		v.Crumbs = []ui.Crumb{{Label: d.Name, Path: devPath(d.ID, "")}, {Label: "Backups", Path: devPath(d.ID, "/backups")}, {Label: "Prune"}}
-		h.message(w, r, http.StatusOK, v)
+		nothingBack(w, r, devPath(d.ID, "/backups"), "prune")
 		return
 	}
 	h.confirmRunDeletion(w, r, d, ids, true)
@@ -671,11 +713,6 @@ func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d m
 		h.notFound(w, r)
 		return
 	}
-	if len(ids) == 0 {
-		h.message(w, r, http.StatusUnprocessableEntity, h.deviceMessageView(r, d, "Nothing selected", messageData{
-			Text: "Nothing to delete: no backup was selected.", LinkText: "Back to the backups", Link: back}))
-		return
-	}
 	plan, err := del.PlanDeleteRuns(r.Context(), d.ID, ids)
 	switch {
 	case err == nil:
@@ -686,16 +723,25 @@ func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d m
 		h.fail(w, r, err)
 		return
 	}
-	n := plan.Runs
-	if n == 0 {
-		n = len(ids)
+	// Name every backup that goes. The plan counts runs; the list says which. When the two cannot be matched the page
+	// cannot say what it would delete, and an irreversible deletion that cannot be named is not offered.
+	list, err := h.d.Backups.List(r.Context(), d.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
+	facts, named := runFacts(list, ids, plan.Runs)
+	if !named {
+		h.notFound(w, r)
+		return
+	}
+	n := plan.Runs
 	c := actionConfirm{
 		Title:  "Delete " + plural(n, "backup") + "?",
 		Text:   plural(n, "backup") + " of " + d.Name + " (dump, snapshot and decoded copy of each) will be deleted. This cannot be undone.",
 		Crumbs: []ui.Crumb{{Label: d.Name, Path: devPath(d.ID, "")}, {Label: "Backups", Path: back}},
 		Last:   "Delete selected", Action: fmt.Sprintf("/devices/%d/backups/delete", d.ID), Verb: "Delete " + plural(n, "backup"),
-		CancelHref: back, CancelLabel: "Cancel",
+		CancelHref: back, CancelLabel: "Cancel", Facts: facts,
 	}
 	if prune {
 		c.Title, c.Last, c.Verb = "Prune "+plural(n, "backup")+" now?", "Prune now", "Prune "+plural(n, "backup")
@@ -711,4 +757,30 @@ func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d m
 	}
 	c.Fields = append(c.Fields, confirmField{Name: "confirm", Value: "1"})
 	h.renderActionConfirm(w, r, "device", c)
+}
+
+// runFacts is one row per backup the posted ids name, newest first: its instant (a time element, so the viewer reads
+// it in their own zone like in the list), then what the list's row says (size, firmware, what started it). ok is
+// false when the ids and the list cannot be matched: an id the list does not hold, a run it has no row for, or a
+// number of runs other than want (what the plan counted).
+func runFacts(list []model.Backup, ids []model.BackupID, want int) (facts []confirmFact, ok bool) {
+	byID := make(map[model.BackupID]model.Backup, len(list))
+	for _, b := range list {
+		byID[b.ID] = b
+	}
+	taken := map[time.Time]bool{}
+	for _, id := range ids {
+		b, found := byID[id]
+		if !found {
+			return nil, false
+		}
+		taken[b.TakenAt] = true
+	}
+	for _, run := range backupRuns(list) {
+		if taken[run.TakenAt] {
+			delete(taken, run.TakenAt)
+			facts = append(facts, confirmFact{Name: "Backup", At: run.TakenAt, Tail: " · " + runDetail(run)})
+		}
+	}
+	return facts, len(taken) == 0 && len(facts) == want
 }

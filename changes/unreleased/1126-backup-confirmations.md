@@ -1,0 +1,5 @@
+---
+section: Changed
+user: Deleting backups names which ones, and "nothing to do" no longer opens a dead-end page.
+---
+Delete selected on a device's Backups tab, and Prune now as a page, list every backup that goes (its date, size and firmware, one row each) instead of only the count, so an irreversible deletion no longer has unnamed targets; the dates show in your own time zone like the list. The single delete asks once, in its question, instead of repeating the date in a row below. Delete selected with nothing ticked, Prune now with nothing to prune, and their twins on Devices, Backups (no backup or no file selected, only kept backups selected, no unreferenced file left) used to open a page of their own titled "Nothing deleted", with a button to the dashboard. They now go back to the list you were on, which says it in a banner ("No backup selected. Pick one in the list."); the banner stays until your next click and shows only while it is still true. A link with an id that is no number now answers 404 on Devices, Backups too, as on the device's own page (#1126)

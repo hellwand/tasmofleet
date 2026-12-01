@@ -198,17 +198,19 @@ func trailScenes() []trailScene {
 		}, func(t *testing.T, e *env) []trailPage {
 			return []trailPage{{method: "GET", path: "/devices/bulk/result/7?id=1", want: "Devices / List / Bulk action"}}
 		}},
-		{"device backups", func(t *testing.T) *env { e, _, _ := newAdminEnv(t); return e }, func(t *testing.T, e *env) []trailPage {
+		{"device backups", func(t *testing.T) *env {
+			e, k, _ := newAdminEnv(t)
+			k.pruned = []model.Backup{k.list[1]} // something to prune: with nothing, the page goes back to the list (#1126)
+			return e
+		}, func(t *testing.T, e *env) []trailPage {
 			return []trailPage{
 				{method: "GET", path: "/devices/1/backups", want: "Devices / kitchen", object: "kitchen"},
-				{method: "GET", path: "/devices/1/backups/prune", want: "Devices / kitchen / Backups / Prune", object: "kitchen"},
+				{method: "GET", path: "/devices/1/backups/prune", want: "Devices / kitchen / Backups / Prune now", object: "kitchen"},
 				{method: "GET", path: "/devices/1/backups/delete?id=4", want: "Devices / kitchen / Backups / Delete selected", object: "kitchen"},
 				// rule 3: a device is named by its name, never "Device"
 				{method: "GET", path: "/backups/4/delete", want: "Devices / kitchen / Backups / Delete", object: "kitchen"},
 				{method: "GET", path: "/backups/4/restore", want: "Devices / kitchen / Restore", object: "kitchen"},
 				{method: "GET", path: "/devices/1/replace", want: "Devices / kitchen", object: "kitchen"},
-				// the answer to an action on one device reads like the device's own pages and lights no tab (it said List)
-				{method: "GET", path: "/devices/1/backups/delete", want: "Devices / kitchen / Nothing selected", object: "kitchen", status: 422},
 			}
 		}},
 		{"device action answers", func(t *testing.T) *env {

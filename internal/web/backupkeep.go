@@ -124,19 +124,21 @@ func (h *handler) backupDeleteSelected(w http.ResponseWriter, r *http.Request) {
 		}
 		ids = append(ids, model.BackupID(n))
 	}
-	refuse := func(text string) {
-		h.message(w, r, http.StatusUnprocessableEntity, h.view(r, "Nothing deleted", "devices", messageData{
-			Text: text, LinkText: "Back to the backups", Link: fmt.Sprintf("/devices/%d/backups", id)}))
+	if len(ids) == 0 { // nothing to delete, with or without the confirmation: back to the list, which says so (#1126)
+		nothingBack(w, r, devPath(id, "/backups"), "selected")
+		return
 	}
-	if r.PostFormValue("confirm") != "1" {
-		refuse("Nothing was deleted: the deletion was not confirmed.")
+	if r.PostFormValue("confirm") != "1" { // a guard, not a soft notice: it names backups and stays refused
+		h.message(w, r, http.StatusUnprocessableEntity, h.view(r, "Nothing deleted", "devices", messageData{
+			Text: "Nothing was deleted: the deletion was not confirmed.", LinkText: "Back to the backups",
+			Link: devPath(id, "/backups"), LinkOnly: true}))
 		return
 	}
 	del, _ := h.backupBulkDeleter()
 	d, err := del.DeleteRuns(r.Context(), actor(r), id, ids)
 	switch {
 	case errors.Is(err, backup.ErrNothingSelected):
-		refuse("Nothing was deleted: no backup was selected.")
+		nothingBack(w, r, devPath(id, "/backups"), "selected")
 	case errors.Is(err, backup.ErrForeignBackup), errors.Is(err, store.ErrNotFound):
 		h.notFound(w, r)
 	case err != nil:

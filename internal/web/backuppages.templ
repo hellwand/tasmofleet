@@ -35,6 +35,9 @@ func backupsBlockedText(blocked string) string {
 templ backupsTab(p backupsView) {
 	@p.Head
 	<div class="bk-page">
+		if p.Notice != "" {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Text: p.Notice, Class: "bk-nothing"})
+		}
 		if len(p.Rows) == 0 {
 			if p.CanBackup && p.Blocked != "" {
 				// no button that cannot act: the page says why nothing can be taken now (#1072)

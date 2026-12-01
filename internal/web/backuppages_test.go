@@ -301,3 +301,191 @@ func TestTheSelectionBarHasANoteForADisabledCompare(t *testing.T) {
 		t.Errorf("the note's id must be unique on the page")
 	}
 }
+
+// nothingBanner is the banner of a "nothing to do" answer on a list page: a status banner without the flash mark
+// (a flash is a green toast that fades after a few seconds; this one stays until the next navigation).
+func nothingBanner(t *testing.T, body, text string) bool {
+	t.Helper()
+	i := strings.Index(body, text)
+	if i < 0 {
+		return false
+	}
+	open := strings.LastIndex(body[:i], `<div class="banner `)
+	seg := ""
+	if open >= 0 {
+		seg = body[open:i]
+	}
+	if open < 0 || strings.Contains(seg, "</div>") || !strings.Contains(seg, `role="status"`) { // the text is the banner's own, in its first inner div
+		t.Errorf("the sentence %q is on the page but not in a status banner:\n%.600s", text, body[max(0, i-300):])
+		return false
+	}
+	if strings.Contains(seg, "data-flash") {
+		t.Errorf("the banner is a flash: it would fade away after a few seconds:\n%s", seg)
+	}
+	return true
+}
+
+// Why (#1126): "nothing selected" and "nothing to prune" are not failures, and a page of their own with a button to
+// the dashboard (a place that has nothing to do with backups) left the person with two clicks to get back to the
+// list they were on. Every such answer now goes back to the list (303) and the list says it in a banner. The
+// sentence is chosen by a fixed key of the link and never carried in it, so a crafted link cannot put words on the
+// page, and nothing is deleted on the way.
+func TestNothingToDoGoesBackToTheListWithABanner(t *testing.T) {
+	e, k, _ := newAdminEnv(t)
+	const back = "/devices/1/backups?nothing="
+	for name, req := range map[string]func() (*result, string){
+		"confirmed post, no id": func() (*result, string) {
+			return e.do(t, "POST", "/devices/1/backups/delete", "admin", url.Values{"confirm": {"1"}})
+		},
+		"post with neither":  func() (*result, string) { return e.do(t, "POST", "/devices/1/backups/delete", "admin", url.Values{}) },
+		"delete page, no id": func() (*result, string) { return e.do(t, "GET", "/devices/1/backups/delete", "admin", nil) },
+	} {
+		r, _ := req()
+		if loc := r.Header.Get("Location"); r.StatusCode != 303 || !strings.HasSuffix(loc, back+"selected") {
+			t.Errorf("%s: %d %q, want a redirect to the list with nothing=selected (it was a 422 page)", name, r.StatusCode, loc)
+		}
+	}
+	if len(k.selected) != 0 {
+		t.Fatalf("a request without a selection deleted %v", k.selected)
+	}
+	_, tab := e.do(t, "GET", "/devices/1/backups?nothing=selected", "admin", nil)
+	if !nothingBanner(t, tab, "No backup selected. Pick one in the list.") {
+		t.Errorf("the list does not say that nothing was selected:\n%.800s", tab)
+	}
+	if strings.Contains(tab, "Go to the dashboard") || strings.Contains(tab, "Nothing deleted") {
+		t.Error("the list carries the old dead-end page's words")
+	}
+
+	// Prune now with nothing to prune: the page twin of the dialog goes back to the list as well
+	if r, _ := e.do(t, "GET", "/devices/1/backups/prune", "admin", nil); r.StatusCode != 303 || !strings.HasSuffix(r.Header.Get("Location"), back+"prune") {
+		t.Errorf("nothing to prune: %d %q (it was a page titled Nothing to prune)", r.StatusCode, r.Header.Get("Location"))
+	}
+	_, tab = e.do(t, "GET", "/devices/1/backups?nothing=prune", "admin", nil)
+	if !nothingBanner(t, tab, "Nothing to prune: every backup is within the retention or kept.") {
+		t.Errorf("the list does not say that nothing is to be pruned:\n%.800s", tab)
+	}
+
+	// an unconfirmed post that names backups is a guard, not a soft notice: it stays refused, and leads only back
+	r, page := e.do(t, "POST", "/devices/1/backups/delete", "admin", url.Values{"id": {"4"}})
+	if r.StatusCode != 422 || strings.Contains(page, "Go to the dashboard") || !strings.Contains(page, `href="/tf/devices/1/backups">Back to the backups`) {
+		t.Errorf("unconfirmed with ids: %d, want the 422 page that leads back to the backups only:\n%.800s", r.StatusCode, page)
+	}
+	if len(k.selected) != 0 {
+		t.Fatalf("the refused post deleted %v", k.selected)
+	}
+}
+
+// Why (#1126): a banner that always followed the key would let a bookmark, an old tab or a crafted link claim
+// "Nothing to prune" above a Prune now button that would take backups. A state banner shows only while its cause
+// holds; free text and unknown keys show nothing; and only an admin sees it, because only an admin's routes produce it.
+func TestNothingBannerShowsOnlyWhileItsCauseHoldsAndNeverTheLinkText(t *testing.T) {
+	e, k, _ := newAdminEnv(t)
+	const prune = "Nothing to prune: every backup is within the retention or kept."
+	_, tab := e.do(t, "GET", "/devices/1/backups?nothing=prune", "admin", nil)
+	if !nothingBanner(t, tab, prune) {
+		t.Fatalf("with nothing to prune the banner must show (otherwise the cases below prove nothing):\n%.800s", tab)
+	}
+	if _, op := e.do(t, "GET", "/devices/1/backups?nothing=prune", "operator", nil); strings.Contains(op, prune) {
+		t.Error("an operator, who has no Prune now and no Delete selected, sees the banner")
+	}
+	for _, key := range []string{"bogus", "No%20backup%20selected.%20Pick%20one", "%3Cb%3Ehi%3C%2Fb%3E", ""} {
+		_, body := e.do(t, "GET", "/devices/1/backups?nothing="+key, "admin", nil)
+		if strings.Contains(body, "bk-nothing") || strings.Contains(body, "Pick one") || strings.Contains(body, "<b>hi</b>") {
+			t.Errorf("nothing=%q: a banner or the link text is on the page:\n%.600s", key, body)
+		}
+	}
+	// a run is due for pruning now: the claim would be false
+	old := k.list[1]
+	k.pruned = []model.Backup{old}
+	_, tab = e.do(t, "GET", "/devices/1/backups?nothing=prune", "admin", nil)
+	if strings.Contains(tab, prune) || !strings.Contains(tab, `id="dlg-prune"`) {
+		t.Errorf("the banner says nothing is to be pruned beside a Prune now button:\n%.800s", tab)
+	}
+	// the selection banner has no cause to re-check: it states what happened to the request
+	if _, tab = e.do(t, "GET", "/devices/1/backups?nothing=selected", "admin", nil); !nothingBanner(t, tab, "No backup selected. Pick one in the list.") {
+		t.Error("the selection banner is gone")
+	}
+}
+
+// Why (#1126): "Delete 2 backups?" with no names asked for an irreversible decision about unnamed targets, although
+// the Prune dialog beside it lists every run. Each backup now has its own row, with its instant as a time element
+// (#1104: server text would be in the server's zone, while the list shows the viewer's), also for a run that has only
+// a snapshot, and once for two ids that belong to one run (the plan counts runs, not ids).
+func TestDeleteSelectedConfirmationNamesEveryBackup(t *testing.T) {
+	e, k, _ := newAdminEnv(t)
+	t0 := time.Date(2026, 10, 18, 10, 0, 0, 0, time.UTC)
+	k.list = append(k.list,
+		model.Backup{ID: 8, DeviceID: 1, Kind: model.BackupSnapshot, TakenAt: t0.Add(-time.Hour), Version: "15.5.0", Size: 700}, // a run with a snapshot only
+		model.Backup{ID: 9, DeviceID: 1, Kind: model.BackupSnapshot, TakenAt: t0.Add(time.Hour), Version: "15.6.0", Size: 300},  // the snapshot of run 4
+	)
+	card := func(body string) string {
+		i := strings.Index(body, `class="ucard confirm-card"`)
+		if i < 0 {
+			t.Fatalf("no confirmation card:\n%.600s", body)
+		}
+		return body[i:]
+	}
+	count := func(s, at string) int { return strings.Count(s, `<time data-ts="date-time" datetime="`+at+`"`) }
+
+	_, body := e.do(t, "GET", "/devices/1/backups/delete?id=4&id=1&id=8", "admin", nil)
+	c := card(body)
+	for _, at := range []string{"2026-10-18T11:00:00Z", "2026-10-18T10:00:00Z", "2026-10-18T09:00:00Z"} {
+		if count(c, at) != 1 {
+			t.Errorf("the backup taken at %s is named %d times, want once:\n%.1500s", at, count(c, at), c)
+		}
+	}
+	if !strings.Contains(c, "Delete 3 backups?") || !strings.Contains(c, "15.5.0") {
+		t.Errorf("the title or a row's firmware is missing:\n%.1500s", c)
+	}
+
+	// two ids of one run: one row, one backup in the title
+	k.planRuns = 1
+	_, body = e.do(t, "GET", "/devices/1/backups/delete?id=4&id=9", "admin", nil)
+	c = card(body)
+	if count(c, "2026-10-18T11:00:00Z") != 1 || !strings.Contains(c, "Delete 1 backup?") {
+		t.Errorf("two ids of one run must be one row:\n%.1500s", c)
+	}
+	if len(k.selected) != 0 {
+		t.Fatal("a confirmation deleted")
+	}
+}
+
+// Why (#1126): the page names what the plan counts. When the two cannot be matched (an id the device's list does not
+// hold, a run the list has no row for, a count that differs) the page cannot say what would be deleted, and an
+// irreversible deletion that cannot be named is not offered: 404 and no form, so a wrong or stale link never leads to
+// a button.
+func TestDeleteSelectedConfirmationRefusesWhatItCannotName(t *testing.T) {
+	e, k, _ := newAdminEnv(t)
+	t0 := time.Date(2026, 10, 18, 10, 0, 0, 0, time.UTC)
+	k.list = append(k.list, model.Backup{ID: 20, DeviceID: 1, Kind: model.BackupDecoded, TakenAt: t0.Add(-2 * time.Hour)}) // a decoded copy whose dump is gone: no row
+	for name, tc := range map[string]struct {
+		path string
+		runs int
+	}{
+		"an id the list does not hold":         {"/devices/1/backups/delete?id=4&id=77", 0},
+		"a run that has no row in the list":    {"/devices/1/backups/delete?id=4&id=20", 0},
+		"a plan that counts another number":    {"/devices/1/backups/delete?id=4&id=1", 3},
+		"a plan that counts fewer than listed": {"/devices/1/backups/delete?id=4&id=1", 1},
+	} {
+		k.planRuns = tc.runs
+		r, body := e.do(t, "GET", tc.path, "admin", nil)
+		if r.StatusCode != 404 || strings.Contains(body, `name="confirm"`) {
+			t.Errorf("%s: %d, want 404 and no form:\n%.600s", name, r.StatusCode, body)
+		}
+	}
+	if len(k.selected) != 0 {
+		t.Fatal("a refused confirmation deleted")
+	}
+}
+
+// Why (#1126): Prune now as a page used to say "Prune 2 backups now?" and nothing else, although its dialog lists the
+// runs. The page without JavaScript names them too: it is the one a person reads before an irreversible deletion.
+func TestPruneConfirmationPageListsTheRunsItPrunes(t *testing.T) {
+	e, k, _ := newAdminEnv(t)
+	k.pruned = []model.Backup{k.list[1]}
+	_, body := e.do(t, "GET", "/devices/1/backups/prune", "admin", nil)
+	c := body[strings.Index(body, `class="ucard confirm-card"`):]
+	if !strings.Contains(c, "Prune 1 backup now?") || strings.Count(c, `<time data-ts="date-time" datetime="2026-10-18T10:00:00Z"`) != 1 {
+		t.Errorf("the prune page does not name its run:\n%.1500s", c)
+	}
+}

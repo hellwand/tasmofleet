@@ -115,10 +115,8 @@ func (h *handler) backupDeleteConfirm(w http.ResponseWriter, r *http.Request) {
 	c := actionConfirm{
 		Title:     "Delete this backup?",
 		TextStamp: backupData{}.DeleteWords(b),
-		Facts: []confirmFact{
-			{Name: "Taken", At: b.TakenAt},
-			{Name: "Firmware", Value: b.Version},
-		},
+		// The question names the instant once; the facts add what it does not say (#1126).
+		Facts:  []confirmFact{{Name: "Firmware", Value: b.Version}},
 		Crumbs: crumbs,
 		Last:   "Delete",
 		Action: fmt.Sprintf("/backups/%d/delete", b.ID), Verb: "Delete backup",

@@ -25,6 +25,13 @@ templ fleetBackupsPage(p sysPage) {
 	if p.Fleet.ACL {
 		@ui.BrokerACLNotice()
 	}
+	// The answer of a bulk action that had nothing to do (#1126). The container is always there: the live refresh
+	// swaps it by id and so ends a banner whose state has changed.
+	<div id="bk-notice">
+		if p.Fleet.Notice != "" {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Text: p.Fleet.Notice, Class: "bk-nothing"})
+		}
+	</div>
 	@sysErrors(p)
 	<div class="syswrap">
 		if p.Fleet.Admin {

@@ -195,10 +195,9 @@ func TestPruneNowDeletesTheMarkedRunsOnly(t *testing.T) {
 		t.Errorf("confirmed: %d, deleted %v", resp.StatusCode, k.selected)
 	}
 	k.pruned = nil
-	_, page = e.do(t, "GET", "/devices/1/backups/prune", "admin", nil)
-	// the dead end leads back to the device's backups, with the device in the trail
-	if !strings.Contains(page, "Nothing to prune") || !strings.Contains(page, `href="/tf/devices/1/backups">Back to the backups`) || !strings.Contains(page, `>Prune<`) {
-		t.Errorf("nothing marked:\n%s", page)
+	// nothing marked is no page of its own (#1126): it goes back to the tab, which says so
+	if resp, _ = e.do(t, "GET", "/devices/1/backups/prune", "admin", nil); resp.StatusCode != 303 || !strings.HasSuffix(resp.Header.Get("Location"), "/devices/1/backups?nothing=prune") {
+		t.Errorf("nothing marked: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 

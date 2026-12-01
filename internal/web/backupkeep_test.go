@@ -24,6 +24,7 @@ type keepBackups struct {
 	pruned     []model.Backup
 	attempts   []model.BackupAttempt
 	planNewest bool // PlanDeleteRuns says the newest run goes
+	planRuns   int  // when set, the run count PlanDeleteRuns names instead of len(ids)
 }
 
 func (k *keepBackups) SetKept(_ context.Context, _ string, id model.BackupID, kept bool) (model.Backup, error) {
@@ -45,7 +46,11 @@ func (k *keepBackups) Attempts(context.Context, model.DeviceID, int) ([]model.Ba
 	return k.attempts, nil
 }
 func (k *keepBackups) PlanDeleteRuns(_ context.Context, _ model.DeviceID, ids []model.BackupID) (backup.Deletion, error) {
-	return backup.Deletion{Runs: len(ids), Newest: k.planNewest}, nil
+	runs := len(ids)
+	if k.planRuns > 0 {
+		runs = k.planRuns
+	}
+	return backup.Deletion{Runs: runs, Newest: k.planNewest}, nil
 }
 func (k *keepBackups) DeleteRuns(_ context.Context, _ string, device model.DeviceID, ids []model.BackupID) (backup.Deletion, error) {
 	if len(ids) == 0 {
@@ -115,8 +120,8 @@ func TestDeleteSelectedIsAdminConfirmedAndScoped(t *testing.T) {
 	if resp, _ := e.do(t, "POST", "/devices/1/backups/delete", "admin", url.Values{"id": {"4"}}); resp.StatusCode != 422 {
 		t.Errorf("unconfirmed: %d", resp.StatusCode)
 	}
-	if resp, _ := e.do(t, "POST", "/devices/1/backups/delete", "admin", url.Values{"confirm": {"1"}}); resp.StatusCode != 422 {
-		t.Errorf("nothing selected: %d", resp.StatusCode)
+	if resp, _ := e.do(t, "POST", "/devices/1/backups/delete", "admin", url.Values{"confirm": {"1"}}); resp.StatusCode != 303 {
+		t.Errorf("nothing selected: %d, want the list with its banner (#1126)", resp.StatusCode)
 	}
 	if resp, _ := e.do(t, "POST", "/devices/2/backups/delete", "admin", form); resp.StatusCode != 404 {
 		t.Errorf("foreign ids: %d", resp.StatusCode)

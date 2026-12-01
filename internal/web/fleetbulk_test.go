@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,13 @@ func (b *bulkBackups) PruneNow(_ context.Context, _ string, ids []model.BackupID
 // of two devices: attic takes part with two runs (ids 1 and 3), cellar is left out (id 30).
 func cleanupEnv(t *testing.T) (*env, *bulkBackups) {
 	t.Helper()
+	return cleanupEnvWith(t, nil)
+}
+
+// cleanupEnvWith is cleanupEnv after change has had a look at the fixture, for a page whose cause of a banner is gone
+// (no prune plan, no unreferenced file).
+func cleanupEnvWith(t *testing.T, change func(*bulkBackups, *fakeFleet)) (*env, *bulkBackups) {
+	t.Helper()
 	_, sb, _, _ := storageEnv(t)
 	t1 := time.Date(2026, 10, 1, 3, 0, 0, 0, time.UTC)
 	f := []backup.UnreferencedFile{
@@ -59,6 +67,9 @@ func cleanupEnv(t *testing.T) (*env, *bulkBackups) {
 		{Device: 3, Name: "cellar", LeftOut: "its last run did not back it up", Files: []model.Backup{
 			{ID: 30, DeviceID: 3, Kind: model.BackupConfigDump, Size: 70, TakenAt: t1},
 		}},
+	}
+	if change != nil {
+		change(bb, fleet)
 	}
 	e, _, _, _ := sysEnvWithDeps(t, func(d *Deps) { d.Backups = bb; d.BackupFleet = fleet })
 	return e, bb
@@ -142,8 +153,11 @@ func TestBulkPostWithoutConfirmDeletesNothing(t *testing.T) {
 			t.Errorf("POST %s without confirm: %d, want 422", p, r.StatusCode)
 		}
 		r, _ = e.do(t, "POST", p, "admin", url.Values{"csrf": {"tok"}, "confirm": {"1"}})
-		if r.StatusCode != 422 {
-			t.Errorf("POST %s with nothing selected: %d, want 422", p, r.StatusCode)
+		if r.StatusCode != 303 { // nothing selected is no refusal: back to the list with a banner (#1126)
+			t.Errorf("POST %s with nothing selected: %d, want 303", p, r.StatusCode)
+		}
+		if r, _ = e.do(t, "POST", p, "admin", url.Values{"csrf": {"tok"}}); r.StatusCode != 303 {
+			t.Errorf("POST %s with nothing at all: %d, want 303", p, r.StatusCode)
 		}
 	}
 	if len(bb.orphanIDs)+len(bb.pruneIDs)+len(bb.paths) != 0 {
@@ -234,8 +248,8 @@ func TestOrphansDeleteConfirmationNamesWhatGoesAndWhatStays(t *testing.T) {
 		}
 	}
 	bb.plan = backup.BulkResult{Left: 2}
-	if r, _ := e.do(t, "GET", "/devices/backups/orphans/delete?id=70", "admin", nil); r.StatusCode != 422 {
-		t.Errorf("nothing left to delete: %d, want 422 and no confirmation of nothing", r.StatusCode)
+	if r, _ := e.do(t, "GET", "/devices/backups/orphans/delete?id=70", "admin", nil); r.StatusCode != 303 {
+		t.Errorf("nothing left to delete: %d, want the list with its banner and no confirmation of nothing (#1126)", r.StatusCode)
 	}
 	bb.err = backup.ErrForeignBackup
 	if r, _ := e.do(t, "GET", "/devices/backups/orphans/delete?id=1", "admin", nil); r.StatusCode != 404 {
@@ -276,5 +290,147 @@ func TestKeptOrphanHasNoBoxAndSelectAllLeavesItOut(t *testing.T) {
 	}
 	if !strings.Contains(orph, "data-select-scope") || !strings.Contains(cardOf(t, page, "devices"), "data-select-scope") {
 		t.Error("the device table and the deleted devices' list must each be a selection of their own (select.js)")
+	}
+}
+
+// fleetBack is where every nothing-to-do answer of the bulk routes leads: the list, with the reason as a fixed key.
+const fleetBack = "/devices/backups?nothing="
+
+// Why (#1126): "no backup selected" and "nothing to prune" used to be pages of their own, titled "Nothing deleted"
+// (nothing was attempted) with a button to the dashboard. Each such answer goes back to the list (303) and the list
+// says it in a banner, the way the device's Backups tab does. Each cause has its own fixed key, because the sentences
+// differ (a backup, a file, a kept run, a plan), and the sentence never travels in the link.
+func TestFleetNothingToDoGoesBackToTheListWithABanner(t *testing.T) {
+	e, bb := cleanupEnvWith(t, func(bb *bulkBackups, f *fakeFleet) { bb.files, f.prune = nil, nil })
+	post := url.Values{"csrf": {"tok"}, "confirm": {"1"}}
+	for _, tc := range []struct {
+		name, method, path string
+		form               url.Values
+		key, text          string
+		plan               *backup.BulkResult
+	}{
+		{"Delete selected, nothing ticked (post)", "POST", "/devices/backups/orphans/delete", post, "selected", "No backup selected. Pick one in the list.", nil},
+		{"Delete selected, nothing ticked (page)", "GET", "/devices/backups/orphans/delete", nil, "selected", "No backup selected. Pick one in the list.", nil},
+		{"Delete selected, all kept or gone (page)", "GET", "/devices/backups/orphans/delete?id=70", nil, "left", "Nothing to delete: the selected backups are kept or gone. A kept backup is released before it can be deleted.", &backup.BulkResult{Left: 2}},
+		{"Delete all files, no file posted", "POST", "/devices/backups/unreferenced/delete", post, "file", "No file selected.", nil},
+		{"Delete all files, none left (page)", "GET", "/devices/backups/unreferenced/delete", nil, "files", "Nothing to delete: no file is left that no backup entry points to.", nil},
+		{"Prune now, nothing posted", "POST", "/devices/backups/prune", post, "prune", "Nothing to prune: no device has a backup beyond the retention that Prune now may take.", nil},
+		{"Prune now, nothing to prune (page)", "GET", "/devices/backups/prune", nil, "prune", "Nothing to prune: no device has a backup beyond the retention that Prune now may take.", nil},
+	} {
+		if tc.plan != nil {
+			bb.plan = *tc.plan
+		}
+		r, _ := e.do(t, tc.method, tc.path, "admin", tc.form)
+		loc := r.Header.Get("Location")
+		if r.StatusCode != 303 || !strings.HasSuffix(loc, fleetBack+tc.key) {
+			t.Errorf("%s: %d %q, want a redirect to the list with nothing=%s (it was a page of its own)", tc.name, r.StatusCode, loc, tc.key)
+			continue
+		}
+		_, page := e.do(t, "GET", loc[strings.Index(loc, "/devices"):], "admin", nil)
+		if !nothingBanner(t, page, tc.text) {
+			t.Errorf("%s: the list lacks the banner %q", tc.name, tc.text)
+		}
+		if strings.Contains(page, "Go to the dashboard") || strings.Contains(page, "Nothing deleted") {
+			t.Errorf("%s: the list carries the old dead-end page's words", tc.name)
+		}
+	}
+	if len(bb.orphanIDs)+len(bb.pruneIDs)+len(bb.paths) != 0 {
+		t.Error("a nothing-to-do request reached the backup service")
+	}
+
+	// the guard that stays a refusal: ids without the confirmation. It leads back to the list only.
+	r, page := e.do(t, "POST", "/devices/backups/orphans/delete", "admin", url.Values{"csrf": {"tok"}, "id": {"70"}})
+	if r.StatusCode != 422 || strings.Contains(page, "Go to the dashboard") || !strings.Contains(page, `href="/tf/devices/backups">Back to the backups`) {
+		t.Errorf("unconfirmed: %d, want the 422 page with the way back only:\n%.600s", r.StatusCode, page)
+	}
+	// an id that is no number is not "nothing selected": it is a forged link, as the POST twin says
+	if r, _ := e.do(t, "GET", "/devices/backups/orphans/delete?id=x", "admin", nil); r.StatusCode != 404 {
+		t.Errorf("a malformed id: %d, want 404 (it was told as nothing selected)", r.StatusCode)
+	}
+}
+
+// Why (#1126): the bulk answers share one result handler, and "the service found nothing selected" means a backup in
+// one action and a file in another; the sentence must follow the action, not one shared key.
+func TestFleetNothingSelectedFromTheServiceFollowsTheAction(t *testing.T) {
+	e, bb := cleanupEnv(t)
+	bb.err = backup.ErrNothingSelected
+	for path, form := range map[string]url.Values{
+		"/devices/backups/orphans/delete":      {"csrf": {"tok"}, "confirm": {"1"}, "id": {"70"}},
+		"/devices/backups/unreferenced/delete": {"csrf": {"tok"}, "confirm": {"1"}, "path": {"x"}},
+	} {
+		want := fleetBack + "selected"
+		if strings.Contains(path, "unreferenced") {
+			want = fleetBack + "file"
+		}
+		if r, _ := e.do(t, "POST", path, "admin", form); r.StatusCode != 303 || !strings.HasSuffix(r.Header.Get("Location"), want) {
+			t.Errorf("%s: %d %q, want a redirect ending %s", path, r.StatusCode, r.Header.Get("Location"), want)
+		}
+	}
+}
+
+// Why (#1126): the banner of a state ("nothing to prune", "no file is left") is true only while the page itself shows
+// that state. An old tab, a bookmark or a crafted link must not put "Nothing to prune" above a Prune now button that
+// would take backups. Free text and unknown keys show nothing, and an operator, whose page has no bulk control, sees none.
+func TestFleetNothingBannerShowsOnlyWhileItsCauseHolds(t *testing.T) {
+	const prune, files = "Nothing to prune: no device has a backup beyond the retention that Prune now may take.", "Nothing to delete: no file is left that no backup entry points to."
+	empty, _ := cleanupEnvWith(t, func(bb *bulkBackups, f *fakeFleet) { bb.files, f.prune = nil, nil })
+	for key, text := range map[string]string{"prune": prune, "files": files, "selected": "No backup selected. Pick one in the list."} {
+		_, page := empty.do(t, "GET", "/devices/backups?nothing="+key, "admin", nil)
+		if !nothingBanner(t, page, text) {
+			t.Fatalf("nothing=%s with its cause in place: no banner (the cases below prove nothing otherwise)", key)
+		}
+		if _, op := empty.do(t, "GET", "/devices/backups?nothing="+key, "operator", nil); strings.Contains(op, text) {
+			t.Errorf("an operator sees the banner for nothing=%s", key)
+		}
+	}
+	for _, key := range []string{"bogus", "No%20backup%20selected.", "%3Cb%3Ehi%3C%2Fb%3E"} {
+		_, page := empty.do(t, "GET", "/devices/backups?nothing="+key, "admin", nil)
+		if strings.Contains(page, "Pick one") || strings.Contains(page, "<b>hi</b>") || strings.Contains(page, "bk-nothing") {
+			t.Errorf("nothing=%q: free text or an unknown key made a banner", key)
+		}
+	}
+	busy, _ := cleanupEnv(t) // a prune plan and two unreferenced files
+	_, page := busy.do(t, "GET", "/devices/backups?nothing=prune", "admin", nil)
+	if strings.Contains(page, prune) || !strings.Contains(page, "Prune now…") {
+		t.Error("the page says nothing is to be pruned beside a Prune now button")
+	}
+	if _, page = busy.do(t, "GET", "/devices/backups?nothing=files", "admin", nil); strings.Contains(page, files) || !strings.Contains(page, "Delete all…") {
+		t.Error("the page says no file is left beside a Delete all button")
+	}
+}
+
+// Why (#1126, #1153): the page's signature must not cover the banner. The banner arrives with a link and goes with
+// the next full load; if it were part of what the signature hashes, the Devices card's first refresh (which carries no
+// banner) would differ from the page shown and swap everything for nothing, and the banner would vanish while nothing
+// changed. With the signature of the banner-free page the refresh is answered 204, and a refresh that does change
+// something swaps the banner container empty, so a state it announced cannot outlive the change.
+func TestFleetBannerIsNotPartOfTheLiveSignature(t *testing.T) {
+	now := time.Now()
+	fleet := fleetFixture(now)
+	e := fleetEnv(t, fleet)
+	const q = "sort=newest&dir=desc"
+	_, plain := e.do(t, "GET", "/devices/backups?"+q, "admin", nil)
+	_, shown := e.do(t, "GET", "/devices/backups?"+q+"&nothing=selected", "admin", nil)
+	if !nothingBanner(t, shown, "No backup selected. Pick one in the list.") {
+		t.Fatalf("no banner on the page with the key:\n%.800s", shown)
+	}
+	sig := liveSigOf(t, plain)
+	if got := liveSigOf(t, shown); got != sig {
+		t.Fatalf("the banner changed the signature: %q, %q", sig, got)
+	}
+	if r, body := refresh(t, e, "admin", q, sig); r.StatusCode != 204 || body != "" {
+		t.Errorf("the first refresh after the banner: %d, want 204 (nothing changed)", r.StatusCode)
+	}
+	// the banner sits in a container the refresh names, so a refresh that draws anything also ends it: the answer
+	// carries the container empty (the refresh's own address has no nothing=), and the swap puts it in the banner's place
+	fleet.rows[0].Runs++
+	if r, body := refresh(t, e, "admin", q, sig); r.StatusCode != 200 || !strings.Contains(body, `<div id="bk-notice"></div>`) {
+		t.Errorf("a refresh that draws the page: %d, want it with the banner container empty", r.StatusCode)
+	}
+	if !strings.Contains(shown, `id="bk-notice"`) || !strings.Contains(plain, `id="bk-notice"`) {
+		t.Error("the page has no banner container with an id: a refresh could not end the banner")
+	}
+	if oob := attrOf(regexp.MustCompile(`<section[^>]*id="card-devices"[^>]*>`).FindString(plain), "hx-select-oob"); !strings.Contains(oob, "bk-notice") {
+		t.Errorf("the refresh swaps %q: it must name bk-notice, or a banner outlives the state it announced", oob)
 	}
 }

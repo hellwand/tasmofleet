@@ -189,6 +189,9 @@ type fleetView struct {
 	// Sig is the signature of the page as rendered with Sig empty (fleetLiveSig, #1153): the Devices card hands it
 	// back with every live refresh, and a refresh that would draw the same page is answered 204.
 	Sig string
+	// Notice is the banner a "nothing to do" answer left (fleetNothingNotice, #1126). It is set after the signature is
+	// taken, so the signature stays that of the page without it: the first refresh finds nothing changed and answers 204.
+	Notice string
 }
 
 // pwNoteMin is from how many devices the Backups page notes the devices that need their MQTT password; one device is
@@ -338,7 +341,31 @@ func (h *handler) backupsRender(w http.ResponseWriter, r *http.Request, status i
 		return
 	}
 	p.Fleet.Sig = sig
+	p.Fleet.Notice = fleetNothingNotice(r.URL.Query(), p.Fleet, p.Storage)
 	h.show(w, r, status, "backups", v, fleetBackupsPage(p))
+}
+
+// fleetNothingNotice is the banner of a nothing-to-do answer (the bulk routes' redirects) on Devices -> Backups, for an
+// admin only: only admins reach those routes. The states ("nothing to prune", "no file is left") show only while the
+// page itself shows that state, so an old link cannot say so beside a Prune now or Delete all button; the others state
+// what happened to the request and need no check. A banner ends with the next navigation, which carries no nothing=,
+// and with the next live refresh that draws anything (bk-notice is swapped by it, LiveOOB).
+func fleetNothingNotice(q url.Values, v *fleetView, st *sysStorage) string {
+	key := q.Get(nothingKey)
+	if !v.Admin {
+		return ""
+	}
+	switch key {
+	case "prune":
+		if !v.CanBulk || len(v.PruneNow) > 0 {
+			return ""
+		}
+	case "files":
+		if st == nil || !st.CanBulk || len(st.Unreferenced) > 0 {
+			return ""
+		}
+	}
+	return fleetNothing[key]
 }
 
 // fleetLiveSig is the signature of what the Backups page shows (#1153): a hash of the page's own render, the
@@ -783,11 +810,12 @@ func (v fleetView) LiveHref() string {
 
 // LiveOOB names what the same reload replaces besides the Devices card: the cards a backup run changes (Last
 // run, Storage), Prune now's dialog, which is built from the same plan as the Storage card, and for an admin
-// the ids Back up all now posts. The schedule, the deleted devices' backups and the unreferenced files hold a
-// draft, an open fold or a form of their own and are never swapped. Each id is on the page once, empty
-// or not, so the swap always finds it.
+// the ids Back up all now posts. The reload carries no nothing=, so it also empties the banner of a nothing-to-do
+// answer (bk-notice): a state it announced ("nothing to prune") cannot outlive the change that ended it. The
+// schedule, the deleted devices' backups and the unreferenced files hold a draft, an open fold or a form of their
+// own and are never swapped. Each id is on the page once, empty or not, so the swap always finds it.
 func (v fleetView) LiveOOB() string {
-	ids := "card-lastrun,card-storage,bk-prune"
+	ids := "card-lastrun,card-storage,bk-prune,bk-notice"
 	if v.Admin {
 		ids += ",bk-all"
 	}

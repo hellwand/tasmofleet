@@ -71,8 +71,8 @@ func TestDeleteSelectedConfirmNamesCountAndNewest(t *testing.T) {
 	if resp, _ := e.do(t, "GET", "/devices/1/backups/delete?id=x", "admin", nil); resp.StatusCode != 404 {
 		t.Errorf("bad id: %d", resp.StatusCode)
 	}
-	if resp, _ := e.do(t, "GET", "/devices/1/backups/delete", "admin", nil); resp.StatusCode != 422 {
-		t.Errorf("nothing ticked: %d", resp.StatusCode)
+	if resp, _ := e.do(t, "GET", "/devices/1/backups/delete", "admin", nil); resp.StatusCode != 303 || !strings.HasSuffix(resp.Header.Get("Location"), "/devices/1/backups?nothing=selected") {
+		t.Errorf("nothing ticked: %d %q, want the list with its banner (#1126)", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 
