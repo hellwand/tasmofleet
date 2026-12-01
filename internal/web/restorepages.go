@@ -40,6 +40,8 @@ type restoreConfirmView struct {
 	FilesNote string     // the backup holds no files, and why
 	FilesWarn string     // files exist in the backup but this restore does not write them
 	StepsText []string   // the "What happens" list
+
+	OlderDecoder bool // a side of the preview was made by an older decoder, so its values may be off
 }
 
 // filesCard is the list of files on the confirmation page.
@@ -117,7 +119,7 @@ func backupSub(name string, b model.Backup, files int) string {
 
 // restoreConfirmOf turns the checked restore (confirmPage) into the page's view.
 func restoreConfirmOf(v view, p confirmPage) restoreConfirmView {
-	c := restoreConfirmView{Sub: backupSub(p.Device.Name, p.Backup, len(p.Files.Files)), Refused: p.Refused, HasPreview: p.HasPreview,
+	c := restoreConfirmView{Sub: backupSub(p.Device.Name, p.Backup, len(p.Files.Files)), Refused: p.Refused, HasPreview: p.HasPreview, OlderDecoder: p.OlderDecoder,
 		Action: fmt.Sprintf("%s/backups/%d/restore", v.Base, p.Backup.ID), CSRF: v.CSRF,
 		CancelHref: fmt.Sprintf("%s/devices/%d/backups", v.Base, p.Device.ID)}
 	if p.Error == needConfirm {

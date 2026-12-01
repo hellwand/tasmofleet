@@ -27,6 +27,7 @@ type compareView struct {
 	NAll         int
 	Diff         ui.DiffData
 	Identical    bool   // no difference and not showing all
+	OlderDecoder bool   // one of the two copies was made by an older decoder: its values may be off
 	Hiding       bool   // free-text bodies are hidden for this role
 	RestoreHref  string // restore the older backup; empty when the viewer may not
 	BackHref     string
@@ -217,7 +218,8 @@ func (h *handler) backupDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	p := compareView{Base: v.Base, Action: fmt.Sprintf("%s/devices/%d/backups/diff", v.Base, d.ID), A: a.ID, B: b.ID,
 		All: q.Get("all") == "1", Unified: q.Get("view") == "unified", NAll: len(all), Hiding: !v.IsAdmin,
-		BackHref: fmt.Sprintf("%s/devices/%d/backups", v.Base, d.ID)}
+		OlderDecoder: backup.DecodedByOlder(a) || backup.DecodedByOlder(b),
+		BackHref:     fmt.Sprintf("%s/devices/%d/backups", v.Base, d.ID)}
 	var changed []backup.Change
 	for _, c := range all {
 		if !c.Same {

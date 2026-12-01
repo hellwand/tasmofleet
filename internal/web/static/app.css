@@ -13274,6 +13274,13 @@ main.bare {
 .bk-title time {
   font-weight: 500;
 }
+/* names two firmware versions, so it is wider than a phone's row: it wraps instead of pushing "Details" out (#1334) */
+.bdg.bk-older {
+  height: auto;
+  min-height: 20px;
+  padding-block: var(--sp-2);
+  white-space: normal;
+}
 .bk-detail {
   font-size: var(--fs-small);
   color: var(--color-text-2);

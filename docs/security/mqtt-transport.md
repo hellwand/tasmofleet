@@ -108,7 +108,8 @@ nothing is marked (`store.MarkMQTTPasswordBadFor`). A backup taken after a refus
 password again ends the refusal mark, since the device holds that password. The edit form posts back the mode it
 showed, so a save that leaves the select alone keeps a password learned while the form was open. A
 replacement-hardware run is not the device's own and teaches nothing, and neither does an own newest run without a
-decoded file.
+decoded file, or with one an older decoder made (spec 12.2): its `mqtt_pwd` may be other bytes of the settings, and
+what is stored here is sent to the broker.
 
 **The password test** (#609, T23): `FileDownload {"Password":...,"Type":2}` to the device's topic, under the strict
 rule of transfers. `Error 1` means refused (the device allocated nothing); `Started` means accepted, and

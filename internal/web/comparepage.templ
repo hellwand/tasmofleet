@@ -6,6 +6,9 @@ import "github.com/hellwand/tasmofleet/internal/web/ui"
 // form.js submits it when a control changes, the Compare button does without JavaScript.
 templ comparePage(p compareView) {
 	@ui.PageHeader("Compare backups", p.Sub)
+	if p.OlderDecoder {
+		@olderDecoderHint()
+	}
 	<form class="cmp-controls" method="get" action={ templ.SafeURL(p.Action) } data-autosubmit>
 		<label class="ufield cmp-pick">
 			<span class="ufield-label">Older</span>
@@ -47,6 +50,12 @@ templ comparePage(p compareView) {
 			}
 		</div>
 	</div>
+}
+
+// olderDecoderHint says that a shown value comes from a decoder older than the firmware (backup.DecodedByOlder). Compare
+// and the restore's preview show it, once, whichever side it is about.
+templ olderDecoderHint() {
+	@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Title: "Decoded by an older decoder:", Text: "values may be off if the settings layout changed."})
 }
 
 // compareUndecoded is the comparison when there is nothing to compare: the backups exist but

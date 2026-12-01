@@ -126,8 +126,8 @@ func (l *mqttPasswordLearner) all(ctx context.Context) {
 // device takes d's MqttPassword from its newest own run, when that run has a decoded file that holds mqtt_pwd as a
 // string and is newer than the stored password (newestPassword decides). A run of replacement hardware ("Replace
 // device") is not the device's own, nor is a run whose snapshot does not show one of the device's MACs
-// (runIsDevice); a newest run without a decoded file (.dmp only) teaches nothing, and no older run is read
-// instead, since its password may be older than one the device has had since. A backup taken after a refusal that
+// (runIsDevice); a newest run without a decoded file (.dmp only), or with one an older decoder made
+// (backup.DecodedByOlder), teaches nothing, and no older run is read instead, since its password may be older than one the device has had since. A backup taken after a refusal that
 // shows the stored password again is written too: the device holds that password, so the newer fact ends the
 // refusal mark (it may have been about a password replaced while it was sent). Errors are logged with the device
 // only: the texts of JSON errors can quote the input.
@@ -198,6 +198,9 @@ func (l *mqttPasswordLearner) newestPassword(ctx context.Context, d model.Device
 	i := slices.IndexFunc(list, func(b model.Backup) bool { return b.Kind == model.BackupDecoded && b.TakenAt.Equal(takenAt) })
 	if i < 0 {
 		return "", takenAt, web.GapDmpOnly
+	}
+	if backup.DecodedByOlder(list[i]) { // mqtt_pwd may be other bytes there, and what is stored here is sent to the broker
+		return "", takenAt, web.GapOlderDecoder
 	}
 	if !l.runIsDevice(ctx, list, takenAt, d) {
 		return "", takenAt, web.GapNotProven

@@ -11,6 +11,9 @@ templ restoreConfirm(c restoreConfirmView) {
 			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: c.Error, Alert: true})
 		}
 		if !c.Refused {
+			if c.OlderDecoder {
+				@olderDecoderHint()
+			}
 			@ui.CardStacks(2) {
 				@ui.CardStack(1) {
 					if c.HasPreview {

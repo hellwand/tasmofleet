@@ -52,6 +52,8 @@ type confirmPage struct {
 	ViaMQTT     bool   // the restore goes over MQTT (FileUpload)
 	PathNote    string // how it reaches the device, as the transport choice words it
 	Files       restore.FilesPlan
+
+	OlderDecoder bool // a side of the preview was made by an older decoder
 }
 
 // confirmData fills the page shared by the GET and the refusals. The live
@@ -59,10 +61,8 @@ type confirmPage struct {
 // restore that would be refused never shows a form.
 func (h *handler) confirmData(r *http.Request, b model.Backup, d model.Device) confirmPage {
 	p := confirmPage{Backup: b, Device: d}
-	p.Rows, p.WifiChange, p.HasPreview = h.preview(r, b)
-	for _, row := range p.Rows {
-		p.Secrets = p.Secrets || row.Secret
-	}
+	pre := h.previewRestore(r, b)
+	p.Rows, p.HasPreview, p.WifiChange, p.Secrets, p.OlderDecoder = pre.Rows, pre.Shown, pre.Wifi, pre.Secrets, pre.OlderDecoder
 	a, err := h.d.Restore.Assess(r.Context(), b.ID)
 	if err != nil {
 		p.Refused, p.Error = true, assessText(err)
@@ -129,44 +129,70 @@ func (h *handler) restoreTarget(w http.ResponseWriter, r *http.Request) (model.B
 	return b, d, true
 }
 
-// preview compares the backup to restore with the newest other decoded
-// backup of the device: what the restore would roughly change.
-func (h *handler) preview(r *http.Request, b model.Backup) ([]diffRow, bool, bool) {
+// restorePreview is what the restore would roughly change.
+type restorePreview struct {
+	Rows          []diffRow
+	Shown         bool // there are two copies to compare
+	Wifi, Secrets bool // the warnings of the changes
+	OlderDecoder  bool // a side was made by a decoder older than the firmware
+}
+
+// previewRestore compares the backup to restore with the newest other decoded
+// backup of the device: what the restore would roughly change. A copy an older
+// decoder made takes part, because the rows are for a person to read, but it
+// takes no warning away: the warnings of the newest exact copy stay, too.
+func (h *handler) previewRestore(r *http.Request, b model.Backup) restorePreview {
 	list, err := h.d.Backups.List(r.Context(), b.DeviceID)
 	if err != nil {
-		return nil, false, false
+		return restorePreview{}
 	}
-	var target, current *model.Backup
+	var target, current, exact *model.Backup
 	for i := range list {
 		if list[i].Kind != model.BackupDecoded {
 			continue
 		}
 		if list[i].TakenAt.Equal(b.TakenAt) {
 			target = &list[i]
-		} else if current == nil {
+			continue
+		}
+		if current == nil {
 			current = &list[i]
+		}
+		if exact == nil && !backup.DecodedByOlder(list[i]) {
+			exact = &list[i]
 		}
 	}
 	if target == nil || current == nil {
-		return nil, false, false
+		return restorePreview{}
 	}
+	p := h.previewOf(r, *target, *current)
+	if exact != nil && exact != current && !backup.DecodedByOlder(*target) {
+		e := h.previewOf(r, *target, *exact)
+		p.Wifi, p.Secrets = p.Wifi || e.Wifi, p.Secrets || e.Secrets
+	}
+	return p
+}
+
+// previewOf is the preview of restoring target over current; the zero value when they cannot be read or compared.
+func (h *handler) previewOf(r *http.Request, target, current model.Backup) restorePreview {
 	dt, _, err1 := h.d.Backups.Open(r.Context(), target.ID)
 	dc, _, err2 := h.d.Backups.Open(r.Context(), current.ID)
 	if err1 != nil || err2 != nil {
-		return nil, false, false
+		return restorePreview{}
 	}
 	changes, err := backup.Diff(dc, dt)
 	if err != nil {
-		return nil, false, false
+		return restorePreview{}
 	}
 	changes = backup.FilterVolatile(changes)
-	wifi := false
+	p := restorePreview{Rows: toRows(changes), Shown: true, OlderDecoder: backup.DecodedByOlder(target) || backup.DecodedByOlder(current)}
 	for _, c := range changes {
 		if strings.HasPrefix(c.Path, "sta_") || c.Path == "hostname" || strings.HasPrefix(c.Path, "ip_address") {
-			wifi = true
+			p.Wifi = true
 		}
+		p.Secrets = p.Secrets || c.Secret
 	}
-	return toRows(changes), wifi, true
+	return p
 }
 
 func (h *handler) restoreConfirm(w http.ResponseWriter, r *http.Request) {

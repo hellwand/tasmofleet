@@ -6,7 +6,8 @@
 //   - when a Decoder is configured (decode-config, shipped in the image), a
 //     decoded JSON of the .dmp, stamped with the decoder version. If the
 //     device firmware is newer than the decoder supports, only the raw dump
-//     is kept and the backup is flagged "decoder outdated".
+//     is kept and the backup is flagged "decoder outdated". Newer only in the
+//     build part is decoded and marked as such (OlderOnlyInBuild, DecodedByOlder).
 //
 // Retention: keep the newest N per device (default 10) plus anything newer
 // than MaxAge; pruning runs after every successful backup.

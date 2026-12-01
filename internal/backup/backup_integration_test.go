@@ -4,7 +4,10 @@ package backup
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"hash/crc32"
 	"io"
 	"log/slog"
 	"net"
@@ -213,6 +216,74 @@ func TestRealDecoderRejectsCorruptDumpButKeepsIt(t *testing.T) {
 	}
 	if d := mustKind(t, got, model.BackupConfigDump); withoutFilesNote(d.Note) != NoteDecodeFailed {
 		t.Errorf("dump note %q, want %q", d.Note, NoteDecodeFailed)
+	}
+}
+
+// dumpOfVersion is the synthetic dump with another settings version (0x10000007 is 16.0.0.7) and the CRC that goes
+// with it. A dump is stored obfuscated (make_base.py): byte i is xored with 0x5A+i from the third on.
+func dumpOfVersion(t *testing.T, version uint32) []byte {
+	t.Helper()
+	dump, err := os.ReadFile(syntheticDump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flip := func() {
+		for i := 2; i < len(dump); i++ {
+			dump[i] ^= byte(0x5A + i)
+		}
+	}
+	flip()
+	binary.LittleEndian.PutUint32(dump[8:], version)
+	var crc uint32 // Tasmota's CRC32 starts at 0, crc32.ChecksumIEEE at all ones
+	for _, b := range dump[:len(dump)-4] {
+		crc = crc32.IEEETable[byte(crc)^b] ^ crc>>8
+	}
+	binary.LittleEndian.PutUint32(dump[len(dump)-4:], ^crc)
+	flip()
+	return dump
+}
+
+// Why (#1334): the tolerance rests on what the real program does under --ignore-warnings: it prints nothing for a dump
+// that is only newer, and for a dump whose CRC is wrong it exits 0 with plausible JSON and a message on stderr. A
+// decode-config release that behaves otherwise must fail here, not store misread settings. The device runs a
+// development build of the decoder's own release, whichever that is.
+func TestRealDecoderDecodesADevelopmentBuildOnlyWhenTheDumpIsSound(t *testing.T) {
+	dec := realDecoder(t)
+	dv, err := dec.Version(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := append(versionParts(dv), 0)
+	firmware := fmt.Sprintf("%d.%d.%d.%d", p[0], p[1], p[2], p[3]+7)
+	version := uint32(p[0]<<24 | p[1]<<16 | p[2]<<8 | p[3] + 7) //nolint:gosec // version parts are bytes
+	corrupt := dumpOfVersion(t, version)
+	corrupt[0x400] ^= 0xFF
+	for _, c := range []struct {
+		name    string
+		dump    []byte
+		note    string
+		decoded bool
+	}{
+		{"a sound dump", dumpOfVersion(t, version), "", true},
+		{"a wrong CRC", corrupt, NoteDecodeFailed, false},
+		{"settings of the next release", dumpOfVersion(t, version+0x100), NoteDecoderOutdated, false},
+		{"settings of an older release", dumpOfVersion(t, 0x0F060003), NoteDecoderOutdated, false},
+		{"settings without a version", dumpOfVersion(t, 0), NoteDecodeFailed, false}, // no layout fits version 0
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSimEnv(t, firmware, dec, nil)
+			s.sim.SetConfigDump(c.dump)
+			got, err := s.m.Backup(t.Context(), "tester", 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, ok := byKind(got, model.BackupDecoded); ok != c.decoded || (ok && !DecodedByOlder(b)) {
+				t.Errorf("decoded copy stored: %v %+v, want %v and marked", ok, b, c.decoded)
+			}
+			if note := withoutFilesNote(mustKind(t, got, model.BackupConfigDump).Note); note != c.note {
+				t.Errorf("dump note %q, want %q", note, c.note)
+			}
+		})
 	}
 }
 

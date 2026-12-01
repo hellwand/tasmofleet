@@ -67,6 +67,8 @@ type backupRow struct {
 	EditHref string
 	// SettingsOnly marks a run without files while the device's other backups have them: the one row that differs.
 	SettingsOnly bool
+	// OlderDecoder is the badge of a run whose decoded copy an older decoder made (#1334), "" for every other run.
+	OlderDecoder string
 	File         string // the stored file as on disk (base name of the run's dump): lets users verify the output in the file system
 	Size         string
 	Newest       bool
@@ -135,11 +137,25 @@ type backupRun struct {
 	FilesWhy string
 	// Partial: the dump note says the files could not be taken and the run has no archive (#1197).
 	Partial bool
+	// OlderDecoder is the badge's text when the run's decoded copy was made by a decoder older than the firmware.
+	OlderDecoder string
+}
+
+// olderDecoderText is the badge of a decoded copy an older decoder made, "" for an exact one. It names the two versions
+// only when they are in the relation that led to the mark: the stored firmware can come from the inventory.
+func olderDecoderText(b model.Backup) string {
+	switch {
+	case !backup.DecodedByOlder(b):
+		return ""
+	case backup.OlderOnlyInBuild(b.DecoderVersion, b.Version):
+		return "Decoded with older decoder (" + b.DecoderVersion + " < " + b.Version + ")"
+	}
+	return "Decoded with older decoder"
 }
 
 // backupRuns groups a device's backup files into runs, newest first: one row per run, keyed
 // by the dump (or the snapshot of a run without a dump). Decoded copies only feed the
-// comparison, so they are not rows.
+// comparison, so they are not rows; one an older decoder made marks its run.
 func backupRuns(list []model.Backup) []backupRun {
 	var runs []backupRun
 	seen := map[time.Time]int{}
@@ -157,6 +173,11 @@ func backupRuns(list []model.Backup) []backupRun {
 		}
 		if b.Kind == model.BackupSnapshot {
 			runs[i].Gaps = snapshotGaps(b.Note)
+		}
+	}
+	for _, b := range list { // the list has no order inside a run
+		if i, ok := seen[b.TakenAt]; ok && backup.DecodedByOlder(b) {
+			runs[i].OlderDecoder = olderDecoderText(b)
 		}
 	}
 	return runs
@@ -287,7 +308,7 @@ func (h *handler) backupsPage(w http.ResponseWriter, r *http.Request) {
 		b := run.Backup
 		total += b.Size
 		info := filesOf[b.ID]
-		row := backupRow{ID: b.ID, Taken: b.TakenAt, Detail: runDetail(run), Notes: runNotes(run), SettingsOnly: settingsOnly[b.ID],
+		row := backupRow{ID: b.ID, Taken: b.TakenAt, Detail: runDetail(run), Notes: runNotes(run), SettingsOnly: settingsOnly[b.ID], OlderDecoder: run.OlderDecoder,
 			File: storedFileName(b.Path), Size: humanBytes(b.Size),
 			Newest: b.TakenAt.Equal(newest), Kept: b.Kept, Pruned: ret.IsPruned(b), Files: info.View}
 		if run.Partial {

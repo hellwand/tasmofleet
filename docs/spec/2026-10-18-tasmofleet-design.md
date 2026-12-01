@@ -1727,7 +1727,8 @@ No migration, no store contract change and no new dependency.
    `Module`, `Rule1..3`, `Timers`. Read-only reference.
 3. **Decoded JSON** from `decode-config` when `DECODER_PATH` is set and the decoder
    version ≥ the device firmware version. It is stamped with the decoder version. If the
-   device is newer, only 1+2 are stored and the backup is flagged "decoder outdated".
+   device is newer, only 1+2 are stored and the backup is flagged "decoder outdated"; newer only in the
+   build part is decoded and marked (12.2, "An older decoder").
 
 4. **Files archive** (0.26.0, #324) `<stamp>_<host>.files.tar`, kind `files`, for an ESP32 or any build whose
    firmware is >= 14.6.0 and that has a flash file system (`tasmota.FilesSupported`: `UfsType` 2 or 3).
@@ -1835,6 +1836,16 @@ of the announced size, whichever is longer.
   empty environment except `TMPDIR`/`PATH`, no network needed.
 - `header.env` (platform, kernel and Python of the decoding host) is removed before the
   decoded JSON is stored.
+- **An older decoder** (#1334): a decoder that is older than the firmware only in the fourth (build) part, for
+  example 16.0.0.0 against the development build 16.0.0.7, decodes with `--ignore-warnings`
+  (`backup.OlderOnlyInBuild`, `backup.LenientDecoder`); every other gap stays "decoder outdated". The rule has no
+  setting, and old backups are not decoded again. The flag also drops the program's CRC and size checks and its
+  exit code, so any output on stderr fails the run, and the settings' own version (`header.data.version`) must be of
+  the decoder's release. Such a copy carries the note "decoded with an older decoder" on its own row
+  (`backup.DecodedByOlder`) for good: the row of the Backups tab has the badge "Decoded with older decoder
+  (16.0.0.0 < 16.0.0.7)", Compare and the restore preview say "values may be off", and the verification after a
+  restore compares it and says so (restore.md R11). Nothing else reads it: the restore's own checks (R13, R19, R28),
+  the MqttPassword learner and the policy (findings and copied values) treat it as not decoded.
 - `Decoder.Version()` parses `decode-config v16.0.0.0 [...]`. It is shown on `/about` and in
   `tasmofleet_build_info{decoder=...}`.
 

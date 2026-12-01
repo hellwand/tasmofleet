@@ -32,6 +32,8 @@ import (
 const (
 	NoteDecoderOutdated = "decoder outdated"
 	NoteDecodeFailed    = "decode failed"
+	// NoteOlderDecoder is on the decoded file itself, not on the dump: see DecodedByOlder.
+	NoteOlderDecoder = "decoded with an older decoder"
 )
 
 // ErrFileMissing is returned by Open when the row's file is not in the data
@@ -374,7 +376,11 @@ func (m *Manager) backup(ctx context.Context, owner, dev model.Device, note stri
 		{model.BackupSnapshot, "json", snap, snapNote(failed), ""},
 	}
 	if decoded != nil {
-		files = append(files, outFile{model.BackupDecoded, "json", decoded, "", decoderVersion})
+		decodedNote := ""
+		if OlderOnlyInBuild(decoderVersion, fwVersion) { // decode took the lenient way
+			decodedNote = NoteOlderDecoder
+		}
+		files = append(files, outFile{model.BackupDecoded, "json", decoded, decodedNote, decoderVersion})
 	}
 	if fr.archive != nil {
 		files = append(files, outFile{model.BackupFiles, "tar", fr.archive, fr.archiveNote, ""})
@@ -572,14 +578,26 @@ func (m *Manager) decode(ctx context.Context, dmp []byte, fwVersion string) (not
 		m.o.Log.Warn("decoder version unavailable", "component", "backup", "err", err)
 		return NoteDecodeFailed + ": version", nil, ""
 	}
-	if err := CheckDecoder(dv, fwVersion); err != nil {
+	older := CheckDecoder(dv, fwVersion) != nil
+	lenient, ok := m.o.Decoder.(LenientDecoder)
+	if older && (!ok || !OlderOnlyInBuild(dv, fwVersion)) {
 		m.o.Log.Info("decoder older than device firmware, keeping raw dump only", "component", "backup", "decoder", dv, "firmware", fwVersion)
 		return NoteDecoderOutdated, nil, dv
 	}
-	out, err := m.o.Decoder.Decode(ctx, dmp)
+	decode := m.o.Decoder.Decode
+	if older {
+		decode = lenient.DecodeIgnoringWarnings
+	}
+	out, err := decode(ctx, dmp)
 	if err != nil {
 		m.o.Log.Warn("decoding failed", "component", "backup", "err", err)
 		return NoteDecodeFailed, nil, dv
+	}
+	// fwVersion is what the device or the inventory said; the dump says itself which firmware wrote it. Without
+	// decode-config's version warning this is the only check that the settings are of the decoder's release.
+	if data := dataVersion(out); older && !sameRelease(dv, data) {
+		m.o.Log.Info("settings newer than the decoder, keeping raw dump only", "component", "backup", "decoder", dv, "settings", data)
+		return NoteDecoderOutdated, nil, dv
 	}
 	return "", out, dv
 }

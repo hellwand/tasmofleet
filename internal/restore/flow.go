@@ -321,12 +321,14 @@ func (m *Manager) verify(ctx context.Context, j Job, dmp []byte, take func() ([]
 // verifySettings compares the fresh dump with the restored one.
 func (m *Manager) verifySettings(ctx context.Context, j Job, dmp []byte, fresh []model.Backup) (detail string, verified bool, changes int, err error) {
 	var freshDmp, freshDec []byte
+	var older []string // the decoder versions of the copies an older decoder made
 	for _, b := range fresh {
 		switch b.Kind {
 		case model.BackupConfigDump:
 			freshDmp, _, err = m.o.Backups.Open(ctx, b.ID)
 		case model.BackupDecoded:
 			freshDec, _, err = m.o.Backups.Open(ctx, b.ID)
+			older = appendOlder(older, b)
 		case model.BackupSnapshot, model.BackupFiles:
 			// not needed for the comparison
 		}
@@ -337,7 +339,7 @@ func (m *Manager) verifySettings(ctx context.Context, j Job, dmp []byte, fresh [
 	if bytes.Equal(freshDmp, dmp) {
 		return "restored; the device's configuration dump is identical to the backup", true, 0, nil
 	}
-	want, err := m.decodedOf(ctx, j.BackupID)
+	want, wantRow, err := m.decodedOfAny(ctx, j.BackupID)
 	if err != nil {
 		// The copy may exist: saying it is missing would send the person to look for the wrong cause.
 		m.o.Log.Warn("restore: reading the decoded copy of the restored backup", "component", "restore", "job", j.ID, "err", err)
@@ -346,13 +348,14 @@ func (m *Manager) verifySettings(ctx context.Context, j Job, dmp []byte, fresh [
 	if want == nil || freshDec == nil {
 		return noDecodedCopyText(want == nil, freshDec == nil), false, 0, nil
 	}
+	known := olderDecoderText(appendOlder(older, wantRow))
 	diff, err := backup.Diff(want, freshDec)
 	if err != nil {
 		return "", false, 0, err
 	}
 	diff = backup.FilterVolatile(diff)
 	if len(diff) == 0 {
-		return "restored and verified: no differences except counters and checksums", true, 0, nil
+		return "restored and verified: no differences except counters and checksums" + known, true, 0, nil
 	}
 	paths := make([]string, 0, 5)
 	for i, c := range diff {
@@ -362,7 +365,24 @@ func (m *Manager) verifySettings(ctx context.Context, j Job, dmp []byte, fresh [
 		}
 		paths = append(paths, c.Path)
 	}
-	return fmt.Sprintf("restored, but %d setting(s) differ from the backup: %s", len(diff), strings.Join(paths, ", ")), false, len(diff), nil
+	return fmt.Sprintf("restored, but %d setting(s) differ from the backup: %s", len(diff), strings.Join(paths, ", ")) + known, false, len(diff), nil
+}
+
+// appendOlder adds the decoder version of b when an older decoder made it, each version once.
+func appendOlder(vs []string, b model.Backup) []string {
+	if backup.DecodedByOlder(b) && !slices.Contains(vs, b.DecoderVersion) {
+		return append(vs, b.DecoderVersion)
+	}
+	return vs
+}
+
+// olderDecoderText is what the result of the comparison adds when a copy it compared was made by a decoder older than
+// the firmware (backup.DecodedByOlder): the comparison cannot see a setting that decoder does not know.
+func olderDecoderText(versions []string) string {
+	if len(versions) == 0 {
+		return ""
+	}
+	return "; decoded by a decoder older than the firmware (" + strings.Join(versions, ", ") + "), so settings it does not know were not compared"
 }
 
 // noDecodedCopyText says which of the two backups it compared lacks the decoded copy the comparison needs, so the person
@@ -379,23 +399,36 @@ func noDecodedCopyText(restoredLacks, checkLacks bool) string {
 	return lead + "the check backup taken after the restore has no decoded copy"
 }
 
-// decodedOf returns the decoded twin (same device and run) of a dump backup.
+// decodedOf returns the decoded twin (same device and run) of a dump backup, nil when there is none. A twin made by a
+// decoder older than the firmware (backup.DecodedByOlder) counts as none: its values may be wrong, and every caller
+// takes a confirmation away on the strength of what it reads (R13, R19, R28).
 func (m *Manager) decodedOf(ctx context.Context, dump model.BackupID) ([]byte, error) {
+	data, _, err := m.decodedTwin(ctx, dump, false)
+	return data, err
+}
+
+// decodedOfAny is decodedOf with the copies of an older decoder too, and the copy's row. Only the verification may use
+// it: it decides nothing about the device, and says so in its result (olderDecoderText).
+func (m *Manager) decodedOfAny(ctx context.Context, dump model.BackupID) ([]byte, model.Backup, error) {
+	return m.decodedTwin(ctx, dump, true)
+}
+
+func (m *Manager) decodedTwin(ctx context.Context, dump model.BackupID, older bool) ([]byte, model.Backup, error) {
 	_, b, err := m.o.Backups.Open(ctx, dump)
 	if err != nil {
-		return nil, err
+		return nil, model.Backup{}, err
 	}
 	all, err := m.o.Backups.List(ctx, b.DeviceID)
 	if err != nil {
-		return nil, err
+		return nil, model.Backup{}, err
 	}
 	for _, c := range all {
-		if c.Kind == model.BackupDecoded && c.TakenAt.Equal(b.TakenAt) {
+		if c.Kind == model.BackupDecoded && c.TakenAt.Equal(b.TakenAt) && (older || !backup.DecodedByOlder(c)) {
 			data, _, err := m.o.Backups.Open(ctx, c.ID)
-			return data, err
+			return data, c, err
 		}
 	}
-	return nil, nil
+	return nil, model.Backup{}, nil
 }
 
 // colonMAC writes a normalised MAC (12 hex digits) the way the inventory stores

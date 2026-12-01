@@ -427,7 +427,8 @@ func (p *policyReporter) auditCopy(ctx context.Context, actor string, id model.D
 	p.audit.Record(ctx, model.AuditEvent{Actor: actor, Action: "policy.copy", Target: "device:" + strconv.FormatInt(int64(id), 10), Detail: string(detail), Result: result})
 }
 
-// fromBackup returns the policy values of the newest decoded backup and its date.
+// fromBackup returns the policy values of the newest decoded backup and its date. A copy an older decoder made
+// (backup.DecodedByOlder) is passed over: its values may be wrong, and they become findings and expected values.
 func (p *policyReporter) fromBackup(ctx context.Context, id model.DeviceID) (map[string]string, time.Time) {
 	list, err := p.backups.List(ctx, id)
 	if err != nil {
@@ -435,7 +436,7 @@ func (p *policyReporter) fromBackup(ctx context.Context, id model.DeviceID) (map
 	}
 	var newest *model.Backup
 	for i := range list {
-		if list[i].Kind == model.BackupDecoded && (newest == nil || list[i].TakenAt.After(newest.TakenAt)) {
+		if list[i].Kind == model.BackupDecoded && !backup.DecodedByOlder(list[i]) && (newest == nil || list[i].TakenAt.After(newest.TakenAt)) {
 			newest = &list[i]
 		}
 	}

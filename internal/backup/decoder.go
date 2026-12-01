@@ -10,11 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/hellwand/tasmofleet/internal/model"
 )
 
 const (
@@ -40,7 +43,21 @@ type ExecDecoder struct {
 	version string
 }
 
-var _ Decoder = (*ExecDecoder)(nil)
+var (
+	_ Decoder        = (*ExecDecoder)(nil)
+	_ LenientDecoder = (*ExecDecoder)(nil)
+)
+
+// LenientDecoder is a Decoder that can also decode settings newer than it knows. The result may be wrong where the
+// layout changed, so it is asked only when OlderOnlyInBuild holds and its copies carry NoteOlderDecoder
+// (DecodedByOlder).
+type LenientDecoder interface {
+	DecodeIgnoringWarnings(ctx context.Context, dmp []byte) ([]byte, error)
+}
+
+// errLenientDecode is the one error of a failed lenient run. It quotes nothing: the first line of stderr can be a
+// warning about the dump's content.
+var errLenientDecode = errors.New("backup: the decoder failed or printed a warning while decoding newer settings")
 
 // NewExecDecoder returns a decoder for the binary at path. tmpDir must exist;
 // it receives the temporary .dmp files (mode 0600, removed after each call)
@@ -71,6 +88,21 @@ func (d *ExecDecoder) Version(ctx context.Context) (string, error) {
 
 // Decode writes dmp to a private temporary file and returns the decoded JSON.
 func (d *ExecDecoder) Decode(ctx context.Context, dmp []byte) ([]byte, error) {
+	return d.decode(ctx, dmp, false)
+}
+
+// DecodeIgnoringWarnings is Decode for a dump newer than the decoder: decode-config then needs --ignore-warnings.
+//
+// Any stderr output fails the run. The flag does more than accept a newer version: no warning ends the run any more
+// and the exit code is 0 whatever happened, so a dump with a wrong CRC decodes into plausible JSON (measured
+// with v16.0.0). decode-config writes every message to stderr, and the newer version is the one warning it does not
+// print under the flag, so a run that only had to ignore the version prints nothing at all. Naming the warnings that
+// are fatal instead would miss the next one.
+func (d *ExecDecoder) DecodeIgnoringWarnings(ctx context.Context, dmp []byte) ([]byte, error) {
+	return d.decode(ctx, dmp, true)
+}
+
+func (d *ExecDecoder) decode(ctx context.Context, dmp []byte, lenient bool) ([]byte, error) {
 	f, err := os.CreateTemp(d.tmpDir, "decode-*.dmp") // mode 0600
 	if err != nil {
 		return nil, fmt.Errorf("backup: decoder temp file: %w", err)
@@ -83,7 +115,15 @@ func (d *ExecDecoder) Decode(ctx context.Context, dmp []byte) ([]byte, error) {
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("backup: decoder temp file: %w", err)
 	}
-	out, err := d.run(ctx, "--source", f.Name(), "--output-format", "json")
+	args := []string{"--source", f.Name(), "--output-format", "json"}
+	if lenient {
+		args = append(args, "--ignore-warnings")
+	}
+	out, quiet, err := d.exec(ctx, args...)
+	stopped := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	if lenient && !stopped && (err != nil || !quiet) {
+		return nil, errLenientDecode
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +163,12 @@ func stripHostInfo(out []byte) ([]byte, error) {
 }
 
 func (d *ExecDecoder) run(ctx context.Context, args ...string) ([]byte, error) {
+	out, _, err := d.exec(ctx, args...)
+	return out, err
+}
+
+// exec returns the child's stdout and whether it wrote nothing to stderr.
+func (d *ExecDecoder) exec(ctx context.Context, args ...string) (out []byte, quiet bool, err error) {
 	timeout := d.Timeout
 	if timeout <= 0 {
 		timeout = defaultDecodeTimeout
@@ -142,14 +188,14 @@ func (d *ExecDecoder) run(ctx context.Context, args ...string) ([]byte, error) {
 
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("backup: decoder: %w", ctx.Err())
+			return nil, false, fmt.Errorf("backup: decoder: %w", ctx.Err())
 		}
-		return nil, fmt.Errorf("backup: decoder failed: %w: %s", err, firstLine(stderr.String(), maxStderrInError))
+		return nil, false, fmt.Errorf("backup: decoder failed: %w: %s", err, firstLine(stderr.String(), maxStderrInError))
 	}
 	if stdout.overflow {
-		return nil, errors.New("backup: decoder output too large")
+		return nil, false, errors.New("backup: decoder output too large")
 	}
-	return stdout.Bytes(), nil
+	return stdout.Bytes(), stderr.Len() == 0 && !stderr.overflow, nil // a write over the limit leaves the buffer empty
 }
 
 type limitedBuffer struct {
@@ -226,4 +272,46 @@ func CheckDecoder(decoderVersion, deviceVersion string) error {
 		return fmt.Errorf("%w: decoder %s, device %s", ErrDecoderOutdated, decoderVersion, deviceVersion)
 	}
 	return nil
+}
+
+// sameRelease reports whether a and b are the same release: x.y.z or x.y.z.build with equal x.y.z. Anything shorter
+// or longer is not a version this can judge, and is not the same.
+func sameRelease(a, b string) bool {
+	pa, pb := versionParts(a), versionParts(b)
+	if len(pa) < 3 || len(pa) > 4 || len(pb) < 3 || len(pb) > 4 {
+		return false
+	}
+	return slices.Equal(pa[:3], pb[:3])
+}
+
+// OlderOnlyInBuild is the one tolerance of CheckDecoder (#1334): the decoder is older than the firmware, but only in
+// the fourth (build) part, for example 16.0.0.0 against the development build 16.0.0.7. Such a dump is decoded by a
+// LenientDecoder; every other gap stays refused.
+func OlderOnlyInBuild(decoderVersion, deviceVersion string) bool {
+	return CompareVersions(decoderVersion, deviceVersion) < 0 && sameRelease(decoderVersion, deviceVersion)
+}
+
+// dataVersion is the firmware version that wrote the settings, from the header decode-config puts into its output
+// ("" when it is absent: decode-config leaves it out for version 0).
+func dataVersion(decoded []byte) string {
+	var d struct {
+		Header struct {
+			Data struct {
+				Version struct {
+					Name string `json:"name"`
+				} `json:"version"`
+			} `json:"data"`
+		} `json:"header"`
+	}
+	if json.Unmarshal(decoded, &d) != nil {
+		return ""
+	}
+	return d.Header.Data.Version.Name
+}
+
+// DecodedByOlder reports whether b is a decoded copy made by a decoder older than the firmware (NoteOlderDecoder).
+// Its values may be wrong. A person may look at them; nothing that decides, writes or stores a value may read them
+// as if they were exact.
+func DecodedByOlder(b model.Backup) bool {
+	return b.Kind == model.BackupDecoded && b.Note == NoteOlderDecoder
 }

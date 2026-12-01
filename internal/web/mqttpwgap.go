@@ -15,14 +15,15 @@ type PasswordGap string
 
 // The reasons. GapNone is "no reason known": a device the learner has nothing to say about.
 const (
-	GapNone       PasswordGap = ""
-	GapOff        PasswordGap = "off"        // taking passwords from backups is switched off
-	GapNoBackup   PasswordGap = "nobackup"   // the device has no backup of its own yet
-	GapDmpOnly    PasswordGap = "dmponly"    // its newest backup is a .dmp without a decoded copy
-	GapNotProven  PasswordGap = "notproven"  // its newest backup's snapshot does not show one of its MACs
-	GapUnreadable PasswordGap = "unreadable" // the newest decoded copy could not be read
-	GapNoField    PasswordGap = "nofield"    // the newest decoded copy holds no MqttPassword
-	GapPending    PasswordGap = "pending"    // a usable backup exists that is not applied yet
+	GapNone         PasswordGap = ""
+	GapOff          PasswordGap = "off"          // taking passwords from backups is switched off
+	GapNoBackup     PasswordGap = "nobackup"     // the device has no backup of its own yet
+	GapDmpOnly      PasswordGap = "dmponly"      // its newest backup is a .dmp without a decoded copy
+	GapOlderDecoder PasswordGap = "olderdecoder" // its newest decoded copy was made by a decoder older than its firmware
+	GapNotProven    PasswordGap = "notproven"    // its newest backup's snapshot does not show one of its MACs
+	GapUnreadable   PasswordGap = "unreadable"   // the newest decoded copy could not be read
+	GapNoField      PasswordGap = "nofield"      // the newest decoded copy holds no MqttPassword
+	GapPending      PasswordGap = "pending"      // a usable backup exists that is not applied yet
 )
 
 // Text is the sentence under the device's name on the card.
@@ -34,6 +35,8 @@ func (g PasswordGap) Text() string {
 		return "No backup yet, so there is no password to take. It is read after the next backup."
 	case GapDmpOnly:
 		return "Its newest backup is kept as a .dmp file only, without a decoded copy to read the password from."
+	case GapOlderDecoder:
+		return "Its newest backup was decoded by a decoder older than its firmware, so its password is not taken from it."
 	case GapNotProven:
 		return "Its newest backup is not proven to be this device's (its snapshot shows no MAC of the device), so its password is not taken."
 	case GapUnreadable:
@@ -81,12 +84,13 @@ type pwReason struct {
 	One, Many string // Many takes the count
 }
 
-// pwReasons are the groups in the order the card draws them: what needs an action first. The first eight are the
+// pwReasons are the groups in the order the card draws them: what needs an action first. The first nine are the
 // reasons a device has no password (the keys of pwGapKey); the rest are what a device with a password can be.
 var pwReasons = []pwReason{
 	{"off", true, "Taking passwords from backups is off: 1 device needs its password entered.", "Taking passwords from backups is off: %d devices need their password entered."},
 	{"mqttonly", true, "1 device is reached only over MQTT, so no backup can bring its password: enter it, or use the broker password.", "%d devices are reached only over MQTT, so no backup can bring their password: enter it, or use the broker password."},
 	{"dmponly", true, "1 device has its newest backup as a .dmp file only, without a decoded copy to read the password from.", "%d devices have their newest backup as a .dmp file only, without a decoded copy to read the password from."},
+	{"olderdecoder", true, "The newest backup of 1 device was decoded by a decoder older than its firmware, so its password is not taken.", "The newest backups of %d devices were decoded by a decoder older than their firmware, so no password is taken."},
 	{"notproven", true, "The newest backup of 1 device is not proven to be its own (its snapshot shows none of its MACs), so its password is not taken.", "The newest backups of %d devices are not proven to be their own (their snapshots show none of their MACs), so no password is taken."},
 	{"unreadable", true, "The newest decoded backup of 1 device could not be read.", "The newest decoded backups of %d devices could not be read."},
 	{"nofield", true, "The newest decoded backup of 1 device holds no MQTT password.", "The newest decoded backups of %d devices hold no MQTT password."},
