@@ -212,6 +212,7 @@ func (h *handler) backupDiff(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	all = backup.HideMisread(all, backup.DecodedByOlder(a), backup.DecodedByOlder(b))
 	v := h.view(r, "Compare backups", "device", nil)
 	if !v.IsAdmin {
 		all = backup.HideBodies(all)

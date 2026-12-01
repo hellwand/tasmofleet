@@ -1843,7 +1843,9 @@ of the announced size, whichever is longer.
   exit code, so any output on stderr fails the run, and the settings' own version (`header.data.version`) must be of
   the decoder's release. Such a copy carries the note "decoded with an older decoder" on its own row
   (`backup.DecodedByOlder`) for good: the row of the Backups tab has the badge "Decoded with older decoder
-  (16.0.0.0 < 16.0.0.7)", Compare and the restore preview say "values may be off", and the verification after a
+  (16.0.0.0 < 16.0.0.7)", Compare and the restore preview say "values may be off" and show no text
+  or list of it, in either role, unless the other copy is exact and holds the same value (`backup.HideMisread`,
+  restore.md D1; plain numbers stay, a changed text only shows as changed), and the verification after a
   restore compares it and says so (restore.md R11). Nothing else reads it: the restore's own checks (R13, R19, R28),
   the MqttPassword learner and the policy (findings and copied values) treat it as not decoded.
 - `Decoder.Version()` parses `decode-config v16.0.0.0 [...]`. It is shown on `/about` and in
