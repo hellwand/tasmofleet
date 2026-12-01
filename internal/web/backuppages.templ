@@ -70,6 +70,7 @@ templ backupsTab(p backupsView) {
 					if p.CanDelete {
 						@ui.Button(ui.Btn{Label: "Delete selected", Small: true, Type: "submit", Class: "bk-seldel", FormAction: p.Base + "/devices/" + devStr(p.DeviceID) + "/backups/delete"})
 					}
+					<span class="bk-selnote" id="bk-compare-note" role="status" data-pair-note hidden></span>
 				</div>
 				<noscript>
 					<div class="bk-selbar" role="region" aria-label="Selected backups">
@@ -133,11 +134,11 @@ templ backupRowItem(p backupsView, b backupRow) {
 	<div class={ "bk-row", templ.KV("is-failed", b.Failed), templ.KV("is-superseded", b.Superseded) }>
 		<label class="bk-check">
 			if !b.Failed {
-				<input type="checkbox" name="id" value={ bkStr(b.ID) } aria-label={ plainAt("Select the backup of ", b.Taken, "") }/>
+				<input type="checkbox" name="id" value={ bkStr(b.ID) } aria-label={ plainAt("Select the backup of ", b.Taken, "") } { noCompareAttrs(b)... }/>
 			}
 		</label>
 		<div class="bk-main">
-			if len(b.Notes) > 0 || (b.Download != "" && b.File != "") {
+			if len(b.Notes) > 0 || b.noCompareInFold() || (b.Download != "" && b.File != "") {
 				<details class="bk-more">
 					<summary>
 						@backupRowTitle(b)
@@ -147,6 +148,9 @@ templ backupRowItem(p backupsView, b backupRow) {
 					<div class="bk-more-body">
 						for _, n := range b.Notes {
 							<p>{ n }</p>
+						}
+						if b.noCompareInFold() {
+							<p id={ noCompareID(b) }>{ sentence(b.NoCompare) }</p>
 						}
 						if b.Download != "" && b.File != "" {
 							<p>File: <a class="bk-link" href={ templ.SafeURL(b.Download) }>{ b.File }</a></p>
@@ -159,6 +163,9 @@ templ backupRowItem(p backupsView, b backupRow) {
 			}
 			if b.Missing {
 				<div class="bk-reason">The file is gone from the data directory (deleted by hand?). Check that the data volume is mounted. It cannot be downloaded or restored; delete the entry to remove it.</div>
+			}
+			if b.NoCompareShown {
+				<div class="bk-reason is-warn bk-nocmp" id={ noCompareID(b) }>{ b.NoCompare }</div>
 			}
 			if b.Partial {
 				<div class="bk-reason is-warn">

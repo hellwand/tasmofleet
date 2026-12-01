@@ -1848,6 +1848,16 @@ of the announced size, whichever is longer.
   (`backup.HideMisread`, restore.md D1), and the verification after a
   restore compares it and says so (restore.md R11). Nothing else reads it: the restore's own checks (R13, R19, R28),
   the MqttPassword learner and the policy (findings and copied values) treat it as not decoded.
+- **Which backups can be compared** (#1125): a run can be part of a comparison when it has a decoded copy; that one
+  rule is `decodedCopies` in `internal/web`, used by the comparison and by the Backups tab. A row without one says
+  why in fixed words (newer than the decoder, the decoder could not read it, its decoded copy is missing, it has no
+  settings dump, or only that it has no decoded copy), never the stored note, which holds free text. The reason is
+  on the row whenever another backup of the device can be compared; where none can, it stays in the Details fold
+  (a line on every row would say nothing). Its box stays
+  enabled, because Delete selected uses the same boxes, and carries `data-no-compare`: while such a box is ticked
+  Compare is off and the bar's note gives the reason (`select.js`). When the decoder is older than the firmware of
+  the run the empty comparison names both versions. Nothing is stored for any of this: it is worked out on every
+  render from the rows and the running decoder.
 - `Decoder.Version()` parses `decode-config v16.0.0.0 [...]`. It is shown on `/about` and in
   `tasmofleet_build_info{decoder=...}`.
 

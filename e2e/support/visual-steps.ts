@@ -261,9 +261,12 @@ async function stepUp(page: Page): Promise<void> {
   if (!opened) throw new Error("no step-up dialog: the signed-in user cannot confirm a change here (view only behind the header proxy)");
 }
 
-/** tickBackups ticks the first n backup rows of the Backups tab (failed rows have no box). */
-async function tickBackups(page: Page, n: number): Promise<void> {
-  const boxes = page.locator(".bk-row").getByRole("checkbox");
+/**
+ * tickBackups ticks the first n backup rows of the Backups tab (failed rows have no box). With comparable it skips
+ * the rows that cannot be compared (their box carries data-no-compare, #1125): a pair of them leaves Compare off.
+ */
+async function tickBackups(page: Page, n: number, comparable = false): Promise<void> {
+  const boxes = page.locator(comparable ? ".bk-row input[type=checkbox]:not([data-no-compare])" : ".bk-row input[type=checkbox]");
   for (let i = 0; i < n; i++) await boxes.nth(i).check({ timeout: 3_000 });
 }
 
@@ -304,7 +307,7 @@ function firmwareOf(releaseURL: string): string {
 
 /** customSteps are the named steps that exist; the others throw NotYet with their owner. */
 const customSteps: Record<string, (page: Page, vars: StepVars) => Promise<void>> = {
-  "backups-select-two": (page) => tickBackups(page, 2),
+  "backups-select-two": (page) => tickBackups(page, 2, true),
   "prune-dialog": async (page) => {
     await tickBackups(page, 2);
     await page

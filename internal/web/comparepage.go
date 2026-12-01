@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
-	"time"
 
 	"github.com/hellwand/tasmofleet/internal/backup"
 	"github.com/hellwand/tasmofleet/internal/model"
@@ -68,20 +68,16 @@ const (
 )
 
 // comparePair picks the two decoded copies to compare: a and b (decoded ids), or two selected
-// rows (id, any file of a run), or the two newest.
+// rows (id, any file of a run), or the two newest. When a picked run has no decoded copy it
+// returns the picked rows with pairUndecoded.
 func comparePair(list []model.Backup, dev model.DeviceID, q url.Values) (older, newer model.Backup, st pairState) {
-	decoded := map[time.Time]model.Backup{}
-	var newest []model.Backup // decoded, newest first (List order)
+	decoded, newest := decodedCopies(list, dev) // the rule the Backups tab marks its rows by (#1125)
 	byID := map[model.BackupID]model.Backup{}
 	for _, b := range list {
 		if b.DeviceID != dev {
 			continue // never compare another device's backup through this page
 		}
 		byID[b.ID] = b
-		if b.Kind == model.BackupDecoded {
-			decoded[b.TakenAt] = b
-			newest = append(newest, b)
-		}
 	}
 	pick := func(s string, wantDecoded bool) (model.Backup, pairState) {
 		n, err := strconv.ParseInt(s, 10, 64)
@@ -94,7 +90,7 @@ func comparePair(list []model.Backup, dev model.DeviceID, q url.Values) (older, 
 		}
 		d, found := decoded[b.TakenAt]
 		if !found {
-			return model.Backup{}, pairUndecoded
+			return b, pairUndecoded // the picked run: the answer names it (#1125)
 		}
 		return d, pairOK
 	}
@@ -136,6 +132,50 @@ func comparePair(list []model.Backup, dev model.DeviceID, q url.Values) (older, 
 		x, y = y, x
 	}
 	return x, y, pairOK
+}
+
+// stuckRun is the run an undecoded answer is about, the newest one the decoder's age explains: of the picked runs (x and
+// y, as comparePair returns them), or without a pick of the device's runs, the newest that has no decoded copy and was
+// kept raw because the decoder was older than its firmware (#1125). The decoder's version is not asked here: the text
+// does, because the run is also the one the sentence names.
+func stuckRun(list []model.Backup, dev model.DeviceID, picked ...model.Backup) (backupRun, bool) {
+	decoded, _ := decodedCopies(list, dev)
+	var own []model.Backup
+	for _, b := range list {
+		if b.DeviceID == dev {
+			own = append(own, b)
+		}
+	}
+	var found backupRun
+	ok := false
+	for _, run := range backupRuns(own) {
+		if _, has := decoded[run.TakenAt]; has || run.Kind != model.BackupConfigDump || decodeNoteOf(run.Note) != backup.NoteDecoderOutdated {
+			continue
+		}
+		if pickedAny := slices.ContainsFunc(picked, func(p model.Backup) bool { return p.ID != 0 }); pickedAny &&
+			!slices.ContainsFunc(picked, func(p model.Backup) bool { return p.TakenAt.Equal(run.TakenAt) }) {
+			continue
+		}
+		if !ok || run.TakenAt.After(found.TakenAt) {
+			found, ok = run, true
+		}
+	}
+	return found, ok
+}
+
+// decoderGapText is the empty comparison's text when the decoder is older than the firmware of the run it is stuck
+// on, "" when the general text is the true one (the decoder is current now, there is none, the firmware is unknown, or
+// the cause was another). Since #1334 a decoder that is older only in the build part decodes a new backup, so there a
+// new backup is the way; every other gap needs a newer decoder, which TasmoFleet brings.
+func decoderGapText(decoder string, run backupRun) string {
+	if decoder == "" || run.Version == "" || backup.CheckDecoder(decoder, run.Version) == nil {
+		return ""
+	}
+	way := "Update TasmoFleet to compare them."
+	if backup.OlderOnlyInBuild(decoder, run.Version) {
+		way = "Take a new backup to compare."
+	}
+	return "These backups can’t be compared. The decoder (v" + decoder + ") is older than the firmware (" + run.Version + "). " + way
 }
 
 // diffRows turns the comparison into the component's rows; values that may not be shown are
@@ -185,7 +225,11 @@ func (h *handler) backupDiff(w http.ResponseWriter, r *http.Request) {
 	case pairUndecoded:
 		v := h.view(r, "Compare backups", "device", nil)
 		v.Crumbs = []ui.Crumb{{Label: d.Name, Path: fmt.Sprintf("/devices/%d", d.ID)}, {Label: "Compare backups"}}
-		h.show(w, r, http.StatusOK, "compare", v, compareUndecoded(d.Name, fmt.Sprintf("%s/devices/%d/backups", v.Base, d.ID), v.Base))
+		why := ""
+		if run, ok := stuckRun(list, d.ID, a, b); ok {
+			why = decoderGapText(h.d.DecoderVersion, run)
+		}
+		h.show(w, r, http.StatusOK, "compare", v, compareUndecoded(d.Name, fmt.Sprintf("%s/devices/%d/backups", v.Base, d.ID), v.Base, why))
 		return
 	case pairOK:
 	}

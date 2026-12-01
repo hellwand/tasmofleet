@@ -69,12 +69,16 @@ type backupRow struct {
 	SettingsOnly bool
 	// OlderDecoder is the badge of a run whose decoded copy an older decoder made (#1334), "" for every other run.
 	OlderDecoder string
-	File         string // the stored file as on disk (base name of the run's dump): lets users verify the output in the file system
-	Size         string
-	Newest       bool
-	Kept         bool
-	Pruned       bool // "Pruned at next run"
-	Missing      bool // the file was deleted by hand: no Download or Restore, the row can be deleted
+	// NoCompare is why the run cannot be part of a comparison (#1125), "" when it can: the box carries it as
+	// data-no-compare, which the selection bar reads. NoCompareShown puts it on the row; otherwise it is in the Details fold.
+	NoCompare      string
+	NoCompareShown bool
+	File           string // the stored file as on disk (base name of the run's dump): lets users verify the output in the file system
+	Size           string
+	Newest         bool
+	Kept           bool
+	Pruned         bool // "Pruned at next run"
+	Missing        bool // the file was deleted by hand: no Download or Restore, the row can be deleted
 
 	Superseded bool   // a failed attempt that is not the device's latest: no Retry (#1196)
 	Failed     bool   // a failed attempt: nothing was stored
@@ -93,6 +97,23 @@ type restoreRow struct {
 	Href, Actor, State, Detail string
 	Started                    time.Time
 	Tone                       ui.Tone
+}
+
+// noCompareInFold is whether the reason a run cannot be compared sits in its Details fold: a plain absence is no
+// warning, and a row that carries one on every backup says nothing (#1124).
+func (b backupRow) noCompareInFold() bool { return b.NoCompare != "" && !b.NoCompareShown }
+
+// noCompareID is the id of the element that holds the row's reason, which the box and the bar's note point to.
+func noCompareID(b backupRow) string { return "bk-nc-" + bkStr(b.ID) }
+
+// noCompareAttrs mark the box of a run that cannot be part of a comparison. The box stays enabled: it serves Delete
+// selected too. The selection bar reads data-no-compare and disables Compare while such a box is ticked; the
+// description reaches a screen reader that never sees the bar.
+func noCompareAttrs(b backupRow) templ.Attributes {
+	if b.NoCompare == "" {
+		return nil
+	}
+	return templ.Attributes{"data-no-compare": b.NoCompare, "aria-describedby": noCompareID(b)}
 }
 
 // backupDeleteAttrs are the data-dlg-* values dialog.js copies into the delete dialog: what it asks, which backup,
@@ -139,6 +160,9 @@ type backupRun struct {
 	Partial bool
 	// OlderDecoder is the badge's text when the run's decoded copy was made by a decoder older than the firmware.
 	OlderDecoder string
+	// NoCompare and NoCompareShown are the row's (#1125); set by backupsPage, which knows the decoded copies.
+	NoCompare      string
+	NoCompareShown bool
 }
 
 // olderDecoderText is the badge of a decoded copy an older decoder made, "" for an exact one. It names the two versions
@@ -209,7 +233,11 @@ func runDetail(r backupRun) string {
 // it is on the row.
 func runNotes(r backupRun) []string {
 	var notes []string
-	if note := backup.WithoutFilesNote(r.Note); note != "" && snapshotGaps(note) == "" {
+	note := backup.WithoutFilesNote(r.Note)
+	if r.NoCompare != "" { // the decode note is the reason of the mark: said there, once
+		note = withoutDecodeNote(r.Note)
+	}
+	if note != "" && snapshotGaps(note) == "" {
 		notes = append(notes, sentence(note))
 	}
 	if r.Gaps != "" {
@@ -227,6 +255,76 @@ func runFilesWhy(r backupRun) string {
 		return r.FilesWhy
 	}
 	return filesWhyText(backup.FilesNoteOf(r.Note))
+}
+
+// noComparePrefix starts every reason a run cannot be compared (#1125).
+const noComparePrefix = "Can’t be compared: "
+
+// decodedCopies are the decoded files of one device's backups by the time of their run, and the same files newest first
+// (the order of List). It is the one place that knows which files are the device's own: a comparison never uses another
+// device's backup, and the rows of the Backups tab are marked by the same map the comparison picks from.
+func decodedCopies(list []model.Backup, dev model.DeviceID) (byTime map[time.Time]model.Backup, newestFirst []model.Backup) {
+	byTime = map[time.Time]model.Backup{}
+	for _, b := range list {
+		if b.DeviceID != dev || b.Kind != model.BackupDecoded {
+			continue
+		}
+		byTime[b.TakenAt] = b
+		newestFirst = append(newestFirst, b)
+	}
+	return byTime, newestFirst
+}
+
+// decodeNoteOf is the decode note a dump's note ends with ("decoder outdated", "decode failed", "decode failed:
+// version"), "" when it ends in none. The note is "<label>; <decode note>; <files sentence>", and a label is free
+// text, so only the last part counts and only an exact match: a label that reads like a decode note decides nothing.
+func decodeNoteOf(dumpNote string) string {
+	rest := backup.WithoutFilesNote(dumpNote)
+	if i := strings.LastIndex(rest, "; "); i >= 0 {
+		rest = rest[i+2:]
+	}
+	switch rest {
+	case backup.NoteDecoderOutdated, backup.NoteDecodeFailed, backup.NoteDecodeFailed + ": version":
+		return rest
+	}
+	return ""
+}
+
+// withoutDecodeNote is the dump's note without the files sentence and without its decode note: what is left is the
+// run's own label.
+func withoutDecodeNote(dumpNote string) string {
+	rest := backup.WithoutFilesNote(dumpNote)
+	d := decodeNoteOf(dumpNote)
+	if d == "" {
+		return rest
+	}
+	return strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(rest, d)), ";")
+}
+
+// noCompareWhy is why a run cannot be part of a comparison, "" when it can, and whether the row shows it (the
+// reasons the person can act on) or only its Details fold (a plain absence; backupsPage shows it on the row too once
+// another run of the device can be compared, because then the list does differ). The decoded copy decides, as it does in
+// comparePair; the dump's note only words the reason, in fixed words: it holds free text. decoder is the version the
+// app runs with: "newer than the decoder" is said only while that is still true, never from an empty version.
+func noCompareWhy(run backupRun, copyOf *model.Backup, copyGone bool, decoder string) (why string, shown bool) {
+	switch {
+	case copyOf != nil && !copyGone:
+		return "", false
+	case copyOf != nil:
+		return noComparePrefix + "its decoded copy is missing", true
+	case run.Kind != model.BackupConfigDump:
+		return noComparePrefix + "it has no settings dump", false
+	}
+	switch decodeNoteOf(run.Note) {
+	case backup.NoteDecoderOutdated:
+		if decoder != "" && backup.CheckDecoder(decoder, run.Version) != nil {
+			return noComparePrefix + "newer than the decoder", true
+		}
+		return noComparePrefix + "it was newer than the decoder when it was taken", true
+	case backup.NoteDecodeFailed, backup.NoteDecodeFailed + ": version":
+		return noComparePrefix + "the decoder could not read it", true
+	}
+	return noComparePrefix + "it has no decoded copy", false
 }
 
 // settingsOnlyRuns are the runs that lack the files the device's other backups have (#1124): a run with no archive
@@ -299,9 +397,22 @@ func (h *handler) backupsPage(w http.ResponseWriter, r *http.Request) {
 	runs := backupRuns(list)
 	var total int64
 	filesOf := h.runFilesInfos(r.Context(), runs, v.Base, v.IsAdmin)
+	copies, _ := decodedCopies(list, d.ID)
+	anyComparable := false // a run with a decoded copy that is still there: the rest of the list differs from it
 	for i := range runs {
 		runs[i].FilesWhy = filesOf[runs[i].ID].Why
 		runs[i].Partial = filesOf[runs[i].ID].View == nil && backup.FilesPartial(runs[i].Note)
+		var copyOf *model.Backup
+		if c, ok := copies[runs[i].TakenAt]; ok {
+			copyOf = &c
+		}
+		runs[i].NoCompare, runs[i].NoCompareShown = noCompareWhy(runs[i], copyOf, copyOf != nil && h.fileMissing(*copyOf), h.d.DecoderVersion)
+		anyComparable = anyComparable || runs[i].NoCompare == ""
+	}
+	if anyComparable { // a plain absence is news only beside runs that can be compared (the rule of settingsOnlyRuns, #1124)
+		for i := range runs {
+			runs[i].NoCompareShown = runs[i].NoCompare != ""
+		}
 	}
 	settingsOnly := settingsOnlyRuns(runs, filesOf)
 	for _, run := range runs {
@@ -309,12 +420,13 @@ func (h *handler) backupsPage(w http.ResponseWriter, r *http.Request) {
 		total += b.Size
 		info := filesOf[b.ID]
 		row := backupRow{ID: b.ID, Taken: b.TakenAt, Detail: runDetail(run), Notes: runNotes(run), SettingsOnly: settingsOnly[b.ID], OlderDecoder: run.OlderDecoder,
-			File: storedFileName(b.Path), Size: humanBytes(b.Size),
+			NoCompare: run.NoCompare, File: storedFileName(b.Path), Size: humanBytes(b.Size),
 			Newest: b.TakenAt.Equal(newest), Kept: b.Kept, Pruned: ret.IsPruned(b), Files: info.View}
 		if run.Partial {
 			row.Partial, row.PartialWhy = true, upperFirst(runFilesWhy(run))+"."
 		}
 		row.Missing = h.fileMissing(b)
+		row.NoCompareShown = run.NoCompareShown && !row.Missing // a deleted file says so already, once
 		if v.IsAdmin && !row.Missing {
 			row.Download = fmt.Sprintf("%s/backups/%d", v.Base, b.ID)
 		}

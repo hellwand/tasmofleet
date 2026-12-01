@@ -13227,6 +13227,12 @@ main.bare {
   padding: 0 var(--sp-12);
   border: 0;
 }
+/* why Compare is off while a backup that cannot be compared is ticked (#1125): a line of its own under the buttons */
+.bk-selnote {
+  flex: 1 0 100%;
+  font-size: var(--fs-meta);
+  color: var(--color-text-2);
+}
 
 /* the rows: one per backup run or failed attempt */
 .bk-list {

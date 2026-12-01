@@ -1,6 +1,7 @@
 import { Page, expect } from "@playwright/test";
-import { copyFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import { App, Devenv } from "./stack";
 import { pickForUpdate, startUpdate, txnState } from "./updates";
 
@@ -345,6 +346,9 @@ export async function seedDesignV2(page: Page, app: App, env: Devenv, fx: Design
   await page.getByRole("button", { name: "Back up", exact: true }).first().click(); // the device header's button (P3): a form post answered by a redirect
   expect((await taken).status(), `backup of ${d2.name}`).toBe(303);
   await seedOlderBackups(app, Number(ids.get(d2.name)), fx);
+  // The stacks run without a decoder, so no backup is decoded: the second and third newest runs get a decoded copy, the
+  // pair the comparison screens show (#1125). The newest run stays undecoded (the restore screens read its copy).
+  await seedDecodedPair(app, Number(ids.get(d2.name)), [1, 2]);
   phase("backups seeded");
   await seedDesignProposals(app, fx, ids);
   await seedDesignTags(app, fx);
@@ -441,6 +445,48 @@ async function seedOlderBackups(app: App, deviceId: number, fx: DesignFixture): 
         insert.run(b.device_id, b.kind, b.taken_at - (when(fx.backups[0]) - when(older)), older.fw, path, b.size, b.sha256, b.decoder_version, b.note);
       }
     });
+  } finally {
+    db.close();
+  }
+}
+
+/** decodedSeed is what the seeded decoded copies hold: settings no policy rule, restore check or MQTT password reader looks at. */
+const decodedSeed = (n: number) => ({
+  friendlyname: ["Seeded plug"],
+  sleep: 50 + n,
+  ledstate: n % 2 ? 1 : 2,
+  web_refresh: 2345,
+  seed_run: n,
+});
+
+/**
+ * seedDecodedPair gives runs of a device a stored decoded copy, which the stacks cannot take (they run without a
+ * decoder): `at` are positions in the device's runs, newest first (0 is the newest). Each copy is a file of its own
+ * (mode 0600, inside the data directory) with the hash and size of its row, and the run's time and firmware, so
+ * the comparison opens it like a decoder's output. It holds no secret and none of the keys a policy rule, the restore
+ * preview or the MQTT password learner reads. The device's Backups tab shows which of its runs can be compared (the others
+ * say why on their row); no other screen changes.
+ */
+export async function seedDecodedPair(app: App, deviceId: number, at: number[]): Promise<void> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(app.dataDir, "tasmofleet.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    const runs = db
+      .prepare("SELECT taken_at, fw_version, MIN(path) AS path FROM backups WHERE device_id = ? AND kind != 'decoded' GROUP BY taken_at ORDER BY taken_at DESC")
+      .all(deviceId) as { taken_at: number; fw_version: string; path: string }[];
+    const insert = db.prepare(
+      `INSERT INTO backups (device_id, kind, taken_at, fw_version, path, size, sha256, decoder_version, note) VALUES (?,?,?,?,?,?,?,?,?)`,
+    );
+    for (const i of at) {
+      const run = runs[i];
+      if (!run) throw new Error(`seedDecodedPair: device ${deviceId} has no run ${i}`);
+      const body = Buffer.from(JSON.stringify(decodedSeed(i)));
+      const rel = join(dirname(run.path), `seed-decoded-${run.taken_at}.json`);
+      mkdirSync(dirname(join(app.dataDir, rel)), { recursive: true });
+      writeFileSync(join(app.dataDir, rel), body, { mode: 0o600 });
+      insert.run(deviceId, "decoded", run.taken_at, run.fw_version, rel, body.length, createHash("sha256").update(body).digest("hex"), "16.0.0", "");
+    }
   } finally {
     db.close();
   }

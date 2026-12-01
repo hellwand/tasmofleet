@@ -170,9 +170,31 @@
           b.removeAttribute("aria-describedby");
         }
       });
-    // an action on exactly two rows (compare two backups) shows only then
+    // an action on exactly two rows (compare two backups) shows only then. A ticked box that carries
+    // data-no-compare (a backup that cannot be compared, the reason as its value) keeps the action in sight
+    // for one or two ticked rows but switches it off, and the bar's note says why; the box itself stays
+    // enabled, because the same boxes feed Delete selected. A hidden button is disabled as well: Enter in a
+    // form control submits through the first submit button, and a hidden one still would.
     form.querySelectorAll("[data-needs-pair]").forEach(function (b) {
-      b.hidden = n !== 2;
+      var why = [];
+      list.forEach(function (x) {
+        var w = x.checked ? x.getAttribute("data-no-compare") : null;
+        if (w && why.indexOf(w) < 0) {
+          why.push(w);
+        }
+      });
+      var blocked = why.length > 0 && n <= 2;
+      b.hidden = !(n === 2 || blocked);
+      b.disabled = b.hidden || blocked;
+      if (blocked) {
+        b.setAttribute("aria-describedby", "bk-compare-note");
+      } else {
+        b.removeAttribute("aria-describedby");
+      }
+      form.querySelectorAll("[data-pair-note]").forEach(function (note) {
+        note.hidden = !blocked;
+        note.textContent = blocked ? why.join("; ") : "";
+      });
     });
   }
   // answers says whether the device of a row answers now (the health badge carries its state);
@@ -215,6 +237,13 @@
   function syncAll() {
     markDown(document);
     document.querySelectorAll("[data-plan-devices]").forEach(function (p) {
+      var f = picker(p);
+      if (f) {
+        sync(f);
+      }
+    });
+    // the Backups tab has no select-all: the boxes the browser restores after Back or a reload still set its bar
+    document.querySelectorAll("[data-needs-pair]").forEach(function (p) {
       var f = picker(p);
       if (f) {
         sync(f);
@@ -286,6 +315,18 @@
       t.name === "device"
     ) {
       sync(form);
+    }
+  });
+
+  // Enter in a box of the Backups tab submits the form through its first enabled submit button, and once Compare is
+  // off that is Delete selected: a keypress would open its confirmation. A pair is sent by pressing Compare.
+  document.addEventListener("keydown", function (e) {
+    var t = e.target;
+    if (e.key === "Enter" && t instanceof HTMLInputElement && t.type === "checkbox") {
+      var f = t.closest("form");
+      if (f && f.querySelector("[data-needs-pair]")) {
+        e.preventDefault();
+      }
     }
   });
 

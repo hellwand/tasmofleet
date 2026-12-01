@@ -59,11 +59,20 @@ templ olderDecoderHint() {
 }
 
 // compareUndecoded is the comparison when there is nothing to compare: the backups exist but
-// are not decoded (no decoder, or one older than the firmware), or there are fewer than two.
-templ compareUndecoded(device, backHref, base string) {
+// are not decoded (no decoder, or one older than the firmware), or there are fewer than two. why
+// is the sentence for a decoder older than the firmware (decoderGapText), "" for the general one.
+templ compareUndecoded(device, backHref, base, why string) {
 	@ui.PageHeader("Compare backups", device)
-	@ui.Empty("Nothing to compare yet", "Comparing needs two decoded backups. A backup is decoded when the decoder is installed and not older than the firmware; About shows its version.") {
+	@ui.Empty("Nothing to compare yet", undecodedText(why)) {
 		@ui.Button(ui.Btn{Label: "Back to backups", Href: backHref})
 		@ui.Button(ui.Btn{Label: "About", Href: base + "/about"})
 	}
+}
+
+// undecodedText is the empty comparison's text.
+func undecodedText(why string) string {
+	if why != "" {
+		return why
+	}
+	return "Comparing needs two decoded backups. A backup is decoded when the decoder is installed and not older than the firmware; About shows its version."
 }

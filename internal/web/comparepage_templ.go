@@ -255,8 +255,9 @@ func olderDecoderHint() templ.Component {
 }
 
 // compareUndecoded is the comparison when there is nothing to compare: the backups exist but
-// are not decoded (no decoder, or one older than the firmware), or there are fewer than two.
-func compareUndecoded(device, backHref, base string) templ.Component {
+// are not decoded (no decoder, or one older than the firmware), or there are fewer than two. why
+// is the sentence for a decoder older than the firmware (decoderGapText), "" for the general one.
+func compareUndecoded(device, backHref, base, why string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -299,12 +300,20 @@ func compareUndecoded(device, backHref, base string) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Empty("Nothing to compare yet", "Comparing needs two decoded backups. A backup is decoded when the decoder is installed and not older than the firmware; About shows its version.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var10), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Empty("Nothing to compare yet", undecodedText(why)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var10), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		return nil
 	})
+}
+
+// undecodedText is the empty comparison's text.
+func undecodedText(why string) string {
+	if why != "" {
+		return why
+	}
+	return "Comparing needs two decoded backups. A backup is decoded when the decoder is installed and not older than the firmware; About shows its version."
 }
 
 var _ = templruntime.GeneratedTemplate
