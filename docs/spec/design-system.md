@@ -883,6 +883,10 @@ Results, ids and dates (one word per thing; #1105 and #1104 bring the app in lin
 | Times and dates | sans | mono |
 | A file size | KiB, MiB | KB, MB |
 
+Sentences (#1465): text shown to people is one whole sentence with placeholders, never joined from
+fragments, in Go (`Sprintf("Moved %d devices to %s.", n, g)`, not `"Moved " + n + " devices"`) and in templ
+alike. Messages live in one place per package. Details: [ground-rules](../dev/ground-rules.md#text-shown-to-people).
+
 ## Deviations from the prototype
 
 The structure deviations S1-S7 are listed with their reasons in the plan (section 0.2); in short:

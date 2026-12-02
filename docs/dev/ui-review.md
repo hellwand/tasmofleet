@@ -17,3 +17,7 @@ row included; a column whose text is as long as the data makes it (the audit sum
 `freeText`, with the reason in `note`. A finding that is open on main is listed in `knownLayoutIssues`
 (`e2e/support/layout.ts`) with its issue and removed when the issue is fixed; the test reports it as an
 annotation, and reports the entry when the guard no longer fires.
+
+**Review rubric, wording:** visible text is a whole sentence with placeholders (no joined fragments, in Go or
+templ), and error and status messages are named in one place per package; see
+[ground-rules](ground-rules.md#text-shown-to-people).
