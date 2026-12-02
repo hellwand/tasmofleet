@@ -409,8 +409,7 @@ frame): the fleet counts as one sentence ("52 of 60 compliant · 3 deviating · 
 in their tone's `-fg` text colour) and the live check (state, when it ran, Run now, Pause or Resume, Retry now), the state text
 sharing a phone row with the buttons so the rule list starts above 400 px at 375. After a failed live check the counts are left
 out and the state says why. A paused check is in the warn tone with its word, never grey (grey reads as "fine"), and the deviating
-count then says "(values from 02:28 PM)", the time of the newest live reading, so a stale number is marked where it stands. History and GPIO templates show no rule counts at all: "Not judged" is the word of the rules, the
-templates page says "Can’t be compared", and Import / export (#1088) is a tab of the same shell with no summary and no Deviating badge (it judges no device); its Export and Import cards are full width, and the replace note of the import is a warn banner above the button. The Rules count lives in the tab badge. `shell-css.spec.ts` guards the text contrast of
+count then says "(values from 02:28 PM)", the time of the newest live reading, so a stale number is marked where it stands. History shows no rule counts at all: "Not judged" is the word of the rules. The GPIO templates are no Policy tab since #1457 (see Navigation: they are the last Devices tab, with their own header and no rule counts; their page says "Can’t be compared"), and Import / export (#1088) is a tab of the same shell with no summary and no Deviating badge (it judges no device); its Export and Import cards are full width, and the replace note of the import is a warn banner above the button. The Rules count lives in the tab badge. `shell-css.spec.ts` guards the text contrast of
 the summary in both themes and `policy-overview.spec.ts` the phone height.
 
 Component: `ui.StatTile(StatTileData{...})`, `ui.InfoTile(InfoTileData{...})`, `ui.HealthBar(ok, off, unk)`; `ui.ComplianceBar(match, deviate, unknown)` draws a policy rule's compliance the same way.
@@ -738,7 +737,7 @@ same ring until the page arrives.
 ## Usage rules (must not regress)
 
 - **Simple mode only hides** (#1051). The installation-wide setting `UI_MODE` (Settings, General, card Mode) is
-  Simple or Full. Simple leaves out menu entries (Policy, TasmoFleet backup, Audit log), the Sign-in and Advanced
+  Simple or Full. Simple leaves out menu entries (Policy, Templates, TasmoFleet backup, Audit log), the Sign-in and Advanced
   settings tabs, the Roles card of Users, policy words on the dashboard, the device list and the device page, and the
   links that lead to those places (a Make compliant or GPIO template run's page offers Back to activity in place of
   Back to policy and Check again). Nothing else changes: every route answers as in Full (a hidden page opened by its
@@ -851,6 +850,11 @@ same ring until the page arrives.
   has no page and no entry. Each page has one entry: Add devices is the Devices list's primary button
   (with the waiting devices in words, "Add devices · 5 new"), not an entry; the style guide is linked
   from About. Pages are named by their object: Device backups, TasmoFleet backup.
+  Devices holds List, Policy, Device backups and Templates, in that order (#1457): the GPIO templates are hardware
+  setup that is used now and then, so they are the last tab and no Policy tab. Their page (`/devices/templates`) has
+  its own h1 "GPIO templates" and no Policy header; the entry is named Templates, and the h1 keeps "GPIO templates"
+  because Policy's New rule page already uses "templates" for rule templates. The old `/policy/templates` addresses
+  answer 308 to the same path below `/devices/templates` (a removable shim, see principles.md).
 - **Components take text, not markup.** No `templ.Raw`, no style attribute, no inline script; sizes
   from data are SVG attributes. `components_test.go` feeds a hostile string through every
   text-carrying component.

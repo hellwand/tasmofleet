@@ -1239,7 +1239,7 @@ func (h *handler) txnPageData(w http.ResponseWriter, r *http.Request) (txnPage, 
 	case first.IsTemplate():
 		p.Template, p.Policy = true, false
 		p.Title = "Apply GPIO template"
-		p.SubPre, p.SubAt = "started from Policy by "+who+" on ", first.CreatedAt
+		p.SubPre, p.SubAt = "started from GPIO templates by "+who+" on ", first.CreatedAt
 		p.SubPost = " · " + h.templateFacts(r, b.Batch) + plural(b.Total, "device") + ", one at a time"
 		p.Bar.Stopped = b.Canceled
 		p.CancelText = "The device being changed finishes its current step; the " + plural(b.Queued, "waiting device") + " will not be started."

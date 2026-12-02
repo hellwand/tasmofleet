@@ -5,11 +5,10 @@ import "github.com/hellwand/tasmofleet/internal/web/ui"
 // policyShell is the header the policy tabs share: New rule, on Rules and Deviating devices the summary line
 // (fleet counts and live check) and the tab row. The tab's own content is the child. The tab row is always drawn,
 // also on an empty page: Import / export is a tab (#1088), and an empty page needs no buttons for it (#1137). The
-// header's New rule is left out when the page's own empty card draws the primary one (EmptyNew) and on the tab that
-// is not about rules (NoNew: the GPIO templates).
+// header's New rule is left out when the page's own empty card draws the primary one (EmptyNew).
 templ policyShell(h policyHead) {
 	@ui.PageHeader("Policy", policySub) {
-		if h.Admin && !h.EmptyNew && !h.NoNew {
+		if h.Admin && !h.EmptyNew {
 			@ui.Button(ui.Btn{Label: "New rule", Kind: "primary", Href: h.Base + rulesPath + "/new"})
 		}
 	}

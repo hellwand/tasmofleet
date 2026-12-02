@@ -263,7 +263,7 @@ func TestTemplateTransactionShowsStepsStopAndCheckAgain(t *testing.T) {
 	e.bk.list = []model.Backup{{ID: 5, DeviceID: 1, Kind: model.BackupConfigDump, TakenAt: now.Add(time.Second)}}
 	e.aud.Record(t.Context(), model.AuditEvent{Action: "policy.template.start", Target: "transaction:9", Detail: `{"group":"esp8266 Gosund SP111","reference":1,"how":"chosen"}`})
 	_, body := e.do(t, "GET", "/transactions/9", "admin", nil)
-	for _, want := range []string{"Gosund SP111, reference kitchen (chosen) · 3 devices, one at a time", "<h1>Apply GPIO template</h1>", "started from Policy by adam on ", "<b>1</b> applied", "<b>1</b> stopped", "Check again…", ">Applied<", ">Not started<",
+	for _, want := range []string{"Gosund SP111, reference kitchen (chosen) · 3 devices, one at a time", "<h1>Apply GPIO template</h1>", "started from GPIO templates by adam on ", "<b>1</b> applied", "<b>1</b> stopped", "Check again…", ">Applied<", ">Not started<",
 		"Nothing was sent to this device", "Its backup from this run can be restored", `Template {&#34;NAME&#34;:&#34;Gosund SP111&#34;,…}`, "1 applied · 1 failed · 1 stopped"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the template page lacks %q", want)
@@ -274,7 +274,7 @@ func TestTemplateTransactionShowsStepsStopAndCheckAgain(t *testing.T) {
 	}
 	// "Check again…" is a POST form (the preview reads devices live, so never a link) to the preview of the
 	// same group and reference for the devices of the transaction
-	for _, want := range []string{`method="post" action="/tf/policy/templates/preview"`, `name="csrf" value="tok"`, `name="family" value="esp8266"`, `name="name" value="Gosund SP111"`,
+	for _, want := range []string{`method="post" action="/tf/devices/templates/preview"`, `name="csrf" value="tok"`, `name="family" value="esp8266"`, `name="name" value="Gosund SP111"`,
 		`name="ref" value="1"`, `name="how" value="chosen"`, `name="pick" value="1"`, `name="pick" value="2"`, `name="pick" value="3"`, ">Check again…</button>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Check again lacks %q", want)

@@ -290,6 +290,14 @@ func trailScenes() []trailScene {
 					want: "Devices / Policy / Power lock", fragment: true},
 			}
 		}},
+		// #1457: the GPIO templates are the Templates tab of Devices, so the trail is Devices / Templates / Apply and
+		// never Devices / Policy / GPIO templates / Apply.
+		{"gpio templates", func(t *testing.T) *env { return gtEnv(t, gtFixture()) }, func(t *testing.T, e *env) []trailPage {
+			return []trailPage{
+				{method: "GET", path: "/devices/templates", none: true},
+				{method: "POST", path: "/devices/templates/preview", form: gtPreviewForm("chosen"), want: "Devices / Templates / Apply"},
+			}
+		}},
 		{"system settings", func(t *testing.T) *env {
 			e, _, _, _ := sysEnvFull(t, true, nil)
 			return e

@@ -136,7 +136,7 @@ type Deps struct {
 	// confirmation of a command whose arguments the audit hides (transport.ConfirmsRoute) names that transport, and
 	// the send carries it (transport.WithRoute, #826). Nil: HTTP for every device (a router without MQTT).
 	TypedRoutes func(ctx context.Context, cmd string, ids ...model.DeviceID) (routes map[model.DeviceID]transport.Path, brokerTLS bool)
-	// Templates serves the "GPIO templates" tab of the Policy page (#327); nil hides the tab.
+	// Templates serves the "GPIO templates" page, the Templates tab of Devices (#327, #1457); nil hides the tab.
 	Templates     templates.Service
 	FWReach       FWReachForgetter // optional: "Forget" on what the device reaches (D11)
 	MQTTPasswords MQTTPasswords    // optional: the MQTT password section of the device edit form (#257)
@@ -431,7 +431,7 @@ type view struct {
 	Version  string // the running version, as About prints it (shell header)
 	News     int    // releases new since the user last opened What's new (N5, avatar dot)
 	Simple   bool   // Simple mode for this request (h.simpleMode); only view builders read it, never a permission or guard
-	Features struct{ Updates, Transactions, Firmware, Policy, Settings, Import, Discovery, DeviceCmd, SysConfig, Snapshots, Backups, BulkCommand, BulkBackup, BulkRestart bool }
+	Features struct{ Updates, Transactions, Firmware, Policy, Templates, Settings, Import, Discovery, DeviceCmd, SysConfig, Snapshots, Backups, BulkCommand, BulkBackup, BulkRestart bool }
 	Banner   string // a standing notice for admins, e.g. no device networks yet
 	Static   bool   // style guide only: partials render their open variant (data-static)
 	// SortPath is the page URL the sort links of its tables return to when the
@@ -496,6 +496,7 @@ func (h *handler) view(r *http.Request, title, nav string, data any) view {
 	v.Features.Updates = h.d.updatesOn() // an update needs a firmware file; the transactions do not
 	v.Features.Firmware = h.d.Firmware != nil
 	v.Features.Policy = h.d.Policy != nil
+	v.Features.Templates = h.d.Policy != nil && h.d.Templates != nil // the page is registered under the same condition (registerGPIOTemplates)
 	v.Features.Settings = h.d.Settings != nil
 	v.Features.Import = h.d.Import != nil
 	v.Features.Discovery = h.d.Discovery != nil

@@ -81,10 +81,10 @@ func TestGPIOTemplatesDrawDeviceNamesInSans(t *testing.T) {
 	f.ov.Groups = append(f.ov.Groups, templates.GroupView{Key: policy.GroupKey{Family: model.ChipESP8266, Name: "Shelly 1"},
 		Devices: []templates.DeviceView{tdev(21, "solo-plug", solo, true)}})
 	e := gtEnv(t, f)
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	noMonoName(t, "the templates page", body, "tv-plug", "router-plug", "balcony-plug", "attic-plug", "bulb-1", "solo-plug")
 
-	_, prev := e.do(t, "POST", "/policy/templates/preview", "admin", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"chosen"}, "pick": {"12", "11"}})
+	_, prev := e.do(t, "POST", "/devices/templates/preview", "admin", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"chosen"}, "pick": {"12", "11"}})
 	noMonoName(t, "the preview", prev, "tv-plug", "router-plug", "balcony-plug")
 	if !strings.Contains(prev, `class="mono gt-want"`) {
 		t.Errorf("the wanted pin is a value and stays mono")

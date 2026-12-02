@@ -27,12 +27,10 @@ type policyHead struct {
 	// and has neither; the tab row is drawn either way.
 	Show bool
 	// EmptyNew: the page's own empty card draws the primary New rule, so the header leaves its one out (#1137).
-	EmptyNew bool
-	// NoNew: the header has no New rule because the tab is not about rules (the GPIO templates, #1143).
-	NoNew       bool
+	EmptyNew    bool
 	HasVersions bool
 	// Counts: the summary line with the fleet counts and the live check is drawn. Only the pages that are
-	// about the rules' results (Rules, Deviating devices) set it; History and the GPIO templates have
+	// about the rules' results (Rules, Deviating devices) set it; History has
 	// nothing to do with a rule count (#1086). Sum is empty when the live check failed.
 	Counts bool
 	Sum    *fleetSum
@@ -104,15 +102,11 @@ func (h *handler) policyHead(v view, rep PolicyReport, repErr error) policyHead 
 
 // policyTabs lists the tabs of the policy pages. History is the version history of the rules; Import / export
 // (#1088) is the last one and needs no live evaluation, so it never has a badge.
-// The GPIO templates tab (#327) is there when the service is; its badge (the devices that differ)
-// is only known on its own page, the other pages show the tab without one.
-func (h *handler) policyTabs(base, current string, rules, deviating, templates int) []ui.Tab {
+// The GPIO templates were a tab here (#327) until #1457 moved them to the Devices tabs.
+func (h *handler) policyTabs(base, current string, rules, deviating int) []ui.Tab {
 	tabs := []ui.Tab{
 		{Label: "Rules", Href: base + policyPath, Current: current == "rules", Badge: rules},
 		{Label: "Deviating devices", Href: base + policyDevPath, Current: current == "deviations", Badge: deviating},
-	}
-	if h.d.Templates != nil {
-		tabs = append(tabs, ui.Tab{Label: "GPIO templates", Href: base + policyTemplatesPath, Current: current == "templates", Badge: templates})
 	}
 	return append(tabs,
 		ui.Tab{Label: "History", Href: base + policyHistoryPath, Current: current == "history"},

@@ -297,9 +297,9 @@ export function tablePages(ctx: TableContext): TablePage[] {
       },
     },
     {
-      name: "policy templates: groups",
+      name: "gpio templates: groups",
       stack: "templates",
-      path: () => "/policy/templates",
+      path: () => "/devices/templates",
       sites: [site("gputemplates.templ", "gtRow")],
       prepare: async (page) => {
         await page.getByRole("button", { name: "Read again" }).click();
@@ -309,9 +309,9 @@ export function tablePages(ctx: TableContext): TablePage[] {
       },
     },
     {
-      name: "policy templates: preview",
+      name: "gpio templates: preview",
       stack: "templates",
-      path: () => "/policy/templates",
+      path: () => "/devices/templates",
       sites: [site("gputemplates.templ", "gtLayoutCard")],
       prepare: async (page) => {
         await page.getByRole("button", { name: "Read again" }).click();

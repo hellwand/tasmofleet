@@ -36,7 +36,7 @@ func NavGroup(nav string) string {
 	switch nav {
 	case "dashboard", "", "setup":
 		return "dashboard"
-	case "devices", "device", "discovery", "policy", "backups":
+	case "devices", "device", "discovery", "policy", "backups", "templates":
 		return "devices"
 	case "updates", "transactions", "firmware":
 		return "updates"
@@ -75,7 +75,7 @@ func navItemKey(nav string) string {
 // Groups lists the groups and the pages of the navigation this user may open (#1106). The switched-on features
 // decide (a missing service has no page, so it has no entry), and so does the role: an admin-only page is no entry
 // for anybody else, and a group left without an entry is not shown (an operator has no System group). Simple mode
-// leaves out Policy, TasmoFleet backup and Audit log (#1051); the pages stay (see ShellData.Simple). The pages
+// leaves out Policy, Templates, TasmoFleet backup and Audit log (#1051); the pages stay (see ShellData.Simple). The pages
 // still enforce their own permission (403); the menu only stops offering what would refuse. Each page has one
 // entry: Add devices is the Devices list's button and the style guide is linked from About, not entries of their own.
 func (d ShellData) Groups() []NavGroupData {
@@ -104,6 +104,8 @@ func (d ShellData) Groups() []NavGroupData {
 		entry{"devices", "List", "/devices", true, false},
 		entry{"policy", "Policy", "/policy", d.Policy && !d.Simple, false},
 		entry{"backups", "Device backups", "/devices/backups", d.Backups, false},
+		// Last: the GPIO templates are hardware setup, used now and then (#1457). Like Policy, Simple mode leaves them out.
+		entry{"templates", "Templates", "/devices/templates", d.Templates && !d.Simple, false},
 	)
 	add("updates",
 		entry{"transactions", "Activity", "/transactions", d.Transactions, false},

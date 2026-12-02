@@ -11,6 +11,12 @@ fine. Record each one in a changelog fragment (section Breaking, `changes/unrele
 **The only exception is user data:** migrations stay append-only, and the live database
 must upgrade cleanly.
 
+**One dated exception, a route a person has saved (#1457):** `/policy/templates` and everything below it answers
+308 to the same path below `/devices/templates`, query kept (`redirectOldTemplates` in `internal/web/gputemplates.go`).
+Bookmarks and a form left open in a browser would otherwise end on a 404 page. It is one handler, it is removed in
+0.60.0 together with its test (`TestOldPolicyTemplatesAddressesRedirectAndKeepEveryGuard`), and it is no precedent: a
+moved route without a saved address (a button, a page nobody bookmarks) still gets no redirect.
+
 ## Product principles (details in spec §1.1a)
 
 - **Minimal mandatory configuration**: environment = bootstrap only. Every other setting

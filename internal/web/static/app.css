@@ -15933,11 +15933,6 @@ details.devcard > summary {
   font-size: var(--fs-meta);
   color: var(--color-text-2);
 }
-.gt-intro {
-  margin: 0 0 var(--sp-12);
-  font-size: var(--fs-ui);
-  color: var(--color-text-2);
-}
 /* The page's own refresh (#599) is the ring beside Read again: the .agebar ring above, without the line's margin and
    width. Its words are for a screen reader while it is busy; when the page refuses the answer (the selection was
    changed) the note is the message and shows like any text. */

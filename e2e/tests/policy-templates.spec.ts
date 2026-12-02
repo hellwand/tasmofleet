@@ -2,7 +2,7 @@ import { test, expect } from "../support/fixtures";
 import { App, Devenv, startApp, startDevenv, writeTasmoAdminDir, freePort } from "../support/stack";
 import { checkTablePage, tablePageCases } from "../support/table-pages";
 
-// The GPIO templates tab of the Policy page (#327) against the simulator fleet (devenv -template-shapes):
+// The GPIO templates page, the Templates tab of Devices (#327, #1457), against the simulator fleet (devenv -template-shapes):
 // groups, the chosen model layout, the preview that is confirmed once with the Apply button, and a transaction that
 // applies the model layout to the deviating plug and ends with the tab showing Same.
 let app: App;
@@ -36,7 +36,7 @@ const operator = { "X-authentik-username": "olivia", "X-authentik-groups": "ops"
 const admin = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 
 async function readAll(page: import("@playwright/test").Page) {
-  await page.goto(app.url + "/policy/templates");
+  await page.goto(app.url + "/devices/templates");
   await page.getByRole("button", { name: "Read again" }).click();
   await expect(page.locator(".gt-card", { hasText: "tpl-nous-dev" })).toBeVisible({ timeout: 60_000 });
 }
@@ -45,12 +45,29 @@ async function readAll(page: import("@playwright/test").Page) {
 test("templates tab: operators see the groups and no Apply", async ({ page }) => {
   await page.setExtraHTTPHeaders(operator);
   await readAll(page);
-  await expect(page.getByRole("link", { name: "GPIO templates" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "GPIO templates", level: 1 })).toBeVisible();
   await expect(page.locator(".gt-row", { hasText: "tpl-nous-dev" }).getByText("Different pins")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Make \d+ devices? match/ })).toHaveCount(0);
   await expect(page.locator("input[name=pick]")).toHaveCount(0);
-  const r = await page.request.post(app.url + "/policy/templates/preview", { headers: operator, form: { csrf: "x", family: "esp8266", name: "x", ref: "1" } });
+  const r = await page.request.post(app.url + "/devices/templates/preview", { headers: operator, form: { csrf: "x", family: "esp8266", name: "x", ref: "1" } });
   expect(r.status()).toBe(403);
+});
+
+// Why (#1457): the templates are hardware setup used now and then, so they are the last tab under Devices and no
+// longer a Policy tab. An address saved before the move (a bookmark, a link in an old message) still lands on the page,
+// with its query.
+test("templates tab: last under Devices, not a Policy tab, and the old address redirects", async ({ page }) => {
+  await page.setExtraHTTPHeaders(operator);
+  await page.goto(app.url + "/devices/templates");
+  const tabs = page.getByRole("navigation", { name: "Devices", exact: true }).getByRole("link");
+  await expect(tabs).toHaveText(["List", "Policy", "Device backups", "Templates"]);
+  await expect(page.getByRole("navigation", { name: "Devices", exact: true }).getByRole("link", { name: "Templates" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Policy views" })).toHaveCount(0);
+  await page.goto(app.url + "/policy");
+  await expect(page.getByRole("navigation", { name: "Policy views" }).getByRole("link")).toHaveText(["Rules", "Deviating devices", "History", "Import / export"]);
+  await page.goto(app.url + "/policy/templates?ref=1");
+  await expect(page).toHaveURL(/\/devices\/templates\?ref=1$/);
+  await expect(page.getByRole("heading", { name: "GPIO templates", level: 1 })).toBeVisible();
 });
 
 // Why: the "Make N devices match <name>…" button carries the model layout device's name, which a person chooses
@@ -114,12 +131,12 @@ test("templates tab: cached readings and their age are there at once, the refres
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   let reads = 0;
-  await page.route("**/policy/templates/read", async (route) => {
+  await page.route("**/devices/templates/read", async (route) => {
     reads++;
     await gate; // slow devices
     await route.continue();
   });
-  await page.goto(app.url + "/policy/templates");
+  await page.goto(app.url + "/devices/templates");
   const row = page.locator(".gt-row", { hasText: "tpl-nous-dev" });
   await expect(row).toBeVisible(); // while the refresh is still held
   await expect(row.locator(".gt-meta")).toContainText(/(just now|\d+s ago|\d+m ago)/);
@@ -163,7 +180,7 @@ test("templates apply: the preview shows the changes first, one click applies, t
   await expect(page.locator("#txn-state")).toHaveText("Succeeded", { timeout: 30_000 });
 
   await readAll(page);
-  await page.goto(app.url + "/policy/templates");
+  await page.goto(app.url + "/devices/templates");
   await page.getByRole("button", { name: "Read again" }).click();
   await expect(page.locator(".gt-card", { hasText: "tpl-nous-dev" }).locator(".gt-row", { hasText: "tpl-nous-dev" }).getByText("Same", { exact: true })).toBeVisible({ timeout: 60_000 });
 });
@@ -201,7 +218,7 @@ test("template transaction: operators cannot cancel or retry it", async ({ page 
 // triggered cross-site: a POST without the CSRF token is refused, and a GET is not served at all.
 test("templates routes: no CSRF token is refused, a GET does nothing", async ({ page }) => {
   const form = { family: "esp8266", name: "NOUS A1T", ref: "1", pick: "2", confirm: "1", digest: "x" };
-  for (const p of ["/policy/templates/preview", "/policy/templates/read", "/policy/templates/apply"]) {
+  for (const p of ["/devices/templates/preview", "/devices/templates/read", "/devices/templates/apply"]) {
     const post = await page.request.post(app.url + p, { headers: admin, form });
     expect(post.status(), "POST " + p).toBe(403);
     const get = await page.request.get(app.url + p + "?family=esp8266&name=x&ref=1&pick=2", { headers: admin });
@@ -257,7 +274,7 @@ test("templates tab: a verdict that changes between two reads moves no group and
   await expect(page).toHaveURL(/\/transactions\/\d+/);
   await expect(page.locator("#txn-state")).toHaveText("Succeeded", { timeout: 90_000 });
 
-  await page.goto(app.url + "/policy/templates");
+  await page.goto(app.url + "/devices/templates");
   await expect(page.locator(".gt-refresh[aria-busy=true]")).toHaveCount(0, { timeout: 60_000 }); // the page's own read is done and swapped in
   await expect(row().getByText("Same", { exact: true })).toBeVisible();
   expect(await layout(page)).toEqual(before);

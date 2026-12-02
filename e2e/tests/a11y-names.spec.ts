@@ -161,7 +161,7 @@ test("Audit: every Details button says which event it opens", async ({ page }) =
 
 test("Policy templates: every Use as model layout names its device", async ({ page }) => {
   await page.setExtraHTTPHeaders(admin);
-  await page.goto(app.url + "/policy/templates");
+  await page.goto(app.url + "/devices/templates");
   await page.getByRole("button", { name: "Read again" }).click();
   const tie = page.locator(".gt-card", { hasText: "tpl-tie-1" });
   await expect(tie.getByText("Choose a model layout.")).toBeVisible({ timeout: 60_000 });

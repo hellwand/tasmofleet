@@ -2,37 +2,36 @@ package web
 
 import "github.com/hellwand/tasmofleet/internal/web/ui"
 
-// policyTemplatesPage is GET /policy/templates: one lead line, the summary bar with Read again, the groups as cards in
+// policyTemplatesPage is GET /devices/templates, the Templates tab of Devices (#1457): the header with the one lead
+// line, the summary bar with Read again, the groups as cards in
 // two column stacks and one card for everything that has nothing to compare. The words are the person's (#1143):
 // Model layout, Same, Different pins. Mockup: gpio-templates-mockup/1 and 1b.
 templ policyTemplatesPage(p gtView) {
 	<div class="pol-page" id="gt-page" data-guard-swap>
-		@policyShell(p.Head) {
-			<p class="gt-intro">Devices of the same model should have the same pin layout.</p>
-			<div class="pol-dev-bar gt-bar">
-				<p class="gt-sum" role="status">{ p.Summary }</p>
-				if !p.ReadAt.IsZero() {
-					<span class="gt-read">Read live <time { ui.StampAttrs(p.ReadAt, ui.StampDateTime)... }>{ ui.StampText(p.ReadAt, ui.StampDateTime) }</time></span>
-				}
-				@gtRefresh(p)
-				<form method="post" action={ templ.SafeURL(p.Base + policyTemplatesPath + "/read") } class="pol-inline">
-					<input type="hidden" name="csrf" value={ p.CSRF }/>
-					@ui.Button(ui.Btn{Label: "Read again", Small: true, Type: "submit"})
-				</form>
-			</div>
-			@gtReadFailed(p)
-			if p.Empty {
-				@ui.Empty("No devices yet.", "Add devices to compare their GPIO templates.")
-			} else {
-				@ui.CardStacks(2) {
-					for _, st := range p.Stacks {
-						@ui.CardStack(1) {
-							for _, c := range st {
-								if c.Group >= 0 {
-									@gtGroupCard(p, p.Groups[c.Group], c.Rank)
-								} else {
-									@gtNothing(p, c.Rank)
-								}
+		@ui.PageHeader("GPIO templates", "Devices of the same model should have the same pin layout.")
+		<div class="pol-dev-bar gt-bar">
+			<p class="gt-sum" role="status">{ p.Summary }</p>
+			if !p.ReadAt.IsZero() {
+				<span class="gt-read">Read live <time { ui.StampAttrs(p.ReadAt, ui.StampDateTime)... }>{ ui.StampText(p.ReadAt, ui.StampDateTime) }</time></span>
+			}
+			@gtRefresh(p)
+			<form method="post" action={ templ.SafeURL(p.Base + templatesPath + "/read") } class="pol-inline">
+				<input type="hidden" name="csrf" value={ p.CSRF }/>
+				@ui.Button(ui.Btn{Label: "Read again", Small: true, Type: "submit"})
+			</form>
+		</div>
+		@gtReadFailed(p)
+		if p.Empty {
+			@ui.Empty("No devices yet.", "Add devices to compare their GPIO templates.")
+		} else {
+			@ui.CardStacks(2) {
+				for _, st := range p.Stacks {
+					@ui.CardStack(1) {
+						for _, c := range st {
+							if c.Group >= 0 {
+								@gtGroupCard(p, p.Groups[c.Group], c.Rank)
+							} else {
+								@gtNothing(p, c.Rank)
 							}
 						}
 					}
@@ -81,7 +80,7 @@ templ gtGroupCard(p gtView, g gtGroup, rank int) {
 			}
 		</div>
 		if g.Apply != nil {
-			<form id={ g.Apply.FormID } method="post" action={ templ.SafeURL(p.Base + policyTemplatesPath + "/preview") }>
+			<form id={ g.Apply.FormID } method="post" action={ templ.SafeURL(p.Base + templatesPath + "/preview") }>
 				<input type="hidden" name="csrf" value={ p.CSRF }/>
 				for _, f := range g.Apply.Fields {
 					<input type="hidden" name={ f.Key } value={ f.Value }/>
@@ -218,7 +217,7 @@ templ gtNothing(p gtView, rank int) {
 	}
 }
 
-// gpioPreviewPage is POST /policy/templates/preview: what will be sent to each device, nothing sent
+// gpioPreviewPage is POST /devices/templates/preview: what will be sent to each device, nothing sent
 // yet. In the order a person decides in (#1143): that the devices restart, what changes on each, then the one
 // confirmation; the exact command is behind a fold on each device. Mockup: gpio-templates-mockup/2.
 templ gpioPreviewPage(p gtPreview) {
@@ -248,7 +247,7 @@ templ gpioPreviewPage(p gtPreview) {
 					@gtExcluded(p)
 				}
 			}
-			<form method="post" action={ templ.SafeURL(p.Base + policyTemplatesPath + "/apply") } class="pol-fix-foot gt-foot-form">
+			<form method="post" action={ templ.SafeURL(p.Base + templatesPath + "/apply") } class="pol-fix-foot gt-foot-form">
 				<input type="hidden" name="csrf" value={ p.CSRF }/>
 				<input type="hidden" name="digest" value={ p.Digest }/>
 				for _, f := range p.Fields {
@@ -333,7 +332,7 @@ templ gpioStartedPage(base string, s fixStarted) {
 	<div class="pol-page">
 		@ui.PageHeader("Apply GPIO template", "Job "+s.Batch.TxID()+" was started.") {
 			@ui.Button(ui.Btn{Label: "Open the job", Kind: "primary", Href: base + "/transactions/" + vstr(int64(s.Batch))})
-			@ui.Button(ui.Btn{Label: "Back to GPIO templates", Href: base + policyTemplatesPath})
+			@ui.Button(ui.Btn{Label: "Back to GPIO templates", Href: base + templatesPath})
 		}
 		@ui.Card("Left out", "These devices were not included.") {
 			<ul class="pol-fix-left">

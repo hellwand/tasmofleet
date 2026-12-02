@@ -761,7 +761,7 @@ func (h *handler) policyIORender(w http.ResponseWriter, r *http.Request, status 
 	}
 	p.JSON = string(b)
 	p.Head = policyHead{Base: v.Base, CSRF: v.CSRF, Admin: v.IsAdmin, Show: true, HasVersions: len(st.History) > 0}
-	p.Head.Tabs = h.policyTabs(v.Base, "io", len(st.Specs), 0, 0)
+	p.Head.Tabs = h.policyTabs(v.Base, "io", len(st.Specs), 0)
 	h.show(w, r, status, "policyio", v, policyIOPage(p))
 }
 

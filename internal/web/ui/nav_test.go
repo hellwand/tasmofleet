@@ -67,7 +67,7 @@ func TestOneItemGroupHasNoSubNavRow(t *testing.T) {
 // and "Backups" next to "Snapshots" made people look in two groups for one word, so the pages are named by what
 // they hold.
 func TestMenuHasOneEntryPerPageNamedByItsObject(t *testing.T) {
-	want := "Dashboard[Dashboard;]Devices[List;Policy;Device backups;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"
+	want := "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"
 	if got := labels(admin().Groups()); got != want {
 		t.Errorf("admin menu\n got %s\nwant %s", got, want)
 	}
@@ -84,7 +84,7 @@ func TestMenuHasOneEntryPerPageNamedByItsObject(t *testing.T) {
 // audit trail. The menu must not offer those three pages there, in the top bar and in the phone drawer (/nav), while
 // Full stays exactly as it was: the mode only hides, so every other entry and the group's first page are unchanged.
 func TestSimpleNavHidesPolicyBackupAudit(t *testing.T) {
-	full := "Dashboard[Dashboard;]Devices[List;Policy;Device backups;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"
+	full := "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"
 	simple := "Dashboard[Dashboard;]Devices[List;Device backups;]Updates[Activity;Firmware;]System[Settings;Users;About;]"
 	if got := labels(admin().Groups()); got != full {
 		t.Errorf("Full menu changed\n got %s\nwant %s", got, full)
@@ -96,7 +96,7 @@ func TestSimpleNavHidesPolicyBackupAudit(t *testing.T) {
 	}
 	d.Nav, d.Path = "devices", "/devices"
 	for name, html := range map[string]string{"top bar": render(t, d), "drawer": drawer(t, d)} {
-		for _, link := range []string{`href="/policy"`, `href="/settings/system/snapshots"`, `href="/audit"`} {
+		for _, link := range []string{`href="/policy"`, `href="/devices/templates"`, `href="/settings/system/snapshots"`, `href="/audit"`} {
 			if strings.Contains(html, link) {
 				t.Errorf("the Simple %s offers %s", name, link)
 			}
@@ -116,7 +116,7 @@ func TestSimpleNavHidesPolicyBackupAudit(t *testing.T) {
 // to a refusal, and the System group, all of whose pages are admin-only, led them to the style guide. The pages
 // still refuse on their own (403); the menu only stops offering them, and a group left empty is not shown.
 func TestOperatorSeesOnlyPagesTheyMayOpen(t *testing.T) {
-	if got, want := labels(operator().Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;]Updates[Activity;Firmware;]"; got != want {
+	if got, want := labels(operator().Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;]Updates[Activity;Firmware;]"; got != want {
 		t.Errorf("operator menu\n got %s\nwant %s", got, want)
 	}
 	bare := ShellData{Title: "x", Nav: "dashboard", UserName: "o", UserMethod: "header", RoleName: "operator"}
@@ -174,6 +174,8 @@ func TestTrailStartsAtThreeSteps(t *testing.T) {
 		{"devices", "/devices", "Devices", nil, ""},
 		{"policy", "/policy", "Policy", nil, ""},
 		{"backups", "/devices/backups", "Device backups", nil, ""},
+		{"templates", "/devices/templates", "GPIO templates", nil, ""},
+		{"templates", "/devices/templates/preview", "Apply GPIO template", []Crumb{{Label: "Apply"}}, "Devices>/devices|Templates>/devices/templates|Apply"},
 		{"transactions", "/transactions", "Activity", nil, ""},
 		{"about", "/about", "About", nil, ""},
 		{"account", "/account", "Account", nil, ""},
@@ -242,6 +244,28 @@ func TestRoleLineNamesTheRoleOnly(t *testing.T) {
 		d := ShellData{UserMethod: c.method, RoleName: c.role}
 		if got := d.RoleLine(); got != c.want {
 			t.Errorf("method %q role %q: RoleLine = %q, want %q", c.method, c.role, got, c.want)
+		}
+	}
+}
+
+// Why (#1457): GPIO templates are hardware setup that is used now and then, so Templates is the last tab under
+// Devices and the existing tabs keep their places. The service may be missing (no Policy, no templates): then the
+// page has no routes and the menu must not offer it. The page lights its own entry, never Policy's.
+func TestTemplatesIsTheLastDevicesTabAndNeedsItsService(t *testing.T) {
+	g := admin().Groups()[1]
+	if g.Key != "devices" || g.Items[len(g.Items)-1].Key != "templates" || g.Items[len(g.Items)-1].Path != "/devices/templates" {
+		t.Errorf("the last Devices tab is not Templates: %+v", g.Items)
+	}
+	off := admin()
+	off.Templates = false
+	if got, want := labels(off.Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"; got != want {
+		t.Errorf("without the templates service\n got %s\nwant %s", got, want)
+	}
+	on := admin()
+	on.Nav, on.Path = "templates", "/devices/templates"
+	for _, it := range on.Groups()[1].Items {
+		if it.Current != (it.Key == "templates") {
+			t.Errorf("on the templates page %s lit = %v", it.Key, it.Current)
 		}
 	}
 }

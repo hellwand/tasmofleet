@@ -293,14 +293,14 @@ type txnPage struct {
 
 	// Template: an "Apply GPIO template" transaction (#327): one card per device with its four steps.
 	Template   bool
-	SubPre     string // "started from Policy by adam on "
+	SubPre     string // "started from GPIO templates by adam on "
 	SubAt      time.Time
 	SubPost    string
 	TCards     []tmplCard
 	CheckAgain *checkAgain // "Check again…" (nil = none)
 
-	// HideFullLinks: Simple mode (#1051) hides Policy, so a policy or template transaction's page leaves out "Check
-	// again…" and "Back to policy" (both lead into Policy) and offers "Back to activity" instead.
+	// HideFullLinks: Simple mode (#1051) hides Policy and the GPIO templates, so a policy or template transaction's
+	// page leaves out "Check again…" and "Back to policy" / "Back to GPIO templates" and offers "Back to activity" instead.
 	HideFullLinks bool
 }
 

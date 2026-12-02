@@ -238,9 +238,9 @@ func (h *handler) templateCheckAgain(r *http.Request, batch model.BatchID, jobs 
 	d, ok := h.templateStartOf(r, batch)
 	family, name, cut := strings.Cut(d.Group, " ")
 	if !ok || !cut || d.Reference <= 0 {
-		return checkAgain{Action: policyTemplatesPath}
+		return checkAgain{Action: templatesPath}
 	}
-	c := checkAgain{Action: policyTemplatesPath + "/preview", Fields: []ui.KVRow{{Key: "family", Value: family}, {Key: "name", Value: name},
+	c := checkAgain{Action: templatesPath + "/preview", Fields: []ui.KVRow{{Key: "family", Value: family}, {Key: "name", Value: name},
 		{Key: "ref", Value: strconv.FormatInt(d.Reference, 10)}, {Key: "how", Value: d.How}}}
 	for _, j := range jobs {
 		c.Fields = append(c.Fields, ui.KVRow{Key: "pick", Value: devStr(j.Job.DeviceID)})

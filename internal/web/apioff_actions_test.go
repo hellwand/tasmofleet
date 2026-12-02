@@ -319,7 +319,7 @@ func TestGPIOTemplateApplyRefusesADeviceWhoseHTTPAPIIsOff(t *testing.T) {
 		})
 		e.health[c.id] = refusedHealth(c.id)
 		form := url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"most-common"}, "pick": {"12"}, "digest": {"abc123"}, "confirm": {"1"}}
-		r, body := e.do(t, "POST", "/policy/templates/apply", "admin", form)
+		r, body := e.do(t, "POST", "/devices/templates/apply", "admin", form)
 		if !c.refused {
 			if f.gotApply == nil {
 				t.Errorf("%s: not applied (%d)", c.name, r.StatusCode)
@@ -330,7 +330,7 @@ func TestGPIOTemplateApplyRefusesADeviceWhoseHTTPAPIIsOff(t *testing.T) {
 		if f.gotApply != nil {
 			t.Fatalf("%s: the template was applied", c.name)
 		}
-		if r, _ := e.do(t, "POST", "/policy/templates/preview", "admin", form); r.StatusCode != 409 || f.gotPrev != nil {
+		if r, _ := e.do(t, "POST", "/devices/templates/preview", "admin", form); r.StatusCode != 409 || f.gotPrev != nil {
 			t.Fatalf("%s: preview %d, read %v", c.name, r.StatusCode, f.gotPrev)
 		}
 	}

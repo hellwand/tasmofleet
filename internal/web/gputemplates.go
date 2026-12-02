@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/auth"
+	"github.com/hellwand/tasmofleet/internal/httpx"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/ota"
 	"github.com/hellwand/tasmofleet/internal/policy"
@@ -22,21 +23,27 @@ import (
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
-// The GPIO templates tab of the Policy page (/policy/templates, #327): devices grouped by template
+// The GPIO templates page, the Templates tab of Devices (/devices/templates, #327, #1457): devices grouped by template
 // NAME and chip family, each group compared with its most common template or the one the person
 // chose (?ref=<deviceID>, not stored), and the preview and apply pages behind "Make N devices match <name>…".
 // The page's words are the person's, not the code's (#1143): the "reference" of the code is the model layout.
 // Operators read; admins apply. All decisions are the service's (internal/templates, internal/policy);
 // this file only turns them into pages.
 
-const policyTemplatesPath = policyPath + "/templates"
+// templatesPath is the page and its prefix. It was /policy/templates until #1457 moved the page to Devices: the
+// templates are hardware setup, not a rule, so they have no place in the Policy tab row. The old prefix answers
+// with a redirect (redirectOldTemplates) and nothing else.
+const templatesPath = "/devices/templates"
+
+// oldTemplatesPath is where the page lived before #1457. Only the redirect knows it.
+const oldTemplatesPath = policyPath + "/templates"
 
 func (h *handler) registerGPIOTemplates(route func(string, func(http.Handler) http.Handler, http.HandlerFunc), op, adm func(http.Handler) http.Handler) {
 	if h.d.Policy == nil || h.d.Templates == nil {
 		return
 	}
-	route("GET "+policyTemplatesPath, op, func(w http.ResponseWriter, r *http.Request) { h.gtRender(w, r, false) })
-	route("POST "+policyTemplatesPath+"/read", op, func(w http.ResponseWriter, r *http.Request) {
+	route("GET "+templatesPath, op, func(w http.ResponseWriter, r *http.Request) { h.gtRender(w, r, false) })
+	route("POST "+templatesPath+"/read", op, func(w http.ResponseWriter, r *http.Request) {
 		limitBody(w, r)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad form", http.StatusBadRequest)
@@ -45,8 +52,21 @@ func (h *handler) registerGPIOTemplates(route func(string, func(http.Handler) ht
 		h.gtRender(w, r, true)
 	})
 	// POST only: the preview reads the devices live, so it is not a link anyone can send (CSRF).
-	route("POST "+policyTemplatesPath+"/preview", adm, h.gtPreview)
-	route("POST "+policyTemplatesPath+"/apply", adm, h.gtApply)
+	route("POST "+templatesPath+"/preview", adm, h.gtPreview)
+	route("POST "+templatesPath+"/apply", adm, h.gtApply)
+	// The old address: a bookmark, or a form a person left open before the move (#1457). Any method, the whole subtree.
+	route(oldTemplatesPath, op, h.redirectOldTemplates)
+	route(oldTemplatesPath+"/", op, h.redirectOldTemplates)
+}
+
+// redirectOldTemplates answers every request under /policy/templates with 308 to the same path under
+// /devices/templates, query string kept: 308 keeps the method and the body, so a form posted from a page drawn
+// before the move still reaches its handler (which then checks the role and the CSRF token as for any request: the
+// guards run before this handler and again at the target). The Location is built from the base path and the fixed
+// new prefix, never from the Host header or the scheme, and goes through LocalPath. A removable shim (docs/dev/principles.md).
+func (h *handler) redirectOldTemplates(w http.ResponseWriter, r *http.Request) {
+	target := url.URL{Path: templatesPath + strings.TrimPrefix(r.URL.Path, oldTemplatesPath), RawQuery: r.URL.RawQuery}
+	http.Redirect(w, r, httpx.BasePath(r.Context())+httpx.LocalPath(target.String()), http.StatusPermanentRedirect) //nolint:gosec // G710: validated base path + LocalPath
 }
 
 // ---- the tab ----
@@ -111,7 +131,6 @@ type gtListItem struct {
 }
 
 type gtView struct {
-	Head       policyHead
 	Base, CSRF string
 	Admin      bool
 	Summary    string
@@ -174,13 +193,7 @@ func (h *handler) gtRefs(r *http.Request, base templates.Overview) (templates.Re
 // reads the devices. The page's own request gets the page body only, to swap into the page.
 func (h *handler) gtRender(w http.ResponseWriter, r *http.Request, refresh bool) {
 	ctx := r.Context()
-	v := h.view(r, "Policy", "policy", nil)
-	rep, repErr := h.d.Policy.Report(ctx, actor(r), false)
-	st, err := h.d.PolicyRules.State(ctx)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
+	v := h.view(r, "GPIO templates", "templates", nil)
 	// The first pass uses the most common reference everywhere; it also tells which group a ?ref belongs to.
 	base, err := h.d.Templates.Overview(ctx, nil, refresh)
 	if err != nil {
@@ -199,16 +212,11 @@ func (h *handler) gtRender(w http.ResponseWriter, r *http.Request, refresh bool)
 	p.Base, p.CSRF, p.Admin = v.Base, v.CSRF, v.IsAdmin
 	p.ReadFailed = ov.ReadFailed
 	if !refresh && !p.Empty {
-		p.RefreshHref = v.Base + policyTemplatesPath + "/read"
+		p.RefreshHref = v.Base + templatesPath + "/read"
 		if q := r.URL.RawQuery; q != "" {
 			p.RefreshHref += "?" + q
 		}
 	}
-	p.Head = h.policyHead(v, rep, repErr)
-	p.Head.HasVersions = len(st.History) > 0
-	p.Head.Show = len(st.Specs) > 0 || p.Head.HasVersions
-	p.Head.Tabs = h.policyTabs(v.Base, "templates", len(st.Specs), p.Head.Fleet.Deviating, p.Differ)
-	p.Head.NoNew = true // New rule adds a rule; this tab is about templates (#1143)
 	p.CanBackup = v.IsAdmin && h.d.BackupBatch != nil
 	if r.Header.Get("HX-Request") == "true" { // the page's own refresh: just the page, no flash
 		h.component(w, r, http.StatusOK, policyTemplatesPage(p))
@@ -555,10 +563,10 @@ func gtRefQuery(q url.Values, g templates.GroupView, id model.DeviceID) string {
 		keep = append(keep, devStr(id))
 	}
 	if len(keep) == 0 {
-		return policyTemplatesPath
+		return templatesPath
 	}
 	v := url.Values{"ref": keep}
-	return policyTemplatesPath + "?" + v.Encode()
+	return templatesPath + "?" + v.Encode()
 }
 
 func gtRefHref(q url.Values, g templates.GroupView, id model.DeviceID) string {
@@ -686,11 +694,11 @@ func (h *handler) gtForm(w http.ResponseWriter, r *http.Request) (templates.Requ
 	}
 	k, ref, ids, ok := parseGroupKey(r)
 	if !ok {
-		h.message(w, r, http.StatusBadRequest, h.view(r, "Nothing to apply", "policy", "Choose a group, a reference and at least one device on the GPIO templates tab."))
+		h.message(w, r, http.StatusBadRequest, h.view(r, "Nothing to apply", "templates", "Choose a group, a reference and at least one device on the GPIO templates page."))
 		return templates.Request{}, false
 	}
 	if why := h.gtAPIOff(r.Context(), ref, ids); why != "" {
-		h.message(w, r, http.StatusConflict, h.view(r, "Apply GPIO template", "policy", "Nothing was sent. "+why))
+		h.message(w, r, http.StatusConflict, h.view(r, "Apply GPIO template", "templates", "Nothing was sent. "+why))
 		return templates.Request{}, false
 	}
 	return templates.Request{Group: k, Reference: ref, Devices: ids, Chosen: r.PostForm.Get("how") == string(policy.RefChosen)}, true
@@ -737,8 +745,8 @@ func (h *handler) gtPreviewRender(w http.ResponseWriter, r *http.Request, req te
 		h.fail(w, r, err)
 		return
 	}
-	v := h.view(r, "Apply GPIO template", "policy", nil)
-	v.Crumbs = []ui.Crumb{{Label: "GPIO templates", Path: policyTemplatesPath}, {Label: "Apply"}}
+	v := h.view(r, "Apply GPIO template", "templates", nil)
+	v.Crumbs = []ui.Crumb{{Label: "Apply"}} // Devices / Templates / Apply: the entry is the second step
 	p := h.gtPreviewOf(pv, req, r.PostForm.Get("how"), v)
 	p.Stale, p.NeedConsent = stale, needConsent
 	h.show(w, r, status, "policy_templates_preview", v, gpioPreviewPage(p))
@@ -749,11 +757,11 @@ func (h *handler) gtPreviewOf(pv templates.Preview, req templates.Request, how s
 	p := gtPreview{Base: v.Base, CSRF: v.CSRF, Group: req.Group.Name, Ref: pv.Reference.Name, RefHref: h.devHrefOf(pv.Reference.ID),
 		RefHow: "Chosen", RefAt: pv.Reference.ReadAt, Digest: pv.Digest, N: len(pv.Rows),
 		Steps: pv.BackupLine + " Relays can switch while the pins change. Devices go one at a time, each restarted once and checked afterwards; if one fails, the rest are not started.",
-		Count: plural(len(pv.Rows), "device"), Cancel: policyTemplatesPath}
+		Count: plural(len(pv.Rows), "device"), Cancel: templatesPath}
 	if how == string(policy.RefMostCommon) {
 		p.RefHow = "Most common"
 	} else {
-		p.Cancel = policyTemplatesPath + "?" + url.Values{"ref": {devStr(req.Reference)}}.Encode()
+		p.Cancel = templatesPath + "?" + url.Values{"ref": {devStr(req.Reference)}}.Encode()
 	}
 	p.Title = "Apply the " + req.Group.Name + " template to " + plural(len(pv.Rows), "device")
 	p.Fields = gtGroupFields(req.Group, req.Reference, policy.RefHow(how))
@@ -834,7 +842,7 @@ func (h *handler) gtApply(w http.ResponseWriter, r *http.Request) {
 		h.gtPreviewRender(w, r, req, http.StatusConflict, true, false)
 		return
 	case errors.Is(err, templates.ErrNothingToApply):
-		h.message(w, r, http.StatusConflict, h.view(r, "Nothing to change", "policy", "Nothing was sent: no device of the selection can be sent the template any more."))
+		h.message(w, r, http.StatusConflict, h.view(r, "Nothing to change", "templates", "Nothing was sent: no device of the selection can be sent the template any more."))
 		return
 	case err != nil:
 		h.fail(w, r, err)
@@ -849,7 +857,7 @@ func (h *handler) gtApply(w http.ResponseWriter, r *http.Request) {
 		d, _ := h.d.Inventory.Get(r.Context(), x.DeviceID) // a vanished device shows as an empty name
 		s.Skipped = append(s.Skipped, fixSkipView{Label: d.Name, Reason: x.Reason})
 	}
-	v := h.view(r, "Apply GPIO template", "policy", nil)
-	v.Crumbs = []ui.Crumb{{Label: "GPIO templates", Path: policyTemplatesPath}, {Label: "Apply"}}
+	v := h.view(r, "Apply GPIO template", "templates", nil)
+	v.Crumbs = []ui.Crumb{{Label: "Apply"}} // Devices / Templates / Apply: the entry is the second step
 	h.show(w, r, http.StatusOK, "policy_templates_started", v, gpioStartedPage(v.Base, s))
 }

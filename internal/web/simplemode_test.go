@@ -503,28 +503,28 @@ func TestSimpleHidesLinksToFullPlaces(t *testing.T) {
 	}
 
 	// A failed Make compliant run (batch 8) and a failed GPIO template run without its start record (batch 9, so
-	// "Check again…" is a link to the GPIO templates tab).
+	// "Check again…" is a link to the GPIO templates page).
 	txn := resultEnvWith(t, func(d *Deps) { simpleSwitch(d, &simple) },
 		model.Job{ID: 2, BatchID: 8, DeviceID: 1, Kind: model.KindPolicy, Commands: "TelePeriod 300", State: model.JobFailed, CreatedBy: "adam", CreatedAt: now},
 		model.Job{ID: 3, BatchID: 9, DeviceID: 1, Kind: model.KindTemplate, Commands: `Template {"NAME":"x","GPIO":[1],"FLAG":0,"BASE":45}`, State: model.JobFailed, CreatedBy: "adam", CreatedAt: now})
-	for _, x := range []struct{ page, path, link string }{
-		{"policy transaction", "/transactions/8", `href="/tf/policy"`},
-		{"policy transaction's live body", "/transactions/8/live", `href="/tf/policy"`},
-		{"template transaction", "/transactions/9", `href="/tf/policy/templates"`},
-		{"template transaction's live body", "/transactions/9/live", `href="/tf/policy/templates"`},
+	for _, x := range []struct{ page, path, link, back string }{
+		{"policy transaction", "/transactions/8", `href="/tf/policy"`, "Back to policy"},
+		{"policy transaction's live body", "/transactions/8/live", `href="/tf/policy"`, "Back to policy"},
+		{"template transaction", "/transactions/9", `href="/tf/devices/templates"`, "Back to GPIO templates"},
+		{"template transaction's live body", "/transactions/9/live", `href="/tf/devices/templates"`, "Back to GPIO templates"},
 	} {
 		simple.Store(false)
 		_, body := txn.do(t, "GET", x.path, "admin", nil)
-		if !strings.Contains(body, x.link) || !strings.Contains(body, "Back to policy") || strings.Contains(body, "Back to activity") {
-			t.Errorf("Full %s lost its Back to policy link (the Simple check would prove nothing): %.300s", x.page, mainOf(body))
+		if !strings.Contains(body, x.link) || !strings.Contains(body, x.back) || strings.Contains(body, "Back to activity") {
+			t.Errorf("Full %s lost its %s link (the Simple check would prove nothing): %.300s", x.page, x.back, mainOf(body))
 		}
 		simple.Store(true)
 		_, body = txn.do(t, "GET", x.path, "admin", nil)
-		if strings.Contains(body, `"/tf/policy`) || strings.Contains(body, "Back to policy") || strings.Contains(body, "Check again") {
-			t.Errorf("Simple %s still leads into Policy", x.page)
+		if strings.Contains(body, `"/tf/policy`) || strings.Contains(body, `"/tf/devices/templates`) || strings.Contains(body, x.back) || strings.Contains(body, "Check again") {
+			t.Errorf("Simple %s still leads into Policy or the GPIO templates", x.page)
 		}
 		if !strings.Contains(body, `href="/tf/transactions"`) || !strings.Contains(body, "Back to activity") {
-			t.Errorf("Simple %s has no way back to Activity in place of Back to policy", x.page)
+			t.Errorf("Simple %s has no way back to Activity in place of %s", x.page, x.back)
 		}
 	}
 }
@@ -569,7 +569,7 @@ func (a *authedUI) csrfOf(t *testing.T, role string) string {
 // Why (#1051, the issue's rule): the mode only hides. Every protection answers the same in Simple and in Full: the
 // update lock and the chip-family check of an update, the CSRF check, the sign-in, an operator who tries to create
 // an account or switch the mode, the masking of a stored secret on the Settings page and of a device's password on
-// its page; and the pages Simple leaves out of the menu (Policy, Audit log, TasmoFleet backup, the Sign-in tab) open
+// its page; and the pages Simple leaves out of the menu (Policy, Templates, Audit log, TasmoFleet backup, the Sign-in tab) open
 // by their address with the same status for the same role. The server is switched to Simple by the real switch, and
 // the test checks that the menu did change, so a run in which nothing switched cannot pass as "the same".
 func TestSimpleModeKeepsEveryGuard(t *testing.T) {
@@ -580,7 +580,7 @@ func TestSimpleModeKeepsEveryGuard(t *testing.T) {
 		d.OTA, d.Jobs, d.Firmware, d.Batches = o, &fakeJobs{}, &fakeFW{}, fakeBatches{}
 		tweak(d)
 		modeFromSettings(d)
-		d.Policy = policyDevice()
+		d.Policy, d.Templates = policyDevice(), gtFixture()
 		d.Snapshots, d.BackupFleet = snapshot.New(snapSource{}, t.TempDir()), &fakeFleet{}
 		deps = d
 	})
@@ -613,6 +613,9 @@ func TestSimpleModeKeepsEveryGuard(t *testing.T) {
 		{name: "secret masking on a device page", method: "GET", path: "/devices/1", role: "admin", secret: deviceSecret, page: true, want: http.StatusOK},
 		{name: "hidden page Policy (admin)", method: "GET", path: "/policy", role: "admin", page: true, want: http.StatusOK},
 		{name: "hidden page Policy (operator)", method: "GET", path: "/policy", role: "operator", page: true, want: http.StatusOK},
+		{name: "hidden page Templates (admin)", method: "GET", path: "/devices/templates", role: "admin", page: true, want: http.StatusOK},
+		{name: "hidden page Templates (operator)", method: "GET", path: "/devices/templates", role: "operator", page: true, want: http.StatusOK},
+		{name: "hidden Apply of Templates (operator)", method: "POST", path: "/devices/templates/apply", role: "operator", form: url.Values{"family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"abc123"}}, token: true, want: http.StatusForbidden},
 		{name: "hidden page Audit log (admin)", method: "GET", path: "/audit", role: "admin", page: true, want: http.StatusOK},
 		{name: "hidden page Audit log (operator)", method: "GET", path: "/audit", role: "operator", want: http.StatusForbidden},
 		{name: "hidden page TasmoFleet backup", method: "GET", path: "/settings/system/snapshots", role: "admin", page: true, want: http.StatusOK},

@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -106,19 +108,19 @@ func gtEnv(t *testing.T, f *fakeTemplates) *env {
 func TestGPIOTemplatesTabIsReadOnlyForOperators(t *testing.T) {
 	fake := gtFixture()
 	e := gtEnv(t, fake)
-	r, body := e.do(t, "GET", "/policy/templates", "operator", nil)
+	r, body := e.do(t, "GET", "/devices/templates", "operator", nil)
 	if r.StatusCode != 200 || !strings.Contains(body, "balcony-plug") || !strings.Contains(body, "Different pins") {
 		t.Fatalf("operator tab: %d\n%s", r.StatusCode, body)
 	}
 	if strings.Contains(body, "match tv-plug") || strings.Contains(body, `name="pick"`) {
 		t.Error("an operator is offered Apply")
 	}
-	r, _ = e.do(t, "POST", "/policy/templates/preview", "operator", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}})
+	r, _ = e.do(t, "POST", "/devices/templates/preview", "operator", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}})
 	if r.StatusCode != 403 {
 		t.Errorf("operator preview: %d, want 403", r.StatusCode)
 	}
 	// The preview and "Read again" read devices live: only POST (with the CSRF token), never a GET a page can be made to send.
-	for _, path := range []string{"/policy/templates/preview", "/policy/templates/read", "/policy/templates/apply"} {
+	for _, path := range []string{"/devices/templates/preview", "/devices/templates/read", "/devices/templates/apply"} {
 		for _, role := range []string{"operator", "admin"} {
 			if r, _ := e.do(t, "GET", path+"?family=esp8266&name=Gosund+SP111&ref=10&pick=12", role, nil); r.StatusCode != 404 && r.StatusCode != 405 { // the app answers a wrong method with its 404 page
 				t.Errorf("%s GET %s: %d, want the route not to answer a GET", role, path, r.StatusCode)
@@ -129,11 +131,11 @@ func TestGPIOTemplatesTabIsReadOnlyForOperators(t *testing.T) {
 		t.Error("a GET read the devices live or applied something")
 	}
 	f := fake
-	r, _ = e.do(t, "POST", "/policy/templates/apply", "operator", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"abc123"}})
+	r, _ = e.do(t, "POST", "/devices/templates/apply", "operator", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"abc123"}})
 	if r.StatusCode != 403 || f.gotApply != nil {
 		t.Errorf("operator apply: %d, applied=%v, want 403 and nothing applied", r.StatusCode, f.gotApply != nil)
 	}
-	_, adm := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, adm := e.do(t, "GET", "/devices/templates", "admin", nil)
 	for _, want := range []string{"Make 1 device match tv-plug…", `name="pick" value="12"`, "most common, 2 of 3 read live", "Can’t be compared", "Offline, no backup yet.", "GPIO templates"} {
 		if !strings.Contains(adm, want) {
 			t.Errorf("admin tab misses %q", want)
@@ -145,7 +147,7 @@ func TestGPIOTemplatesTabIsReadOnlyForOperators(t *testing.T) {
 // "Read live" and the backup dates use the dated stamp, never the bare clock.
 func TestGPIOTemplatesTimestampsCarryDates(t *testing.T) {
 	e := gtEnv(t, gtFixture())
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if !strings.Contains(body, `data-ts="date-time"`) {
 		t.Error("no dated stamp on the page")
 	}
@@ -162,7 +164,7 @@ func TestGPIOTemplatesTimestampsCarryDates(t *testing.T) {
 func TestGPIOTemplatesChosenReferenceIsPassedAndForgedIsDropped(t *testing.T) {
 	f := gtFixture()
 	e := gtEnv(t, f)
-	e.do(t, "GET", "/policy/templates?ref=11&ref=999&ref=x", "admin", nil)
+	e.do(t, "GET", "/devices/templates?ref=11&ref=999&ref=x", "admin", nil)
 	last := f.gotRefs[len(f.gotRefs)-1]
 	key := policy.GroupKey{Family: model.ChipESP8266, Name: "Gosund SP111"}
 	if len(last) != 1 || last[key] != 11 {
@@ -177,12 +179,12 @@ func TestGPIOTemplatesApplyNeedsTheConsent(t *testing.T) {
 	f := gtFixture()
 	e := gtEnv(t, f)
 	form := url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"most-common"}, "pick": {"12"}, "digest": {"abc123"}}
-	r, body := e.do(t, "POST", "/policy/templates/apply", "admin", form)
+	r, body := e.do(t, "POST", "/devices/templates/apply", "admin", form)
 	if r.StatusCode != 422 || f.gotApply != nil || !strings.Contains(body, "Confirm with the button") {
 		t.Fatalf("untouched form: %d, applied=%v\n%s", r.StatusCode, f.gotApply != nil, body)
 	}
 	form.Set("confirm", "1")
-	r, _ = e.do(t, "POST", "/policy/templates/apply", "admin", form)
+	r, _ = e.do(t, "POST", "/devices/templates/apply", "admin", form)
 	if r.StatusCode != 303 || !strings.HasSuffix(r.Header.Get("Location"), "/transactions/42") {
 		t.Fatalf("confirmed form: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
@@ -196,7 +198,7 @@ func TestGPIOTemplatesApplyNeedsTheConsent(t *testing.T) {
 func TestGPIOTemplatesPreviewShowsCommandBackupAndRestart(t *testing.T) {
 	f := gtFixture()
 	e := gtEnv(t, f)
-	r, body := e.do(t, "POST", "/policy/templates/preview", "admin", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"chosen"}, "pick": {"12", "11"}})
+	r, body := e.do(t, "POST", "/devices/templates/preview", "admin", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"chosen"}, "pick": {"12", "11"}})
 	if r.StatusCode != 200 {
 		t.Fatalf("%d\n%s", r.StatusCode, body)
 	}
@@ -224,7 +226,7 @@ func TestGPIOTemplatesStaleDigestShowsAFreshPreview(t *testing.T) {
 	f := gtFixture()
 	f.applyErr = templates.ErrStaleDigest
 	e := gtEnv(t, f)
-	r, body := e.do(t, "POST", "/policy/templates/apply", "admin", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"old"}})
+	r, body := e.do(t, "POST", "/devices/templates/apply", "admin", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"old"}})
 	if r.StatusCode != 409 || !strings.Contains(body, "changed since you looked") || !strings.Contains(body, `name="digest" value="abc123"`) {
 		t.Fatalf("stale: %d\n%s", r.StatusCode, body)
 	}
@@ -239,7 +241,7 @@ func TestGPIOTemplatesGroupWithoutReferenceAsksForOne(t *testing.T) {
 		f.ov.Groups[0].Devices[i].Plan = nil
 	}
 	e := gtEnv(t, f)
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	for _, want := range []string{"Choose a model layout.", "Variant A", "Variant B", "Use as model layout", "?ref=10"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("misses %q", want)
@@ -279,8 +281,8 @@ func agedFixture(age time.Duration, source templates.Source) *fakeTemplates {
 func TestGPIOTemplatesTabShowsCachedReadingsWithAgeAndRefreshesByItself(t *testing.T) {
 	f := agedFixture(3*time.Minute+20*time.Second, templates.SourceLive)
 	e := gtEnv(t, f)
-	_, body := e.do(t, "GET", "/policy/templates?ref=11", "admin", nil)
-	for _, want := range []string{`hx-post="/tf/policy/templates/read?ref=11"`, `hx-trigger="load"`, `aria-busy="true"`, `hx-target="#gt-page"`, "3m ago", "Reading the devices now"} {
+	_, body := e.do(t, "GET", "/devices/templates?ref=11", "admin", nil)
+	for _, want := range []string{`hx-post="/tf/devices/templates/read?ref=11"`, `hx-trigger="load"`, `aria-busy="true"`, `hx-target="#gt-page"`, "3m ago", "Reading the devices now"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("tab lacks %q", want)
 		}
@@ -301,7 +303,7 @@ func TestGPIOTemplatesRefreshAnswersThePageBodyAndReportsFailures(t *testing.T) 
 	f.ov.ReadFailed = 1
 	f.ov.Groups[0].Devices[2].ReadFailed = true
 	e := gtEnv(t, f)
-	resp, body := e.do(t, "POST", "/policy/templates/read", "operator", url.Values{"csrf": {"tok"}}, "HX-Request", "true")
+	resp, body := e.do(t, "POST", "/devices/templates/read", "operator", url.Values{"csrf": {"tok"}}, "HX-Request", "true")
 	if resp.StatusCode != 200 || !f.refreshed {
 		t.Fatalf("status %d, refreshed %v", resp.StatusCode, f.refreshed)
 	}
@@ -325,7 +327,7 @@ func TestGPIOTemplatesMarksStaleReadings(t *testing.T) {
 			d.Plan = &policy.ApplyPlan{Device: d.ID, Refusal: policy.RefuseNotLive, Reason: "the template was read from a backup; only live readings are applied"}
 		}
 	}
-	_, body := gtEnv(t, f).do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := gtEnv(t, f).do(t, "GET", "/devices/templates", "admin", nil)
 	for _, want := range []string{">Stale<", "last read live", "3h ago", "shown as stale, never applied"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("stale page lacks %q", want)
@@ -364,7 +366,7 @@ func TestReadAgeIsStaleOnlyPastTheHour(t *testing.T) {
 // way (the Read again button) instead of promising a refresh. The stylesheet for that case hides the
 // promise and the ring.
 func TestGPIOTemplatesNoScriptSaysTheRefreshNeedsJavaScript(t *testing.T) {
-	_, body := gtEnv(t, agedFixture(3*time.Minute, templates.SourceLive)).do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := gtEnv(t, agedFixture(3*time.Minute, templates.SourceLive)).do(t, "GET", "/devices/templates", "admin", nil)
 	if !strings.Contains(body, "<noscript><span>This page needs JavaScript to refresh by itself. Use Read again.") {
 		t.Error("no <noscript> note in the refresh line")
 	}
@@ -385,7 +387,7 @@ func TestGPIOTemplatesStaleRowOfAnOfflineDeviceDoesNotPromiseARead(t *testing.T)
 			d.OfflineSince = time.Now().Add(-2 * time.Hour)
 		}
 	}
-	_, body := gtEnv(t, f).do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := gtEnv(t, f).do(t, "GET", "/devices/templates", "admin", nil)
 	if !strings.Contains(body, "The device is offline, so it is read again when it is back.") || strings.Contains(body, "It is read again when this page opens.") {
 		t.Error("an offline device's stale row promises a read on open")
 	}
@@ -450,7 +452,7 @@ func TestGPIOTemplatesGroupsKeepPlaceWhenAVerdictChanges(t *testing.T) {
 	f := &fakeTemplates{ov: templates.Overview{ReadAt: time.Date(2026, 11, 1, 15, 58, 0, 0, time.UTC)}}
 	f.ov.Groups = []templates.GroupView{gtGroupFix("Alpha", 10, 2), gtGroupFix("Beta", 20, 2), gtGroupFix("Gamma", 30, 2), gtGroupFix("Delta", 40, 2)}
 	e := gtEnv(t, f)
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	order, column := gtLayout(body)
 	if got := strings.Join(order, ","); got != "Alpha,Beta,Gamma,Delta" {
 		t.Fatalf("reading order %s, want the service order Alpha,Beta,Gamma,Delta\n%s", got, body)
@@ -465,7 +467,7 @@ func TestGPIOTemplatesGroupsKeepPlaceWhenAVerdictChanges(t *testing.T) {
 				gtSetDiffers(&f.ov.Groups[i], 1, true)
 			}
 		}
-		_, body = e.do(t, "GET", "/policy/templates", "admin", nil)
+		_, body = e.do(t, "GET", "/devices/templates", "admin", nil)
 		order2, column2 := gtLayout(body)
 		if strings.Join(order2, ",") != strings.Join(order, ",") {
 			t.Errorf("%s now differs: group order %v, was %v", c.group, order2, order)
@@ -505,7 +507,7 @@ func TestGPIOTemplatesReferenceIsTheFirstRowAndMarked(t *testing.T) {
 			f := gtFixture()
 			c.setup(f)
 			e := gtEnv(t, f)
-			_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+			_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 			rows := gtRowRe.FindAllStringSubmatch(body, -1)
 			if len(rows) != len(c.want) {
 				t.Fatalf("rows %v, want %v\n%s", rows, c.want, body)
@@ -541,7 +543,7 @@ func TestGPIOTemplatesReferenceIsTheFirstRowAndMarked(t *testing.T) {
 // a count that leaks from the policy header would show up here.
 func TestGPIOTemplatesPageSpeaksOfTemplatesNotOfRules(t *testing.T) {
 	e := gtEnv(t, gtFixture())
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if strings.Contains(strings.ToLower(body), "not judged") {
 		t.Error("the templates page says \"not judged\": that is the rules' word")
 	}
@@ -555,8 +557,37 @@ func TestGPIOTemplatesPageSpeaksOfTemplatesNotOfRules(t *testing.T) {
 			t.Errorf("the templates page carries the policy header's %q", bad)
 		}
 	}
-	if !strings.Contains(body, `class="utab"`) || !strings.Contains(body, ">Deviating devices <span") {
-		t.Error("the tab row (with the Deviating badge) stays")
+	if strings.Contains(body, `class="utab"`) || strings.Contains(body, ">Deviating devices") {
+		t.Error("the Policy tab row is still on the templates page")
+	}
+}
+
+// Why (#1457): GPIO templates are hardware setup, not a rule, and they are used now and then. They are the last tab
+// under Devices, and the page is no Policy page any more: its own header, no Policy tab row, no New rule, no
+// policy summary. The Policy tabs are exactly the four that are about rules.
+func TestGPIOTemplatesAreADevicesTabNotAPolicyTab(t *testing.T) {
+	e := gtEnv(t, gtFixture())
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
+	var items []string // the Devices tabs in order, the lit one marked with *
+	for _, m := range regexp.MustCompile(`<a class="sn-item" href="[^"]*"( aria-current="page")?>\s*([^<]*?)\s*</a>`).FindAllStringSubmatch(body, -1) {
+		items = append(items, map[bool]string{true: "*", false: ""}[m[1] != ""]+m[2])
+	}
+	// This env has no fleet backups page; the full order is in ui/nav_test.go.
+	if got, want := strings.Join(items, ","), "List,Policy,*Templates"; got != want {
+		t.Errorf("Devices tabs = %s, want %s", got, want)
+	}
+	if !strings.Contains(body, "<h1>GPIO templates</h1>") || strings.Contains(body, "<h1>Policy</h1>") || strings.Contains(body, `aria-label="Policy views"`) {
+		t.Error("the page keeps the Policy header")
+	}
+	_, pol := e.do(t, "GET", "/policy", "admin", nil)
+	tabs := pol[strings.Index(pol, `aria-label="Policy views"`):]
+	tabs = tabs[:strings.Index(tabs, "</nav>")]
+	var got []string
+	for _, m := range regexp.MustCompile(`class="utab[^"]*"[^>]*>\s*([^<]*?)\s*(?:<|$)`).FindAllStringSubmatch(tabs, -1) {
+		got = append(got, strings.TrimSpace(m[1]))
+	}
+	if want := "Rules,Deviating devices,History,Import / export"; strings.Join(got, ",") != want {
+		t.Errorf("Policy tabs = %v, want %s", got, want)
 	}
 }
 
@@ -585,7 +616,7 @@ func gtPreviewForm(how string) url.Values {
 // the card, so this fails on the closed fold and the summary; the order is part of the contract too.
 func TestGPIOTemplatesPreviewShowsTheChangesBeforeTheCommand(t *testing.T) {
 	e := gtEnv(t, gtFixture())
-	r, body := e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	r, body := e.do(t, "POST", "/devices/templates/preview", "admin", gtPreviewForm("chosen"))
 	if r.StatusCode != 200 {
 		t.Fatalf("%d\n%s", r.StatusCode, body)
 	}
@@ -623,7 +654,7 @@ func TestGPIOTemplatesTabSaysModelLayoutNotReference(t *testing.T) {
 	f := gtFixture()
 	e := gtEnv(t, f)
 	for _, role := range []string{"admin", "operator"} {
-		_, body := e.do(t, "GET", "/policy/templates", role, nil)
+		_, body := e.do(t, "GET", "/devices/templates", role, nil)
 		text := gtText(gtMain(t, body))
 		if strings.Contains(strings.ToLower(body[strings.Index(body, `id="gt-page"`):]), "reference") {
 			t.Errorf("%s: the tab still says reference", role)
@@ -645,14 +676,14 @@ func TestGPIOTemplatesTabSaysModelLayoutNotReference(t *testing.T) {
 	for i := range f.ov.Groups[0].Devices {
 		f.ov.Groups[0].Devices[i].Plan = nil
 	}
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if strings.Contains(strings.ToLower(body[strings.Index(body, `id="gt-page"`):]), "reference") {
 		t.Error("the tab of a group without a layout still says reference")
 	}
 	// The reason a device is left out is the service's sentence ("matches the reference"), not the page's: the
 	// page's own words are checked with a neutral one.
 	f.prev.Excluded[0].Why = "already has it"
-	_, body = e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	_, body = e.do(t, "POST", "/devices/templates/preview", "admin", gtPreviewForm("chosen"))
 	if strings.Contains(strings.ToLower(gtMain(t, body)), "reference") {
 		t.Errorf("the preview still says reference:\n%s", shortDump(gtText(gtMain(t, body))))
 	}
@@ -662,12 +693,12 @@ func TestGPIOTemplatesTabSaysModelLayoutNotReference(t *testing.T) {
 // add a template to the rules. The rules page keeps it.
 func TestGPIOTemplatesTabHasNoNewRule(t *testing.T) {
 	e := gtEnv(t, gtFixture())
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if strings.Contains(body, "New rule") {
 		t.Error("the GPIO templates tab offers New rule")
 	}
-	if !strings.Contains(body, `aria-label="Policy views"`) {
-		t.Error("the tab row is gone")
+	if strings.Contains(body, `aria-label="Policy views"`) {
+		t.Error("the Policy tab row is on the templates page (#1457)")
 	}
 	_, body = e.do(t, "GET", "/policy", "admin", nil)
 	if !strings.Contains(body, `href="/tf/policy/rules/new">New rule<`) {
@@ -681,7 +712,7 @@ func TestGPIOTemplatesTabHasNoNewRule(t *testing.T) {
 func TestGPIOTemplatesPreviewConfirmsOnceWithTheButton(t *testing.T) {
 	f := gtFixture()
 	e := gtEnv(t, f)
-	_, body := e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	_, body := e.do(t, "POST", "/devices/templates/preview", "admin", gtPreviewForm("chosen"))
 	page := gtMain(t, body)
 	if strings.Contains(page, `type="checkbox"`) {
 		t.Error("the preview still asks for a tick")
@@ -704,7 +735,7 @@ func TestGPIOTemplatesPreviewConfirmsOnceWithTheButton(t *testing.T) {
 	// Without the consent nothing is applied: the answer is the preview again, 422, no checkbox, and says what to do.
 	form := gtPreviewForm("chosen")
 	form.Set("digest", "abc123")
-	r, body := e.do(t, "POST", "/policy/templates/apply", "admin", form)
+	r, body := e.do(t, "POST", "/devices/templates/apply", "admin", form)
 	if r.StatusCode != 422 || f.gotApply != nil {
 		t.Fatalf("no consent: %d, applied=%v", r.StatusCode, f.gotApply != nil)
 	}
@@ -713,7 +744,7 @@ func TestGPIOTemplatesPreviewConfirmsOnceWithTheButton(t *testing.T) {
 	}
 	// Any other value is not consent either.
 	form.Set("confirm", "0")
-	if r, _ = e.do(t, "POST", "/policy/templates/apply", "admin", form); r.StatusCode != 422 || f.gotApply != nil {
+	if r, _ = e.do(t, "POST", "/devices/templates/apply", "admin", form); r.StatusCode != 422 || f.gotApply != nil {
 		t.Errorf("confirm=0: %d, applied=%v", r.StatusCode, f.gotApply != nil)
 	}
 }
@@ -727,7 +758,7 @@ func TestGPIOTemplatesPreviewSaysOnePowerOnSentence(t *testing.T) {
 	during := "Relays can switch while the pins change"
 	f := gtFixture()
 	e := gtEnv(t, f)
-	_, body := e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	_, body := e.do(t, "POST", "/devices/templates/preview", "admin", gtPreviewForm("chosen"))
 	page := gtMain(t, body)
 	if !strings.Contains(page, "After the restart it follows PowerOnState 1 (on).") || strings.Contains(page, general) {
 		t.Errorf("known PowerOnState: want only the device's own sentence\n%s", shortDump(gtText(page)))
@@ -740,7 +771,7 @@ func TestGPIOTemplatesPreviewSaysOnePowerOnSentence(t *testing.T) {
 	}
 
 	f.prev.Rows[0].Device.PowerOnStateText = ""
-	_, body = e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	_, body = e.do(t, "POST", "/devices/templates/preview", "admin", gtPreviewForm("chosen"))
 	page = gtMain(t, body)
 	if n := strings.Count(page, general); n != 1 {
 		t.Errorf("unknown PowerOnState: the general sentence appears %d times, want once\n%s", n, shortDump(gtText(page)))
@@ -793,7 +824,7 @@ func TestGPIOTemplatesNothingToCompareIsOneSection(t *testing.T) {
 	f.ov.BuiltIn = []templates.GroupView{{Key: policy.GroupKey{Family: model.ChipESP8266, Name: "Sonoff Basic", BuiltIn: true}, Devices: []templates.DeviceView{tdev(20, "sonoff-1", policy.GPIOTemplate{}, true)}}}
 	f.ov.Groups = append(f.ov.Groups, templates.GroupView{Key: policy.GroupKey{Family: model.ChipESP8266, Name: "Lonely"}, Devices: []templates.DeviceView{tdev(21, "lonely-plug", policy.GPIOTemplate{Name: "Lonely", GPIO: gpio8266(12)}, true)}})
 	e := gtEnv(t, f)
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if n := strings.Count(body, `aria-label="Nothing to compare"`); n != 1 {
 		t.Fatalf("%d \"Nothing to compare\" sections, want 1", n)
 	}
@@ -819,7 +850,7 @@ func TestGPIOTemplatesNothingToCompareIsOneSection(t *testing.T) {
 // draws its cards with the design system's card (ucard) and tick box (ucheck), not its own scard rows.
 func TestGPIOTemplatesTickColumnIsLabelledAndEachBoxNamesItsDevice(t *testing.T) {
 	e := gtEnv(t, gtFixture())
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if !strings.Contains(body, `aria-label="Include balcony-plug"`) || !strings.Contains(body, `class="gt-colhead"`) || !strings.Contains(gtText(body), "Include") {
 		t.Errorf("the Include column or the box names are missing:\n%s", shortDump(gtMain(t, body)))
 	}
@@ -830,7 +861,7 @@ func TestGPIOTemplatesTickColumnIsLabelledAndEachBoxNamesItsDevice(t *testing.T)
 		t.Error("the cards are not ui.Card")
 	}
 	// An operator has no boxes and so no column label.
-	_, body = e.do(t, "GET", "/policy/templates", "operator", nil)
+	_, body = e.do(t, "GET", "/devices/templates", "operator", nil)
 	if strings.Contains(body, `class="gt-colhead"`) {
 		t.Error("an operator sees the Include column")
 	}
@@ -841,7 +872,7 @@ func TestGPIOTemplatesTickColumnIsLabelledAndEachBoxNamesItsDevice(t *testing.T)
 // person changed the selection, the note must be seen: it is hidden only while the status is busy.
 func TestGPIOTemplatesRefreshIsTheRingBesideReadAgain(t *testing.T) {
 	e := gtEnv(t, agedFixture(3*time.Minute, templates.SourceLive))
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	page := gtMain(t, body)
 	bar := page[strings.Index(page, `class="pol-dev-bar gt-bar"`):]
 	bar = bar[:strings.Index(bar, "</form>")]
@@ -851,11 +882,101 @@ func TestGPIOTemplatesRefreshIsTheRingBesideReadAgain(t *testing.T) {
 	if strings.Contains(page, "Showing the last readings") || strings.Contains(page, "Devices are grouped by template name") {
 		t.Error("the three intro blocks are back")
 	}
-	if n := strings.Count(page, `class="gt-intro"`); n != 1 {
-		t.Errorf("%d lead lines, want 1", n)
+	if n := strings.Count(page, `class="pghead-sub"`); n != 1 || !strings.Contains(page, "Devices of the same model should have the same pin layout.") {
+		t.Errorf("%d lead lines, want the header's one", n)
 	}
 	css, err := os.ReadFile("static/app.css")
 	if err != nil || !strings.Contains(string(css), `.gt-refresh[aria-busy="true"] [data-guard-note]`) {
 		t.Errorf("app.css hides the note only while busy? %v", err)
+	}
+}
+
+// followed is one request with the redirects followed (http.Client keeps the method and the body on a 308) and the
+// hops it took, through the real auth and CSRF stack at /tf.
+func followed(t *testing.T, e *env, a *authedUI, role, method, path string, form url.Values) (status int, hops []string) {
+	t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, e.srv.URL+"/tf"+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	for i := 0; i+1 < len(a.hdr[role]); i += 2 {
+		req.Header.Set(a.hdr[role][i], a.hdr[role][i+1])
+	}
+	c := &http.Client{CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		hops = append(hops, r.Method+" "+r.URL.RequestURI())
+		return nil
+	}}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, hops
+}
+
+// Why (#1457): the page moved from /policy/templates to /devices/templates, but bookmarks and a preview form left
+// open in a browser still point at the old address. Every old address answers 308 (permanent, and it keeps the
+// method and the body) to the same path below /devices/templates with its query, so nothing a person saved
+// breaks, and a stale Apply form still reaches the same handler. The redirect is no way around a guard: the
+// CSRF check runs before it (a form without the token is refused, not redirected), and the target checks the role
+// again (an operator who follows the redirect of Apply is refused, nothing is applied). The Location is built from
+// the base path and the fixed new prefix, so no crafted path can send a person to another host.
+func TestOldPolicyTemplatesAddressesRedirectAndKeepEveryGuard(t *testing.T) {
+	a, tweak := realAuth(t)
+	fake := gtFixture()
+	var deps *Deps
+	e0 := setupWith(t, func(d *Deps) {
+		tweak(d)
+		d.Policy, d.Templates, d.BackupBatch = &fakePolicy{rep: fleetReport()}, fake, &fakeBackupBatch{}
+		deps = d
+	})
+	e0.srv.Close()
+	e := guardStack(t, a, *deps)
+
+	r, _ := e.do(t, "GET", "/policy/templates?ref=11&ref=3", "", nil, a.hdr["admin"]...)
+	if r.StatusCode != http.StatusPermanentRedirect || r.Header.Get("Location") != "/tf/devices/templates?ref=11&ref=3" {
+		t.Errorf("GET old page: %d to %q, want 308 to /tf/devices/templates?ref=11&ref=3", r.StatusCode, r.Header.Get("Location"))
+	}
+	for _, sub := range []string{"read", "preview", "apply"} {
+		r, _ = e.do(t, "POST", "/policy/templates/"+sub, "", url.Values{"csrf": {a.csrfOf(t, "admin")}}, a.hdr["admin"]...)
+		if r.StatusCode != http.StatusPermanentRedirect || r.Header.Get("Location") != "/tf/devices/templates/"+sub {
+			t.Errorf("POST old %s: %d to %q, want 308 to /tf/devices/templates/%s", sub, r.StatusCode, r.Header.Get("Location"), sub)
+		}
+	}
+
+	// CSRF first: a post without the token is refused before the redirect can send it anywhere.
+	r, _ = e.do(t, "POST", "/policy/templates/apply", "", url.Values{"family": {"esp8266"}}, a.hdr["admin"]...)
+	if r.StatusCode != http.StatusForbidden || r.Header.Get("Location") != "" {
+		t.Errorf("old Apply without a CSRF token: %d to %q, want 403 and no Location", r.StatusCode, r.Header.Get("Location"))
+	}
+
+	// A stale form still works: the 308 keeps POST and body, the token is the session's (not the path's), the
+	// admin's Apply reaches the handler. An operator is refused at the target, and nothing is applied for them.
+	form := func(role string) url.Values {
+		return url.Values{"csrf": {a.csrfOf(t, role)}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"abc123"}}
+	}
+	if st, hops := followed(t, e, a, "operator", "POST", "/policy/templates/apply", form("operator")); st != http.StatusForbidden || fake.gotApply != nil || len(hops) != 1 || hops[0] != "POST /tf/devices/templates/apply" {
+		t.Errorf("operator follows old Apply: %d via %v, applied=%v, want 403 at the new path and nothing applied", st, hops, fake.gotApply != nil)
+	}
+	// The admin's Apply answers with its own redirect to the job page (not wired in this environment), so the hops are
+	// checked, not the final status: the first one is the 308's target, with the method kept.
+	if _, hops := followed(t, e, a, "admin", "POST", "/policy/templates/apply", form("admin")); len(hops) == 0 || hops[0] != "POST /tf/devices/templates/apply" || fake.gotApply == nil || fake.gotDigest != "abc123" {
+		t.Errorf("admin follows old Apply: via %v, applied=%v digest=%q, want POST kept at the new path and the form applied", hops, fake.gotApply != nil, fake.gotDigest)
+	}
+
+	// The Location of the redirect never leaves the base path, whatever the old path looks like. (A path the mux
+	// itself cleans, "//" or "..", is answered by the mux before this handler: not this redirect's business.)
+	for _, p := range []string{"/policy/templates//evil.example/x", "/policy/templates/%2F%2Fevil.example", "/policy/templates/..%2F..%2Fx", `/policy/templates/\evil.example`, "/policy/templates/%5Cevil.example"} {
+		r, _ = e.do(t, "GET", p, "", nil, a.hdr["admin"]...)
+		if loc := r.Header.Get("Location"); r.StatusCode == http.StatusPermanentRedirect && (!strings.HasPrefix(loc, "/tf/devices/templates") || strings.HasPrefix(loc, "/tf//") || strings.Contains(loc, `\`)) {
+			t.Errorf("GET %s: %d to %q, which can leave the base path", p, r.StatusCode, loc)
+		}
 	}
 }

@@ -38,7 +38,7 @@ type ShellData struct {
 	Status StatusBar
 
 	// Features switch menu entries on; a missing service has no page.
-	Transactions, Firmware, Policy, Discovery, SysConfig, Snapshots, Backups bool
+	Transactions, Firmware, Policy, Templates, Discovery, SysConfig, Snapshots, Backups bool
 
 	// Simple is Simple mode (#1051): the views leave out what an everyday user does not need (Policy, TasmoFleet
 	// backup, Audit log). It only hides: it is no permission, and a page left out of the menu still opens by its

@@ -284,7 +284,7 @@ func (h *handler) policyData(r *http.Request, v view, o policyOpts) (policyView,
 	p.Head.Show = p.HasRules || p.Head.HasVersions
 	p.Head.Counts = true
 	p.Head.EmptyNew = !p.HasRules && editable
-	p.Head.Tabs = h.policyTabs(v.Base, "rules", len(st.Specs), p.Head.Fleet.Deviating, 0)
+	p.Head.Tabs = h.policyTabs(v.Base, "rules", len(st.Specs), p.Head.Fleet.Deviating)
 	if repErr == nil {
 		p.Alert = requiredAlert(rep, st.Specs)
 	}

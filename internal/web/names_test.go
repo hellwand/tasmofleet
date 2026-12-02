@@ -246,7 +246,7 @@ func TestUseAsReferenceNamesTheDevice(t *testing.T) {
 		f.ov.Groups[0].Devices[i].Plan = nil
 	}
 	e := gtEnv(t, f)
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	for _, name := range []string{"tv-plug", "router-plug", "balcony-plug"} {
 		if !strings.Contains(body, `>Use as model layout<span class="sr-only"> `+name+`</span></a>`) {
 			t.Errorf("Use as model layout for %s lacks its hidden device name", name)
@@ -309,7 +309,7 @@ func TestSignInFieldsAndRememberDefault(t *testing.T) {
 // summary says which device it belongs to.
 func TestPinTableSummaryNamesItsDevice(t *testing.T) {
 	e := gtEnv(t, gtFixture())
-	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/templates", "admin", nil)
 	if !strings.Contains(body, `<span class="sr-only"> (balcony-plug)</span></summary>`) {
 		t.Error("the pin table of balcony-plug does not name its device")
 	}

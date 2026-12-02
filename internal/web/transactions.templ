@@ -228,7 +228,7 @@ templ txnBody(p txnPage) {
 			if (p.Template || p.Policy) && p.HideFullLinks {
 				@ui.Button(ui.Btn{Label: "Back to activity", Kind: "primary", Href: p.Base + "/transactions"})
 			} else if p.Template {
-				@ui.Button(ui.Btn{Label: "Back to policy", Kind: "primary", Href: p.Base + policyTemplatesPath})
+				@ui.Button(ui.Btn{Label: "Back to GPIO templates", Kind: "primary", Href: p.Base + templatesPath})
 			} else if p.Policy {
 				@ui.Button(ui.Btn{Label: "Back to policy", Kind: "primary", Href: p.Base + "/policy"})
 			}

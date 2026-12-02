@@ -30,7 +30,7 @@ func render(t *testing.T, d ShellData) string {
 func admin() ShellData {
 	return ShellData{
 		Title: "Devices", Nav: "devices", CSRF: "tok", UserName: "ada", UserMethod: "local", RoleName: "admin", IsAdmin: true,
-		Transactions: true, Firmware: true, Policy: true, Discovery: true, SysConfig: true, Snapshots: true, Backups: true,
+		Transactions: true, Firmware: true, Policy: true, Templates: true, Discovery: true, SysConfig: true, Snapshots: true, Backups: true,
 	}
 }
 
@@ -100,12 +100,12 @@ func labels(gs []NavGroupData) string {
 // refuse on their own. The groups and pages are the prototype's (design v2 SUB table) without the entries #1106
 // moved to a button (Add devices) or to About (the style guide).
 func TestMenuFollowsRoleAndFeatures(t *testing.T) {
-	if got, want := labels(admin().Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"; got != want {
+	if got, want := labels(admin().Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"; got != want {
 		t.Errorf("admin menu\n got %s\nwant %s", got, want)
 	}
 	op := admin()
 	op.IsAdmin, op.RoleName = false, "operator"
-	if got, want := labels(op.Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;]Updates[Activity;Firmware;]"; got != want {
+	if got, want := labels(op.Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;]Updates[Activity;Firmware;]"; got != want {
 		t.Errorf("operator menu\n got %s\nwant %s", got, want)
 	}
 	bare := ShellData{Title: "x", Nav: "dashboard", UserName: "o", UserMethod: "header", RoleName: "admin", IsAdmin: true}
