@@ -745,6 +745,20 @@ same ring until the page arrives.
   address works, with the same rights), and no permission, CSRF check, lock, guard or masking reads the mode. Only view
   builders read it (`simplemode_source_test.go` lists them); `TestSimpleModeKeepsEveryGuard` compares the safety gates
   in both modes. A hidden settings tab is still offered while it is open or holds a refused setting.
+- **Make compliant** (#1139, #1239). The trigger "Make compliant…" opens the plan page, whose confirming button repeats
+  the verb: "Make compliant" (never a count of commands; the subtitle says "TasmoFleet changes these settings on N
+  devices now. Devices where it doesn't know the right value are skipped."). Every row, Required or Advisory, has a muted
+  second line (`p.pol-fix-help`) built from the one help source of the rule editor: our own description
+  (`tasmotacmd.Describe`) and the "Tasmota docs" link (`tasmotacmd.DocsURL`); no description shows the link only, neither
+  shows no line. An Advisory row's help sits next to its label, never inside it, so a click on it does not tick the box
+  (the checkbox points at it with `aria-describedby`). The footer is one centred line: the hint first (it shows only
+  while the ticks differ from the drawn plan; below 45rem it takes its own line above the buttons), then Cancel, Update
+  plan and the primary Make compliant. The job page of a Make compliant run (only that one: update and template jobs keep
+  their look) says in a `role=status` line what it is doing ("Changing 2 devices · 1 done", "Finished · 2 of 2 devices
+  changed"; the counts strip below is then plain text, so one region announces the progress). While it runs nothing is
+  primary and "Cancel remaining" is a danger link; once it has finished "Back to policy" is primary. The page stays on
+  the Activity entry of the menu (#1000: a job lives where the trail points), not on Policy; in Simple mode the way back
+  is "Back to activity" as before.
 - **Theme.** `ui.Shell` renders `<html data-theme-auto>` unless the user chose Light or Dark (stored
   per user, D11). Dark tokens apply only under `:root[data-theme="dark"]` or, without JavaScript,
   under `prefers-color-scheme: dark` while `data-theme-auto` is present, so "Auto" follows the system

@@ -18,6 +18,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/policy"
 	"github.com/hellwand/tasmofleet/internal/settings"
 	"github.com/hellwand/tasmofleet/internal/store"
+	"github.com/hellwand/tasmofleet/internal/tasmotacmd"
 	"github.com/hellwand/tasmofleet/internal/transport"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
@@ -48,8 +49,33 @@ func fixNote(c fixCmd) ui.Stamped {
 	return n
 }
 
+// cmdHelp is the muted second line under a deviation (#1239): our own description of the command
+// and the link to its Tasmota docs entry. Either part may be missing; both missing shows nothing.
+type cmdHelp struct{ Desc, DocsURL string }
+
+// cmdHelpOf is the help of a rule's command (not of the line sent: the name is its first field).
+func cmdHelpOf(command string) cmdHelp {
+	h := cmdHelp{Desc: tasmotacmd.Describe(command)}
+	h.DocsURL, _ = tasmotacmd.DocsURL(command)
+	return h
+}
+
+func (h cmdHelp) empty() bool { return h.Desc == "" && h.DocsURL == "" }
+
+// fixHelpID is the element id of an Advisory row's help line, which its checkbox points at. The
+// pair holds a rule id the admin typed or the app generated, so only id-safe characters stay.
+func fixHelpID(pair string) string {
+	return "fix-help-" + strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, pair)
+}
+
 type fixCmd struct {
 	Label, Text, Have, Want string
+	Help                    cmdHelp
 	Note                    ui.Stamped // where the value came from: "checked 5m ago (live)", "from backup of 1 Oct 2026"
 	// Advisory: the command comes from an Advisory rule that was picked by hand.
 	Advisory bool
@@ -64,6 +90,7 @@ type fixOption struct {
 	Name       string
 	Have, Want string
 	Picked     bool
+	Help       cmdHelp
 }
 
 type fixRow struct {
@@ -247,7 +274,7 @@ func (h *handler) fixRows(ctx context.Context, rep PolicyReport, sel fixSel) []f
 		}
 		if !sel.ByPick && advisory(f) && !f.Unknown && f.Rule.ID != "" && live(f.DeviceID, strings.ToLower(f.Rule.Command)) {
 			options[f.DeviceID] = append(options[f.DeviceID], fixOption{
-				Pair: pair.String(), Name: ruleTitle(f.Rule), Have: f.Have, Want: f.Rule.Want, Picked: sel.Picks[pair],
+				Pair: pair.String(), Name: ruleTitle(f.Rule), Have: f.Have, Want: f.Rule.Want, Picked: sel.Picks[pair], Help: cmdHelpOf(f.Rule.Command),
 			})
 		}
 	}
@@ -272,7 +299,7 @@ func (h *handler) fixRows(ctx context.Context, rep PolicyReport, sel fixSel) []f
 				p.Skipped = append(p.Skipped, policy.FixSkip{Command: c.Command, Reason: "reached over MQTT only (use the console)"})
 				continue
 			}
-			cmd := fixCmd{Label: settings.Label(c.Command), Text: c.Text, Have: c.Have, Want: c.Want, Advisory: hint[d.ID][strings.ToLower(c.Command)]}
+			cmd := fixCmd{Label: settings.Label(c.Command), Text: c.Text, Have: c.Have, Want: c.Want, Help: cmdHelpOf(c.Command), Advisory: hint[d.ID][strings.ToLower(c.Command)]}
 			if src, ok := rep.Provenance[d.ID][strings.ToLower(c.Command)]; ok {
 				cmd.Note = sourceNote(src, now)
 			}
@@ -524,5 +551,5 @@ func (p fixPage) subtitle() string {
 		}
 		return "Nothing to run: no device on this page can be changed now; each card says why."
 	}
-	return "Nothing has been changed on any device yet. These are the exact commands, sent to each device in one batch and saved to the device once, at the end. Required deviations are included. An Advisory deviation is included only when you tick it."
+	return "TasmoFleet changes these settings on " + plural(p.Ready, "device") + " now. Devices where it doesn't know the right value are skipped."
 }

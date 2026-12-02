@@ -1257,6 +1257,7 @@ func (h *handler) txnPageData(w http.ResponseWriter, r *http.Request) (txnPage, 
 		}
 		p.Title = "Make compliant"
 		p.Sub = "started from Policy by " + who + " · " + plural(b.Total, "device") + " · " + plural(changes, "change")
+		p.Status = policyStatus(b.Active, b.Total, b.Done, b.Failed+b.Canceled)
 	case first.IsUpdate():
 		par := first.BatchParallel
 		if par == 0 {

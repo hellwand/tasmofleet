@@ -132,7 +132,7 @@ test("Make compliant over MQTT", { tag: "@core" }, async ({ page }) => {
     await page.getByRole("button", { name: /^Make compliant…/ }).click();
     // The devices take the DeviceName they report after a while, so the plan is not matched by name.
     await expect(page.locator(".pol-fix-cmd .mono").first()).toHaveText("PowerOnState 2");
-    await page.getByRole("button", { name: /^Run \d+ changes?$/ }).click();
+    await page.getByRole("button", { name: "Make compliant", exact: true }).click();
     await expect(page).toHaveURL(/\/transactions\/\d+/);
     await expect(page.locator(".upd-dev").getByText("Verified", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   }).toPass({ timeout: 240_000, intervals: [5_000] });

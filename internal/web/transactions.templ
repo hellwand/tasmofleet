@@ -161,6 +161,9 @@ templ txnBody(p txnPage) {
 			} else {
 				<p class="pghead-sub"><span class="mono" data-visual-mask>{ p.ID }</span> · { p.Sub }</p>
 			}
+			if p.Policy {
+				<p class="pghead-sub" role="status">{ p.Status }</p>
+			}
 			if p.RetryOf != 0 || len(p.RetriedBy) > 0 {
 				<p class="pghead-sub upd-links">
 					if p.RetryOf != 0 {
@@ -199,7 +202,7 @@ templ txnBody(p txnPage) {
 				>Cancel</a>
 			} else if p.Active {
 				<a
-					class="btn"
+					class={ "btn", templ.KV("btn-danger-link", p.Policy) }
 					href={ templ.SafeURL(p.Base + "/transactions/" + bid(p.Batch) + "/cancel") }
 					data-dialog="dlg-txn"
 					{ cancelRemainingWords(p.ID, p.CancelText).attrs(p.Base + "/transactions/" + bid(p.Batch) + "/cancel")... }
@@ -230,7 +233,8 @@ templ txnBody(p txnPage) {
 			} else if p.Template {
 				@ui.Button(ui.Btn{Label: "Back to policy", Kind: "primary", Href: p.Base + policyTemplatesPath})
 			} else if p.Policy {
-				@ui.Button(ui.Btn{Label: "Back to policy", Kind: "primary", Href: p.Base + "/policy"})
+				// While it runs nothing is primary: the way out of a running job is not the next step (#1139).
+				@ui.Button(ui.Btn{Label: "Back to policy", Kind: policyBackKind(p.Active), Href: p.Base + "/policy"})
 			}
 		</div>
 		if p.RetryN > 0 && p.Active {
@@ -248,7 +252,7 @@ templ txnBody(p txnPage) {
 	if !p.Waiting || p.Failed > 0 {
 		@ui.CardOf(ui.CardData{ID: "batch-summary", Class: "upd-prog", Aria: "Progress"}) {
 			@ui.SegBar(p.Bar)
-			<div class="upd-counts" role="status">
+			<div class="upd-counts" if !p.Policy { role="status" }>
 				if p.NeverRan && p.Sched != nil && p.Sched.Kind == "notstarted" {
 					<span><b>{ strconv.Itoa(p.Total) }</b> not started</span>
 				} else if p.NeverRan {

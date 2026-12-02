@@ -130,3 +130,27 @@ func TestDescribeSetOption19SaysZeroIsWhatTheTasmotaIntegrationNeeds(t *testing.
 		t.Errorf("Describe(SetOption19) = %q still calls the integration classic", d)
 	}
 }
+
+// Why (#1239): the Make compliant page shows this line next to a deviation so the admin does not
+// have to leave the page to decide whether to tick it. SetOption128 and SetOption56 are the
+// options people meet there; without a line of their own they fell back to "chosen by index",
+// which says nothing about what the option does.
+func TestDescribeCommonSetOptionsHaveTheirOwnLine(t *testing.T) {
+	generic := Describe("SetOption")
+	for cmd, keyword := range map[string]string{
+		"SetOption1":   "multi-press",
+		"SetOption55":  "mDNS",
+		"SetOption56":  "strongest signal",
+		"SetOption57":  "Rescan",
+		"SetOption103": "TLS",
+		"SetOption128": "Referer",
+	} {
+		d := Describe(cmd)
+		if d == "" || d == generic {
+			t.Errorf("Describe(%s) = %q, want a line of its own", cmd, d)
+		}
+		if !strings.Contains(d, keyword) {
+			t.Errorf("Describe(%s) = %q, want it to mention %q", cmd, d, keyword)
+		}
+	}
+}

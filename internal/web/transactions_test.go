@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,59 @@ func TestMakeCompliantTransactionShowsTheChanges(t *testing.T) {
 	}
 	if strings.Contains(body, "Log · ") {
 		t.Errorf("a policy transaction has no firmware log panel")
+	}
+}
+
+// Why (#1139): while a Make compliant job runs, the page's only way out that matters is the one that
+// stops it, and that is a destructive one; "Back to policy" as the primary button invited leaving the
+// work and "Cancel remaining" sat beside it at the same weight. Running: no primary button, Cancel
+// remaining is a quiet danger link, a status line says what is going on in words. Finished: Back to
+// policy is the next step and becomes primary. An update batch keeps its plain Cancel remaining.
+func TestRunningPolicyJobHasNoPrimaryAction(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	now := time.Now()
+	policyJobs := func(second model.JobState) []model.Job {
+		return []model.Job{
+			{ID: 1, BatchID: 7, DeviceID: 1, Kind: model.KindPolicy, Commands: "TelePeriod 300", State: model.JobSucceeded, CreatedBy: "adam", CreatedAt: now},
+			{ID: 2, BatchID: 7, DeviceID: 2, Kind: model.KindPolicy, Commands: "TelePeriod 300", State: second, CreatedBy: "adam", CreatedAt: now},
+		}
+	}
+	status := regexp.MustCompile(`<p class="pghead-sub" role="status">([^<]*)</p>`)
+
+	j.jobs = policyJobs(model.JobApplying)
+	_, body := e.do(t, "GET", "/transactions/7", "admin", nil)
+	acts := sliceBetween(body, `<div class="pghead-acts">`, `</div>`)
+	if strings.Contains(acts, "btn-primary") {
+		t.Errorf("a running job has no primary button: %s", acts)
+	}
+	if !strings.Contains(acts, `class="btn btn-danger-link"`) || !strings.Contains(acts, ">Cancel remaining<") {
+		t.Errorf("Cancel remaining is a danger link while the job runs: %s", acts)
+	}
+	if !strings.Contains(acts, ">Back to policy<") {
+		t.Errorf("the way back stays: %s", acts)
+	}
+	if m := status.FindStringSubmatch(body); m == nil || m[1] != "Changing 2 devices · 1 done" {
+		t.Errorf("the running status line, got %v", m)
+	}
+	if txn := between(body, `<div id="txn"`, "</main>"); strings.Count(txn, `role="status"`) != 1 || !strings.Contains(txn, `<div class="upd-counts">`) {
+		t.Errorf("one live region in the job, not two that announce the same progress: the counts below it are plain text")
+	}
+
+	j.jobs = policyJobs(model.JobSucceeded)
+	_, body = e.do(t, "GET", "/transactions/7", "admin", nil)
+	acts = sliceBetween(body, `<div class="pghead-acts">`, `</div>`)
+	if !regexp.MustCompile(`class="btn btn-primary"[^>]*href="/tf/policy"[^>]*>Back to policy<|href="/tf/policy"[^>]*class="btn btn-primary"[^>]*>Back to policy<`).MatchString(acts) || strings.Contains(acts, "Cancel remaining") {
+		t.Errorf("a finished job leads back to the policy with the primary button: %s", acts)
+	}
+	if m := status.FindStringSubmatch(body); m == nil || m[1] != "Finished · 2 of 2 devices changed" {
+		t.Errorf("the finished status line, got %v", m)
+	}
+
+	// an update batch keeps its look: a plain Cancel remaining, no policy status line
+	j.jobs = []model.Job{{ID: 3, BatchID: 8, DeviceID: 1, State: model.JobQueued, TargetRelease: "16.1.0", CreatedAt: now}}
+	_, body = e.do(t, "GET", "/transactions/8", "admin", nil)
+	if strings.Contains(body, "btn-danger-link") || status.MatchString(body) || !strings.Contains(body, `<div class="upd-counts" role="status">`) || !strings.Contains(sliceBetween(body, `<div class="pghead-acts">`, `</div>`), `class="btn"`) {
+		t.Errorf("an update batch is unchanged: %s", sliceBetween(body, `<div class="pghead-acts">`, `</div>`))
 	}
 }
 

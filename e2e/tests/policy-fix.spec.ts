@@ -17,7 +17,10 @@ test.beforeAll(async () => {
       TASMOFLEET_TRUSTED_PROXIES: "127.0.0.1/32",
       TASMOFLEET_OPERATOR_GROUPS: "ops",
       TASMOFLEET_ADMIN_GROUPS: "adm",
-      TASMOFLEET_POLICY_RULES: JSON.stringify([{ command: "PowerOnState", want: "2", note: "e2e target" }]),
+      TASMOFLEET_POLICY_RULES: JSON.stringify([
+        { command: "PowerOnState", want: "2", note: "e2e target" },
+        { name: "LED hint", command: "LedState", want: "3", severity: "info" },
+      ]),
     },
   });
   expect(app.cli(["import", "tasmoadmin", writeTasmoAdminDir(env.devices)])).toContain("created: lamp-1m");
@@ -40,10 +43,53 @@ test("make compliant without JavaScript: the plan is a page", async ({ browser }
   await page.goto(app.url + "/policy/deviations");
   await page.getByRole("button", { name: /^Make compliant…/ }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Make \d+ devices? compliant$/);
-  await expect(page.getByText("saved to the device once")).toBeVisible();
+  await expect(page.getByText(/^TasmoFleet changes these settings on \d+ devices? now\./)).toBeVisible();
   await expect(page.locator(".pol-fix-cmd .mono").first()).toHaveText(/^PowerOnState 2$/);
-  await expect(page.getByRole("button", { name: /^Run \d+ changes?$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Make compliant", exact: true })).toBeVisible();
   await ctx.close();
+});
+
+// Why (#1239): the admin decides on the plan page whether to tick a hint, so each row says what the setting does
+// and links the Tasmota docs; the help is no part of the label (a click on it must not tick the box). The footer
+// is one centred line at 1280 px (hint, Cancel, Update plan, Make compliant) and the hint sits above the buttons at 375.
+test("the plan explains each setting; the footer lines up; a click on the help leaves the box alone", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(app.url + "/policy");
+  await page.getByRole("button", { name: "Run now" }).click();
+  await expect(page.locator(".banner", { hasText: "deviate from a required rule" })).toBeVisible({ timeout: 60_000 });
+  await page.goto(app.url + "/policy/deviations?q=plug-4m-http");
+  await page.getByRole("link", { name: "Device →" }).first().click();
+  await page.getByRole("button", { name: "Make compliant…" }).click();
+
+  const card = page.locator(".pol-fix-card", { hasText: "plug-4m-http" });
+  await expect(card.locator(".pol-fix-cmd .mono")).toHaveText(["PowerOnState 2"]);
+  const required = card.locator(".pol-fix-help").first();
+  await expect(required).toContainText("What the relay does after the device gets power");
+  await expect(required.getByRole("link", { name: "Tasmota docs" })).toHaveAttribute("href", /Commands\/#poweronstate$/);
+
+  const hint = page.getByRole("checkbox", { name: /LED hint/ });
+  const help = card.locator(".pol-fix-opt .pol-fix-help");
+  await expect(help).toContainText("What the status LED shows");
+  await expect(hint).toHaveAccessibleDescription(/What the status LED shows/);
+  await help.click({ position: { x: 2, y: 2 } });
+  await expect(hint).not.toBeChecked();
+
+  // the footer: tick the hint so that the stale-plan hint shows, then compare the four items
+  await hint.check();
+  const items = [page.locator("[data-plan-stale]"), page.getByRole("link", { name: "Cancel" }), page.getByRole("button", { name: "Update plan" }), page.getByRole("button", { name: "Make compliant", exact: true })];
+  await expect(items[0]).toBeVisible();
+  const at = async () => Promise.all(items.map(async (i) => (await i.boundingBox())!));
+  let b = await at();
+  const mid = (x: { y: number; height: number }) => x.y + x.height / 2;
+  for (const x of b.slice(1)) expect(Math.abs(mid(x) - mid(b[0]))).toBeLessThanOrEqual(1);
+  expect(b[0].x).toBeLessThan(b[1].x);
+  expect(b[1].x).toBeLessThan(b[2].x);
+  expect(b[2].x).toBeLessThan(b[3].x);
+  await page.setViewportSize({ width: 375, height: 800 });
+  b = await at();
+  expect(b[0].y + b[0].height).toBeLessThanOrEqual(b[1].y + 1); // the hint wraps above the buttons
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("make compliant: operators see no action, admins review the plan, run it and end compliant", { tag: "@core" }, async ({ page }) => {
@@ -73,7 +119,7 @@ test("make compliant: operators see no action, admins review the plan, run it an
   await page.getByRole("button", { name: /^Make compliant…/ }).click();
   await expect(page.locator(".pol-fix-card", { hasText: "plug-4m-http" })).toContainText("PowerOnState 2");
   await expect(page.locator(".pol-fix-foot input[type=checkbox]")).toHaveCount(0); // the plan plus Run, no confirmation tick
-  await page.getByRole("button", { name: /^Run \d+ changes?$/ }).click();
+  await page.getByRole("button", { name: "Make compliant", exact: true }).click();
 
   await expect(page).toHaveURL(/\/transactions\/\d+/);
   await expect(page.getByRole("heading", { name: "Make compliant", level: 1 })).toBeVisible();

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/ota"
 	"github.com/hellwand/tasmofleet/internal/policy"
 	"github.com/hellwand/tasmofleet/internal/store"
+	"github.com/hellwand/tasmofleet/internal/tasmotacmd"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
@@ -107,7 +109,7 @@ func TestPolicyFixPreviewShowsExactCommandsOnlyForKnownLiveDeviations(t *testing
 	fix := &fakeFix{}
 	e := fixEnv(t, fix, nil)
 	body := previewFor(t, e, url.Values{"all": {"1"}})
-	for _, want := range []string{cmdHTML("PowerOnState 0"), cmdHTML("SetOption0 0"), "kitchen", "cellar", "saved to the device once", "Run 3 changes"} {
+	for _, want := range []string{cmdHTML("PowerOnState 0"), cmdHTML("SetOption0 0"), "kitchen", "cellar", "TasmoFleet changes these settings on 2 devices now."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in %s", want, body)
 		}
@@ -163,7 +165,7 @@ func TestPolicyFixLeavesDevicesWithAnActiveJobOut(t *testing.T) {
 	fix := &fakeFix{}
 	e := fixEnv(t, fix, &activeOn{device: 1})
 	body := previewFor(t, e, url.Values{"all": {"1"}})
-	if !strings.Contains(body, "Another job is running on this device (TX-0003)") || !strings.Contains(body, "Run 1 change<") {
+	if !strings.Contains(body, "Another job is running on this device (TX-0003)") || !strings.Contains(body, "on 1 device now.") {
 		t.Fatalf("preview %s", body)
 	}
 	m := digestRe.FindStringSubmatch(body)
@@ -510,10 +512,10 @@ func TestPolicyFixNamesTheOneDeviceAndSaysNothingToRunYet(t *testing.T) {
 	if !strings.Contains(body, "Nothing to run yet: tick an Advisory deviation and choose Update plan") {
 		t.Errorf("the subtitle says there is nothing to run yet:\n%s", body)
 	}
-	if strings.Contains(body, "These are the exact commands") {
+	if strings.Contains(body, "TasmoFleet changes these settings") {
 		t.Error("the subtitle must not describe commands that are not there")
 	}
-	if strings.Contains(body, "data-plan-run") || strings.Contains(body, "Run 0 change") {
+	if strings.Contains(body, "data-plan-run") || strings.Contains(body, "Make compliant</button>") {
 		t.Error("there is nothing to run: no Run button")
 	}
 }
@@ -527,8 +529,8 @@ func TestPolicyFixTitleCountsTheSelectedDevices(t *testing.T) {
 	if m := h1Re.FindStringSubmatch(body); m == nil || m[1] != "Make 2 devices compliant" {
 		t.Errorf("two selected devices, got %v", m)
 	}
-	if !strings.Contains(body, "Run 2 changes") {
-		t.Errorf("kitchen's two commands still run:\n%s", body)
+	if !strings.Contains(body, "on 1 device now.") {
+		t.Errorf("only kitchen runs, attic is read from a backup:\n%s", body)
 	}
 }
 
@@ -554,7 +556,7 @@ func TestPolicyFixAdvisoryHintIsNotABlock(t *testing.T) {
 		t.Errorf("a running job is the reason, got %v:\n%s", m, body)
 	}
 
-	if strings.Contains(body, "tick an Advisory deviation") || strings.Contains(body, "These are the exact commands") {
+	if strings.Contains(body, "tick an Advisory deviation") || strings.Contains(body, "TasmoFleet changes these settings") {
 		t.Errorf("a busy device gets no plan from a tick and no commands to describe:\n%s", body)
 	}
 
@@ -598,7 +600,7 @@ func TestPolicyFixSubtitleOnlyPromisesWhatTheCardsCanDo(t *testing.T) {
 		if !strings.Contains(body, neutral) {
 			t.Errorf("%s: the neutral subtitle is missing:\n%s", name, body)
 		}
-		if strings.Contains(body, "These are the exact commands") || strings.Contains(body, "tick an Advisory deviation and choose") {
+		if strings.Contains(body, "TasmoFleet changes these settings") || strings.Contains(body, "tick an Advisory deviation and choose") {
 			t.Errorf("%s: the subtitle describes commands or a tick that cannot help", name)
 		}
 	}
@@ -673,5 +675,104 @@ func TestPolicyFixNoteReadsAsOneSentence(t *testing.T) {
 	}
 	if got := fixNote(fixCmd{Label: "Power on state", Have: "2"}); got.Lead != "Power on state: has 2" || !got.IsZero() {
 		t.Errorf("a command with no source note says only what it has: %+v", got)
+	}
+}
+
+// Why (#1139): the confirming button repeats the trigger's verb (design-system.md, usage rules).
+// The trigger is "Make compliant…", and "Run 3 changes" counted commands while the title counts
+// devices; the subtitle now says in plain words what happens to how many devices, and Make
+// compliant is the one primary button of the page.
+func TestPolicyFixConfirmRepeatsTheTriggerVerb(t *testing.T) {
+	body := previewFor(t, fixEnv(t, &fakeFix{}, nil), url.Values{"all": {"1"}})
+	submit := regexp.MustCompile(`<button[^>]*data-plan-run[^>]*>\s*Make compliant\s*</button>`)
+	if !submit.MatchString(body) {
+		t.Errorf("the confirming button reads Make compliant:\n%s", body)
+	}
+	if strings.Contains(body, "Run 3 change") || strings.Contains(body, ">Run ") {
+		t.Error("the button no longer counts commands")
+	}
+	if !strings.Contains(body, "TasmoFleet changes these settings on 2 devices now. Devices where it doesn&#39;t know the right value are skipped.") {
+		t.Errorf("the subtitle says in plain words what happens:\n%s", body)
+	}
+	for _, jargon := range []string{"exact commands", "one batch", "saved to the device once"} {
+		if strings.Contains(body, jargon) {
+			t.Errorf("the subtitle still talks about %q", jargon)
+		}
+	}
+}
+
+// helpFixReport is fixReport with kitchen's second rule (r2) an Advisory SetOption128 (has 1,
+// wants 0) read live, plus an Advisory Bh1750Resolution (a docs entry, no description of ours)
+// and an Advisory command that has neither (r4, r5).
+func helpFixReport() PolicyReport {
+	rep := fixReport()
+	adv := func(id, cmd, want string) policy.Rule {
+		return policy.Rule{ID: id, Command: cmd, Want: want, Severity: policy.SeverityInfo}
+	}
+	r2, r4, r5 := adv("r2", "SetOption128", "0"), adv("r4", "Bh1750Resolution", "1"), adv("r5", "NoSuchCommandAnywhere", "1")
+	live := ValueSource{Kind: "live", At: time.Now().Add(-2 * time.Minute)}
+	for i, f := range rep.Findings {
+		if f.Rule.ID == "r2" {
+			rep.Findings[i].Rule, rep.Findings[i].Severity, rep.Findings[i].Have = r2, policy.SeverityInfo, "1"
+		}
+	}
+	rep.Rules = append(rep.Rules, r4, r5)
+	rep.Findings = append(rep.Findings,
+		policy.Finding{DeviceID: 1, Rule: r4, Have: "0", Severity: policy.SeverityInfo},
+		policy.Finding{DeviceID: 1, Rule: r5, Have: "0", Severity: policy.SeverityInfo})
+	rep.Provenance[1] = map[string]ValueSource{"poweronstate": live, "setoption128": live, "bh1750resolution": live, "nosuchcommandanywhere": live}
+	return rep
+}
+
+// Why (#1239): the admin decides whether to tick a deviation, so the page says what the option does
+// (our own line from tasmotacmd.Describe) and links the Tasmota docs, without a second tour of the
+// docs. The help sits outside the <label>: a click on the text or the link must not toggle the
+// box. A command without a line of ours shows the link only; one with neither shows nothing, no
+// empty placeholder.
+func TestPolicyFixRowExplainsTheSettingOutsideTheLabel(t *testing.T) {
+	e := setupWith(t, func(d *Deps) { d.Policy = &fakePolicy{rep: helpFixReport()}; d.PolicyFix = &fakeFix{} })
+	body := previewFor(t, e, url.Values{"only": {"1"}})
+
+	desc128 := html.EscapeString(tasmotacmd.Describe("SetOption128"))
+	descOnState := html.EscapeString(tasmotacmd.Describe("PowerOnState"))
+	if desc128 == "" || descOnState == "" {
+		t.Fatal("the tasmotacmd descriptions this test relies on are gone")
+	}
+	labels := regexp.MustCompile(`(?s)<label class="pol-pickc">.*?</label>`).FindAllString(body, -1)
+	if len(labels) != 3 {
+		t.Fatalf("three Advisory rows, got %d labels:\n%s", len(labels), body)
+	}
+	for _, l := range labels {
+		if strings.Contains(l, "Tasmota docs") || strings.Contains(l, desc128) || strings.Contains(l, "pol-fix-help") {
+			t.Errorf("help inside the label would tick the box on a click: %s", l)
+		}
+	}
+	help := regexp.MustCompile(`(?s)</label>\s*<p class="pol-fix-help" id="([^"]+)">(.*?)</p>`).FindAllStringSubmatch(body, -1)
+	if len(help) != 2 {
+		t.Fatalf("help after the SetOption128 and Bh1750Resolution rows only (not the unknown command), got %d:\n%s", len(help), body)
+	}
+	if !strings.Contains(help[0][2], desc128) || !strings.Contains(help[0][2], `href="https://tasmota.github.io/docs/Commands/#setoption128"`) {
+		t.Errorf("SetOption128: description and docs link, got %s", help[0][2])
+	}
+	if strings.Contains(help[1][2], "Referer") || !strings.Contains(help[1][2], `#bh1750resolution"`) || !strings.Contains(help[1][2], "Tasmota docs") {
+		t.Errorf("a command without a description of ours shows the link only, got %s", help[1][2])
+	}
+	if strings.Contains(body, "pol-fix-help\"></p>") || strings.Contains(body, "#nosuchcommandanywhere") {
+		t.Error("no placeholder and no guessed link for a command with neither")
+	}
+	// the checkbox points at its help, and the id exists on the page
+	if !strings.Contains(body, `aria-describedby="`+help[0][1]+`"`) {
+		t.Errorf("the checkbox is described by its help %q", help[0][1])
+	}
+	if strings.Count(body, `aria-describedby=`) != 2 {
+		t.Error("only the two rows with help point at a help line")
+	}
+
+	// a Required row has the same second line, after its command
+	if !strings.Contains(body, descOnState) || !strings.Contains(body, `href="https://tasmota.github.io/docs/Commands/#poweronstate"`) {
+		t.Errorf("the Required PowerOnState row explains itself:\n%s", body)
+	}
+	if !strings.Contains(body, `target="_blank" rel="noopener"`) {
+		t.Error("the docs link opens in a new tab without an opener")
 	}
 }

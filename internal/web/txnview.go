@@ -269,6 +269,7 @@ type txnPage struct {
 	Base, CSRF, LiveURL string
 	Batch               model.BatchID
 	ID, Title, Sub      string
+	Status              string // a Make compliant job's line under the title (role=status): what it is doing, in words
 	State               string
 	StateTone           ui.Tone
 	Policy              bool
@@ -302,6 +303,25 @@ type txnPage struct {
 	// HideFullLinks: Simple mode (#1051) hides Policy, so a policy or template transaction's page leaves out "Check
 	// again…" and "Back to policy" (both lead into Policy) and offers "Back to activity" instead.
 	HideFullLinks bool
+}
+
+// policyStatus is the line under a Make compliant job's title (#1139): what it is doing, in words. Running,
+// "done" counts the devices whose job has ended, whatever the end (the counts below say how it went); finished,
+// the number is the devices that were changed.
+func policyStatus(active bool, total, changed, ended int) string {
+	if active {
+		return "Changing " + plural(total, "device") + " · " + strconv.Itoa(changed+ended) + " done"
+	}
+	return "Finished · " + strconv.Itoa(changed) + " of " + plural(total, "device") + " changed"
+}
+
+// policyBackKind is the kind of "Back to policy" on a Make compliant job's page: primary only once the job
+// has finished; while it runs the primary slot stays empty, so nothing invites leaving the work or stopping it.
+func policyBackKind(active bool) string {
+	if active {
+		return ""
+	}
+	return "primary"
 }
 
 // txnRow is one device of a transaction; the row links to its log.

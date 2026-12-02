@@ -14698,11 +14698,33 @@ a.pol-tpl {
   font-size: var(--fs-small);
   color: var(--color-text-2);
 }
+.pol-fix-help {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--color-text-2);
+}
+.pol-fix-opt .pol-fix-help {
+  margin-bottom: var(--sp-6);
+  padding-left: var(--sp-24); /* under the label's text, not under its box */
+}
+/* The footer: the hint first (it is hidden until the ticks differ from the drawn plan), then
+   Cancel, Update plan and the primary Make compliant. Everything is centred on one line, the
+   hint takes the free space on the left; on a narrow screen the hint wraps above the buttons. */
 .pol-fix-foot {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--sp-8);
   margin-top: var(--sp-16);
+}
+.pol-fix-stale {
+  margin-right: auto; /* no display value here: [hidden] must keep hiding it */
+}
+@media (max-width: 44.99rem) {
+  .pol-fix-stale {
+    flex-basis: 100%;
+  }
 }
 .pol-fix-left {
   margin: 0;

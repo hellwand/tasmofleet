@@ -159,7 +159,7 @@ test("select one row: the preview lists only that command and the run fixes only
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Make plug-4m-http compliant"); // the one selected device is named (#1002)
   await expect(page.locator(".pol-fix-cmd .mono")).toHaveText(["PowerOnState 2"]);
   await shot(page, "preview");
-  await page.getByRole("button", { name: /^Run 1 change$/ }).click();
+  await page.getByRole("button", { name: "Make compliant", exact: true }).click();
   await expect(page).toHaveURL(/\/transactions\/\d+/);
   await expect(page.locator(".upd-dev", { hasText: "plug-4m-http" }).getByText("Verified", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
@@ -186,7 +186,7 @@ test("a device with an Advisory deviation only: named title, nothing to run yet,
   await expect(page.getByText("Nothing to run yet: tick an Advisory deviation and choose Update plan")).toBeVisible();
   await expect(page.getByText("No Required rule deviates. Tick an Advisory deviation below to include it.")).toBeVisible();
   await expect(page.locator(".pol-fix-cmd")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^Run / })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make compliant", exact: true })).toHaveCount(0);
   const update = page.getByRole("button", { name: "Update plan" });
   await expect(update).toBeDisabled();
   await shot(page, "advisory-only");
@@ -194,7 +194,7 @@ test("a device with an Advisory deviation only: named title, nothing to run yet,
   await expect(update).toBeEnabled();
   await update.click();
   await expect(page.locator(".pol-fix-cmd .mono")).toHaveText(["LedState 3"]);
-  await expect(page.getByRole("button", { name: /^Run 1 change$/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Make compliant", exact: true })).toBeEnabled();
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page).toHaveURL(deviceURL);
 });
@@ -208,7 +208,7 @@ test("an Advisory row ticked by hand is written; the device tile's preview offer
   await box(page, "plug-4m-http", "LED hint").check();
   await page.getByRole("button", { name: /Make compliant…/ }).click();
   await expect(page.locator(".pol-fix-cmd .mono")).toHaveText(["LedState 3"]);
-  await page.getByRole("button", { name: /^Run 1 change$/ }).click();
+  await page.getByRole("button", { name: "Make compliant", exact: true }).click();
   await expect(page.locator(".upd-dev", { hasText: "plug-4m-http" }).getByText("Verified", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
   // another device, through the device page tile: Required only, the hint is offered unticked
@@ -222,7 +222,7 @@ test("an Advisory row ticked by hand is written; the device tile's preview offer
   const hint = page.getByRole("checkbox", { name: /LED hint/ });
   await expect(hint).not.toBeChecked();
   const update = page.getByRole("button", { name: "Update plan" });
-  const run = page.getByRole("button", { name: /^Run 1 change$/ });
+  const run = page.getByRole("button", { name: "Make compliant", exact: true });
   await expect(update).toBeDisabled(); // the ticks match the drawn plan: nothing to update (#1002)
   await expect(run).toBeEnabled();
   await hint.check();

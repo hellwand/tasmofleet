@@ -120,7 +120,7 @@ test("a free command rule: refusals with the reason, then live read, preview and
   await page.goto(app.url + "/policy/deviations"); // the live read of the overview's Run now is kept
   await page.getByRole("button", { name: /^Make compliant…/ }).click();
   await expect(page.locator(".pol-fix-cmd .mono").filter({ hasText: "LedState 3" }).first()).toBeVisible();
-  await page.getByRole("button", { name: /^Run \d+ changes?$/ }).click();
+  await page.getByRole("button", { name: "Make compliant", exact: true }).click();
   await expect(page).toHaveURL(/\/transactions\/\d+/);
   // the device checked below: the first card to finish says nothing about its job (each read-back asks its identity, #947)
   await expect(page.locator(".upd-dev", { hasText: "plug-4m-http" }).getByText("Verified", { exact: true })).toBeVisible({ timeout: 60_000 });

@@ -126,10 +126,16 @@ templ commandHelp(cv commandView, oob bool) {
 				{ " " }
 			}
 			if cv.DocsURL != "" {
-				<a class="cmd-doc" href={ templ.SafeURL(cv.DocsURL) } target="_blank" rel="noopener">Tasmota docs<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M4 2h6v6M10 2L3 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg></a>
+				@docsLink(cv.DocsURL)
 			}
 		}
 	</p>
+}
+
+// docsLink is the "Tasmota docs" link of a command: the editor's help line and the Make compliant
+// rows show the same one.
+templ docsLink(url string) {
+	<a class="cmd-doc" href={ templ.SafeURL(url) } target="_blank" rel="noopener">Tasmota docs<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M4 2h6v6M10 2L3 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg></a>
 }
 
 // wantCheck is the warning under the value field; the preview swaps it as the value is typed.
@@ -432,6 +438,7 @@ templ fixPreviewPage(base, csrf string, p fixPage) {
 								</span>
 								<span class="pol-fix-note">@ui.StampedText(fixNote(c))</span>
 							</div>
+							@fixHelp(c.Help, "")
 						}
 						if row.CRWarn != "" && row.runs() {
 							<p class="pol-fix-skip" role="alert">{ row.CRWarn }</p>
@@ -449,7 +456,10 @@ templ fixPreviewPage(base, csrf string, p fixPage) {
 							<fieldset class="pol-fix-adv">
 								<legend>Advisory deviations <small>(a hint; included only when ticked, then choose Update plan)</small></legend>
 								for _, o := range row.Options {
-									<label class="pol-pickc"><input type="checkbox" form="fix-select" name="pick" value={ o.Pair } checked?={ o.Picked }/><span>{ o.Name }: has <span class="mono">{ o.Have }</span>, wants <span class="mono">{ o.Want }</span></span></label>
+									<div class="pol-fix-opt">
+										<label class="pol-pickc"><input type="checkbox" form="fix-select" name="pick" value={ o.Pair } checked?={ o.Picked } if !o.Help.empty() { aria-describedby={ fixHelpID(o.Pair) } }/><span>{ o.Name }: has <span class="mono">{ o.Have }</span>, wants <span class="mono">{ o.Want }</span></span></label>
+										@fixHelp(o.Help, fixHelpID(o.Pair))
+									</div>
 								}
 							</fieldset>
 						}
@@ -478,18 +488,37 @@ templ fixPreviewPage(base, csrf string, p fixPage) {
 				for _, f := range p.Fields {
 					<input type="hidden" name={ f.Key } value={ f.Value }/>
 				}
+				if hasFixOptions(p) {
+					<span class="pol-none pol-fix-stale" data-plan-stale hidden>Update plan to include ticked rows</span>
+				}
 				@ui.Button(ui.Btn{Label: "Cancel", Href: base + p.back()})
 				if hasFixOptions(p) {
-					<span class="pol-none" data-plan-stale hidden>Update plan to include ticked rows</span>
 					@ui.Button(ui.Btn{Label: "Update plan", Type: "submit", Form: "fix-select", Attrs: templ.Attributes{"data-plan-update": true}})
 				}
 				if len(p.IDs) > 0 {
-					@ui.Button(ui.Btn{Label: "Run " + plural(p.Commands, "change"), Kind: "primary", Type: "submit", Attrs: templ.Attributes{"data-plan-run": true}})
+					@ui.Button(ui.Btn{Label: "Make compliant", Kind: "primary", Type: "submit", Attrs: templ.Attributes{"data-plan-run": true}})
 				}
 			</form>
 		}
 	</div>
 	<script src={ base + "/static/" + asset("policy.js") } defer></script>
+}
+
+// fixHelp is the muted second line under a deviation of the plan: our description and the docs link.
+// It is never inside the row's label (a click on it must not tick the box). No description: the
+// link only; neither: no line. id names the line for aria-describedby ("" = none).
+templ fixHelp(h cmdHelp, id string) {
+	if !h.empty() {
+		<p class="pol-fix-help" if id != "" { id={ id } }>
+			if h.Desc != "" {
+				{ h.Desc }
+				{ " " }
+			}
+			if h.DocsURL != "" {
+				@docsLink(h.DocsURL)
+			}
+		</p>
+	}
 }
 
 // fixStartedPage answers Make compliant when the server left devices out; otherwise the answer
