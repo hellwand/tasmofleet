@@ -8626,12 +8626,11 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   gap: var(--card-gap);
   margin-bottom: var(--card-gap);
 }
-/* .devlive, .dev-pair and .pol-cards space their children with a gap: the card's own bottom margin (and the
+/* .devlive and .dev-pair space their children with a gap: the card's own bottom margin (and the
    pair's, inside .devlive) would add to it, so a gap container is one gap, not two (#1101) */
 .devlive > .devcard,
 .devlive > .dev-pair,
-.dev-pair > .devcard,
-.pol-cards > .devcard {
+.dev-pair > .devcard {
   margin-bottom: 0;
 }
 /* one row, equal width; a tile that does not apply is not built, so the row has no holes. Three
@@ -14255,11 +14254,22 @@ a.pol-tpl {
 .pol-tpl-name {
   font-weight: 600;
 }
-.pol-tpl-kv {
-  font: 400 var(--fs-meta) var(--font-mono);
+/* a card says what it does for the person (the benefit), then the command as smaller mono text (#1141) */
+.pol-tpl-benefit {
+  font-size: var(--fs-ui);
+  color: var(--color-text);
 }
-.pol-tpl-text {
-  font-size: var(--fs-meta);
+.pol-tpl-kv {
+  font: 400 var(--fs-small) var(--font-mono);
+  color: var(--color-text-2);
+}
+/* a template that is already a rule: muted with colour tokens (text opacity stays 1, #1071), still a link */
+.pol-tpl-done {
+  background: var(--color-surface-2);
+}
+.pol-tpl-done .pol-tpl-name,
+.pol-tpl-done .pol-tpl-benefit,
+.pol-tpl-done .pol-tpl-use {
   color: var(--color-text-2);
 }
 .pol-tpl-use {
@@ -14268,15 +14278,11 @@ a.pol-tpl {
   font: 500 var(--fs-ui) var(--font-sans);
   color: var(--color-accent-fg);
 }
-.pol-cards,
 .pol-list {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
-}
-.pol-cards {
-  gap: var(--card-gap);
 }
 /* the drag handle of an ordered row (ui.HandleMenu, #1138): a 32 px button (the 24 px minimum), the one drag source; touch-action: none
    keeps a touch on it from scrolling the page instead of dragging */
@@ -15345,9 +15351,6 @@ details.fold.ud-setpw > summary:hover {
   .pol-page .dev-pair:has(#rule-form) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .pol-page .dev-pair:has(.pol-cards) {
-    grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
-  }
   .devcard .pol-two {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
@@ -15365,17 +15368,26 @@ details.fold.ud-setpw > summary:hover {
 .devcard .pol-ed-foot .ufield {
   flex: 1 1 14rem;
 }
-.dev-pair .pol-tpls {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+/* New rule: the cards of every group keep one width (auto-fill, not auto-fit), so a group of two is not twice as wide as a group of four */
+[data-tpl-group] .pol-tpls {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
 }
-@media (max-width: 74.99rem) {
-  .dev-pair .pol-tpls {
+/* New rule: "Other ways to start" is a card that is only a fold: the summary is its title; its two forms sit side by
+   side from tablet width and stack on a phone */
+.pol-fold-card > details.fold {
+  margin: calc(-1 * var(--sp-4)) 0;
+  border-top: 0;
+}
+.pol-starts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-16);
+}
+@media (min-width: 45rem) {
+  .pol-starts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 44.99rem) {
-  .dev-pair .pol-tpls {
-    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-24);
+    align-items: start;
   }
 }
 

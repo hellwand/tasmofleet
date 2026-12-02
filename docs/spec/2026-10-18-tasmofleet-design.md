@@ -2317,7 +2317,11 @@ by every Run now, at most once a minute, instead of every five minutes. No new d
 the saved rule's name and marks its row (`?ok=saved&rule=<id>`). Duplicate (row menu) opens the editor with
 an unsaved copy (`/policy/rules/duplicate`); nothing is stored until Save rule, and the copy lands right
 below its source. "Copy from a device" (`/policy/rules/new/copy`) starts a draft from one device's value
-the same way. Saving checks the version the editor was opened on (409 when someone else saved first).
+the same way. The New rule page (#1141) leads with the templates, full width: a card says what the template does for the
+person (its Hint), then the command in smaller mono text; a template that is already a rule is muted, says "Already a rule"
+and stays a link. Any command ("Set up a rule for this command") and Copy from a device ("Copy a device's setting") sit
+in the closed fold "Other ways to start", none primary; the fold opens only when its response carries a refusal. The
+overview's empty state draws its template cards with the same component. Saving checks the version the editor was opened on (409 when someone else saved first).
 The compliance column of the table has a fixed width of 230 px (bar and numbers).
 On the rule page, the Source cell of a device that could not be judged names the reason (#1240): the firmware
 note, "chip family unknown", "not readable live", or, when none of those applies, "no backup yet" for a device with

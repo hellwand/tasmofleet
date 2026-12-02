@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -275,14 +277,17 @@ func TestRuleNewMarksTemplatesThatAreAlreadyRules(t *testing.T) {
 	e, mem := ruleEnvWith(t, defaultRP())
 	ruleSeed(t, e, mem, url.Values{"name": {"Local timezone"}, "command": {"Timezone"}, "want": {"99"}, "family": {}, "tag": {}, "tags_extra": {""}, "except": {}})
 	_, body := e.do(t, "GET", "/policy/rules/new", "admin", nil)
-	tz := body[strings.Index(body, "?template=timezone"):]
-	tz = tz[:strings.Index(tz, "</a>")]
+	tz := tplCardHTML(t, body, "timezone")
 	if !strings.Contains(tz, "Already a rule") {
 		t.Errorf("the timezone template is already a rule:\n%s", tz)
 	}
-	tp := body[strings.Index(body, "?template=telemetry"):]
-	tp = tp[:strings.Index(tp, "</a>")]
-	if strings.Contains(tp, "Already a rule") {
+	// muted but still usable: the card stays a link (a second rule for the same setting is the person's
+	// choice, e.g. with another scope), and its muting is a class, not a lowered opacity (#1071)
+	if !strings.HasPrefix(tz, "<a ") || !strings.Contains(tz, `href="/tf/policy/rules/new?template=timezone"`) || !strings.Contains(tz, "pol-tpl-done") {
+		t.Errorf("an Already a rule card is a muted link:\n%s", tz)
+	}
+	tp := tplCardHTML(t, body, "telemetry")
+	if strings.Contains(tp, "Already a rule") || strings.Contains(tp, "pol-tpl-done") {
 		t.Errorf("the telemetry template is not a rule yet:\n%s", tp)
 	}
 	// a rule for one chip family is not the template's whole-fleet rule
@@ -292,6 +297,140 @@ func TestRuleNewMarksTemplatesThatAreAlreadyRules(t *testing.T) {
 	tz2 := body2[strings.Index(body2, "?template=timezone"):]
 	if strings.Contains(tz2[:strings.Index(tz2, "</a>")], "Already a rule") {
 		t.Error("a rule with another scope is not the same rule")
+	}
+}
+
+// tplCardHTML is the template card with id as its whole <a …>…</a> element.
+func tplCardHTML(t *testing.T, body, id string) string {
+	t.Helper()
+	i := strings.Index(body, "?template="+id+`"`)
+	if i < 0 {
+		t.Fatalf("no card for template %s:\n%s", id, body)
+	}
+	start := strings.LastIndex(body[:i], "<a ")
+	end := i + strings.Index(body[i:], "</a>") + len("</a>")
+	return body[start:end]
+}
+
+// Why: a person who opens New rule wants a template; the other two ways to start are for the rest. So the
+// page has no primary button inside the fold, never two buttons with the same label (two "Continue" made
+// the person guess which one does what), and each button names what it does (A5-021, #1141).
+func TestNewRulePageOneVerbPerButton(t *testing.T) {
+	e, _ := ruleEnvWith(t, defaultRP())
+	_, body := e.do(t, "GET", "/policy/rules/new", "admin", nil)
+	page := body[strings.Index(body, `class="pol-page"`):]
+	btn := regexp.MustCompile(`(?s)<(button|a)\b[^>]*class="([^"]*\bbtn\b[^"]*)"[^>]*>(.*?)</(?:button|a)>`)
+	tag := regexp.MustCompile(`<[^>]*>`)
+	seen := map[string]bool{}
+	primary := 0
+	for _, m := range btn.FindAllStringSubmatch(page, -1) {
+		label := strings.TrimSpace(html.UnescapeString(tag.ReplaceAllString(m[3], "")))
+		if seen[label] {
+			t.Errorf("two buttons are labelled %q", label)
+		}
+		seen[label] = true
+		if strings.Contains(m[2], "btn-primary") {
+			primary++
+		}
+	}
+	for _, want := range []string{"Set up a rule for this command", "Copy a device's setting"} {
+		if !seen[want] {
+			t.Errorf("no button %q (have %v)", want, seen)
+		}
+	}
+	if primary > 1 {
+		t.Errorf("%d primary buttons: the templates are the main way, a button is primary at most once", primary)
+	}
+	fold := newRuleFold(t, body)
+	if strings.Contains(fold, "btn-primary") {
+		t.Errorf("nothing inside Other ways to start is primary:\n%s", fold)
+	}
+	for _, id := range []string{`id="any-command"`, `id="copy-command"`} {
+		if !strings.Contains(fold, id) {
+			t.Errorf("the fold holds %s", id)
+		}
+	}
+	if strings.Contains(body[:strings.Index(body, `id="other-starts"`)], `id="any-command"`) {
+		t.Error("the Any command input is outside the fold")
+	}
+}
+
+// inputHasAutofocus reports whether the <input id="id"> in the fold carries autofocus.
+func inputHasAutofocus(fold, id string) bool {
+	m := regexp.MustCompile(`(?s)<input[^>]*\sid="` + id + `"[^>]*>`).FindString(fold)
+	return regexp.MustCompile(`\sautofocus[\s>=/]`).MatchString(m)
+}
+
+// newRuleFold is the fold "Other ways to start" of the New rule page, from its opening tag to its end.
+func newRuleFold(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.LastIndex(body[:strings.Index(body, `id="other-starts"`)+1], "<details")
+	if i < 0 {
+		t.Fatalf("no fold with id other-starts:\n%s", body)
+	}
+	return body[i : i+strings.Index(body[i:], "</details>")]
+}
+
+// Why: a message is never hidden in a closed fold (design system). The fold is closed on every plain visit
+// (a reload, the next visit: nothing about it is stored) and opens only for the response that carries a
+// refusal of Any command or Copy, so the person sees why nothing happened.
+func TestNewRuleOtherStartsFoldOpensOnlyForAnError(t *testing.T) {
+	e, _ := ruleEnvWith(t, defaultRP())
+	open := func(fold string) bool {
+		return regexp.MustCompile(`^<details[^>]*\sopen[\s>=]`).MatchString(fold)
+	}
+	_, body := e.do(t, "GET", "/policy/rules/new", "admin", nil)
+	if f := newRuleFold(t, body); open(f) || strings.Contains(f, "autofocus") {
+		t.Errorf("a plain visit starts with the fold closed and nothing focused:\n%.200s", f)
+	}
+	r, body := e.do(t, "GET", "/policy/rules/new?command=Status0", "admin", nil)
+	f := newRuleFold(t, body)
+	if r.StatusCode != 422 || !open(f) || !strings.Contains(f, `id="err-any-command"`) {
+		t.Errorf("a refused command opens the fold and shows its reason inside (%d):\n%.300s", r.StatusCode, f)
+	}
+	// The fold sits below a full-width card of templates; focus brings the refused field (and its reason)
+	// into view, so the person does not see a page that reloaded with nothing changed.
+	if !inputHasAutofocus(f, "any-command") || inputHasAutofocus(f, "copy-command") {
+		t.Errorf("a refused command focuses its own field, and only that one:\n%.300s", f)
+	}
+	r, body = e.do(t, "POST", "/policy/rules/new/copy", "admin", url.Values{"csrf": {"tok"}, "device": {"1"}, "command": {"Status0"}})
+	f = newRuleFold(t, body)
+	if r.StatusCode != 422 || !open(f) || !strings.Contains(f, `id="err-copy"`) {
+		t.Errorf("a refused copy opens the fold and shows its reason inside (%d):\n%.300s", r.StatusCode, f)
+	}
+	if !inputHasAutofocus(f, "copy-command") || inputHasAutofocus(f, "any-command") {
+		t.Errorf("a refused copy focuses its own field, and only that one:\n%.300s", f)
+	}
+	_, body = e.do(t, "GET", "/policy/rules/new?q=time", "admin", nil)
+	if f := newRuleFold(t, body); open(f) {
+		t.Errorf("a template search leaves the fold closed:\n%.200s", f)
+	}
+}
+
+// Why: a person chooses a template by what it does for them; the command is the detail (A5-022). The
+// benefit line comes right after the name and before the command, on the New rule page and in the empty
+// state of the overview alike, and both show the same line, the template's Hint.
+func TestTemplateCardsLeadWithTheBenefit(t *testing.T) {
+	e, _ := ruleEnvWith(t, defaultRP())
+	_, page := e.do(t, "GET", "/policy/rules/new", "admin", nil)
+	e2, _, _ := rulesEnv(t, "")
+	_, empty := e2.do(t, "GET", "/policy", "admin", nil)
+	for name, body := range map[string]string{"New rule page": page, "empty overview": empty} {
+		cards := regexp.MustCompile(`(?s)<a class="pol-tpl[^"]*"[^>]*>.*?</a>`).FindAllString(body, -1)
+		if len(cards) == 0 {
+			t.Fatalf("%s: no template cards", name)
+		}
+		for _, c := range cards {
+			b, kv := strings.Index(c, "pol-tpl-benefit"), strings.Index(c, "pol-tpl-kv")
+			if b < 0 || kv < 0 || b > kv || strings.Index(c, "pol-tpl-name") > b {
+				t.Errorf("%s: a card is name, benefit, then command:\n%s", name, c)
+			}
+		}
+	}
+	for _, tp := range policyTemplates("") {
+		if !strings.Contains(page, ">"+html.EscapeString(tp.Hint)+"<") {
+			t.Errorf("template %s: the card shows its Hint %q", tp.ID, tp.Hint)
+		}
 	}
 }
 

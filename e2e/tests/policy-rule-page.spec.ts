@@ -41,6 +41,16 @@ const operator = {
 };
 const admin = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 
+// "Other ways to start" (Any command, Copy from a device) is closed on a plain visit; the response to a refusal
+// arrives open. Opening it is idempotent, so a test does not care which of the two it is on.
+async function openOtherStarts(page: Page) {
+  const fold = page.locator("#other-starts");
+  if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await fold.locator("summary").click();
+  }
+  await expect(fold).toHaveJSProperty("open", true);
+}
+
 // UI_SHOTS_DIR set: every screenshot at 375 and 1280 px, light and dark.
 async function shot(page: Page, name: string) {
   const shots = process.env.UI_SHOTS_DIR;
@@ -96,8 +106,9 @@ test("a new rule from a template is a draft until Save, then lives at its own id
 
   // a second rule through "Any command"
   await page.goto(app.url + "/policy/rules/new");
+  await openOtherStarts(page);
   await page.locator("#any-command").fill("LedState");
-  await page.getByRole("button", { name: "Continue" }).first().click();
+  await page.getByRole("button", { name: "Set up a rule for this command" }).click();
   await expect(page).toHaveURL(/\/policy\/rules\/new\?command=LedState$/);
   await page.locator("input[name='want']").fill("3");
   await page.getByRole("button", { name: "Save rule" }).click();
@@ -147,13 +158,22 @@ test("Any command refuses what must never be sent, with the reason", async ({
 }) => {
   await page.setExtraHTTPHeaders(admin);
   await page.goto(app.url + "/policy/rules/new");
+  // the fold is closed on a plain visit (the templates are the main way) ...
+  await expect(page.locator("#other-starts")).toHaveJSProperty("open", false);
+  await expect(page.locator("#any-command")).toBeHidden();
+  await openOtherStarts(page);
   for (const [bad, why] of [
     ["Status0", "Status commands are never sent automatically."],
     ["MqttPassword", "Secret settings cannot be checked."],
   ] as const) {
     await page.locator("#any-command").fill(bad);
-    await page.getByRole("button", { name: "Continue" }).first().click();
+    await page.getByRole("button", { name: "Set up a rule for this command" }).click();
     await expect(page.locator("#err-any-command")).toHaveText(why);
+    // ... and the refusal comes back with it open, so the reason is never hidden in a closed fold
+    await expect(page.locator("#other-starts")).toHaveJSProperty("open", true);
+    // the fold sits below the templates: the refused field has the focus, so it and its reason are in view
+    await expect(page.locator("#any-command")).toBeFocused();
+    await expect(page.locator("#err-any-command")).toBeInViewport();
     await expect(page.locator("#any-command")).toHaveAttribute(
       "aria-invalid",
       "true",
@@ -170,9 +190,10 @@ test("Copy from a device sets the expected value and says where it came from", a
 }) => {
   await page.setExtraHTTPHeaders(admin);
   await page.goto(app.url + "/policy/rules/new");
+  await openOtherStarts(page);
   await page.locator("#copy-device").selectOption({ label: "plug-4m-http" });
   await page.locator("#copy-command").fill("LedState");
-  await page.getByRole("button", { name: "Continue" }).last().click();
+  await page.getByRole("button", { name: "Copy a device's setting" }).click();
   await expect(
     page.getByText(/Copied from plug-4m-http · read live now/),
   ).toBeVisible({ timeout: 30_000 });
@@ -194,11 +215,12 @@ test(
       ["MqttPassword", "Secret settings cannot be checked."],
     ] as const) {
       await page.goto(app.url + "/policy/rules/new");
+      await openOtherStarts(page);
       await page
         .locator("#copy-device")
         .selectOption({ label: "plug-4m-http" });
       await page.locator("#copy-command").fill(bad);
-      await page.getByRole("button", { name: "Continue" }).last().click();
+      await page.getByRole("button", { name: "Copy a device's setting" }).click();
       await expect(page.locator("#err-copy")).toHaveText(why);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(
         "New rule",
@@ -208,11 +230,11 @@ test(
 );
 
 test(
-  "a person can click Continue while the command suggestion list is open (#867)",
+  "a person can click the verb button while the command suggestion list is open (#867)",
   { tag: "@core" },
   async ({ page }) => {
     // Why: the suggestion list opens a moment after the last keystroke and used to float over the
-    // Continue button of the form it belongs to. A click on Continue then landed on the list: it
+    // button of the form it belongs to. A click on it then landed on the list: it
     // picked a suggestion (replacing the typed command) and the form was not sent. Playwright
     // reported this as ".cmd-sug-f intercepts pointer events" (#860, #867). Here the list is
     // open first, then the pointer goes to where the button is, as a person's does; there is no
@@ -223,11 +245,12 @@ test(
       [375, 800],
     ]) {
       await page.setViewportSize({ width, height });
-      for (const [field, err] of [
-        ["any-command", "err-any-command"],
-        ["copy-command", "err-copy"],
+      for (const [field, err, verb] of [
+        ["any-command", "err-any-command", "Set up a rule for this command"],
+        ["copy-command", "err-copy", "Copy a device's setting"],
       ]) {
         await page.goto(app.url + "/policy/rules/new");
+        await openOtherStarts(page);
         await page
           .locator("#copy-device")
           .selectOption({ label: "plug-4m-http" });
@@ -236,7 +259,7 @@ test(
         const button = page
           .locator("form")
           .filter({ has: page.locator("#" + field) })
-          .getByRole("button", { name: "Continue" });
+          .getByRole("button", { name: verb });
         await button.scrollIntoViewIfNeeded();
         const at = (await button.boundingBox())!;
         await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
@@ -260,6 +283,7 @@ test(
     await page.setExtraHTTPHeaders(admin);
     for (const field of ["any-command", "copy-command"]) {
       await page.goto(app.url + "/policy/rules/new");
+      await openOtherStarts(page);
       await page
         .locator("#copy-device")
         .selectOption({ label: "plug-4m-http" });
@@ -299,6 +323,7 @@ test(
     await page.setViewportSize({ width: 1280, height: 900 });
     for (const field of ["any-command", "copy-command"]) {
       await page.goto(app.url + "/policy/rules/new");
+      await openOtherStarts(page);
       await page
         .locator("#copy-device")
         .selectOption({ label: "plug-4m-http" });
@@ -350,6 +375,7 @@ test(
     await page.setViewportSize({ width: 1280, height: 900 });
     for (const field of ["any-command", "copy-command"]) {
       await page.goto(app.url + "/policy/rules/new");
+      await openOtherStarts(page);
       await page
         .locator("#copy-device")
         .selectOption({ label: "plug-4m-http" });

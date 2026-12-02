@@ -1,0 +1,5 @@
+---
+section: Changed
+user: New rule starts with the templates, each card says what it does for you, and the other two ways to start sit in a fold with their own buttons.
+---
+New rule, templates first (#1141): the page opens on the template cards at full width. A card names the template, says what it does for you ("Switches to and from summer time on its own", "Relays come back as they were after a power cut") and shows the command in smaller text below; a template that is already a rule is muted, says "Already a rule" and stays a link. Any command and Copy from a device moved into a closed fold, "Other ways to start", with the buttons "Set up a rule for this command" and "Copy a device's setting" (both "Continue" before, the first one primary); the fold opens by itself when a command is refused, so the reason is never hidden. The help under Any command reads "Not allowed: Status commands, secrets, and commands that act without a value." The empty Policy page draws the same cards in the same order.

@@ -82,8 +82,7 @@ test("policy rule editor: create via the setting picker, live preview, edit, rev
 
   await page.goto(app.url + "/policy/rules/new"); // the policy page's own New rule link moves with its rework
 
-  await page.locator("#any-command").fill("SaveData");
-  await page.getByRole("button", { name: "Continue" }).first().click();
+  await page.goto(app.url + "/policy/rules/new?command=SaveData");
   await expect(page).toHaveURL(/\/policy\/rules\/new\?command=SaveData$/);
   // The value control follows the setting: a number input for SaveData ...
   const command = page.locator("input[name='command']");

@@ -217,12 +217,7 @@ templ policyEmpty(p policyView) {
 		if len(p.Templates) > 0 {
 			<div class="pol-tpls">
 				for _, t := range p.Templates {
-					<a class="pol-tpl" href={ templ.SafeURL(p.Base + rulesPath + "/new?template=" + t.ID) }>
-						<span class="pol-tpl-name">{ t.Title }</span>
-						<span class="pol-tpl-kv">{ t.kv() }</span>
-						<span class="pol-tpl-text">{ t.Text }</span>
-						<span class="pol-tpl-use">Use template</span>
-					</a>
+					@policyTplCard(p.Base+rulesPath+"/new?template="+t.ID, tplCard{Title: t.Title, KV: t.kv(), Hint: t.Hint}, "Use template", false)
 				}
 			</div>
 		}

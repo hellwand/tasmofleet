@@ -63,9 +63,7 @@ test("history: quick saves fold, the summary names the rule, revert lands on the
     await expect(page).toHaveURL(/\/policy\?ok=saved&rule=r[a-z0-9]+$/);
   }
   // another rule, so the first rule's own history has something to leave out (v5)
-  await page.goto(app.url + "/policy/rules/new");
-  await page.locator("#any-command").fill("LedState");
-  await page.getByRole("button", { name: "Continue" }).first().click();
+  await page.goto(app.url + "/policy/rules/new?command=LedState");
   await page.locator("input[name='want']").fill("3");
   await page.getByRole("button", { name: "Save rule" }).click();
   await expect(page).toHaveURL(/\/policy\?ok=saved&rule=r[a-z0-9]+$/);

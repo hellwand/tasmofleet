@@ -1,4 +1,4 @@
-import { test, expect } from "../support/fixtures";
+import { test, expect, type Page } from "../support/fixtures";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
 // A policy rule for any Tasmota command (#36): the editor takes a free command, refuses what must
@@ -30,6 +30,14 @@ test.afterAll(async () => {
 const operator = { "X-authentik-username": "olivia", "X-authentik-groups": "ops" };
 const admin = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 
+// "Other ways to start" (Any command, Copy from a device) is closed on a plain visit; the response to a refusal
+// arrives open. Opening it is idempotent, so a test does not care which of the two it is on.
+async function openOtherStarts(page: Page) {
+  const fold = page.locator("#other-starts");
+  if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) await fold.locator("summary").click();
+  await expect(fold).toHaveJSProperty("open", true);
+}
+
 test("a free command rule: refusals with the reason, then live read, preview and Make compliant", { tag: "@core" }, async ({ page }, testInfo) => {
   const shots = process.env.UI_SHOTS_DIR;
   // UI_SHOTS_DIR set: every screenshot at 375 and 1280 px, light and dark.
@@ -48,6 +56,7 @@ test("a free command rule: refusals with the reason, then live read, preview and
   };
   await page.setExtraHTTPHeaders(admin);
   await page.goto(app.url + "/policy/rules/new");
+  await openOtherStarts(page);
   const any = page.locator("#any-command");
 
   // Refused, each with its reason at the field; nothing is stored.
@@ -57,7 +66,7 @@ test("a free command rule: refusals with the reason, then live read, preview and
     ["Template", "This command needs a confirmation in the console and cannot be a policy rule."],
   ] as const) {
     await any.fill(bad);
-    await page.getByRole("button", { name: "Continue" }).first().click();
+    await page.getByRole("button", { name: "Set up a rule for this command" }).click();
     await expect(page.locator("#err-any-command")).toHaveText(why);
     await expect(any).toHaveAttribute("aria-invalid", "true");
     if (bad === "Status0") await shot("error-status0");
@@ -65,7 +74,7 @@ test("a free command rule: refusals with the reason, then live read, preview and
 
   // The free field: LedState is in no list. It opens the rule page as a draft.
   await any.fill("LedState");
-  await page.getByRole("button", { name: "Continue" }).first().click();
+  await page.getByRole("button", { name: "Set up a rule for this command" }).click();
   await expect(page).toHaveURL(/\/policy\/rules\/new\?command=LedState$/);
   // LedState is in no curated list, so the value field follows the catalogue: it answers a number (#269)
   await expect(page.locator("#want-control .cmd-kind")).toHaveText("number");

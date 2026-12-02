@@ -13,8 +13,7 @@ type ruleTemplate struct {
 	ID    string
 	Group string // the heading it is listed under (templateGroups)
 	Title string // shown on the card and used as the rule name
-	Hint  string // the card's one-line description
-	Text  string // longer description (the empty state of the overview)
+	Hint  string // the card's one line: what the template does for the person, in plain words (not how the setting works)
 	Spec  sysconfig.RuleSpec
 }
 
@@ -39,45 +38,33 @@ var templateGroups = []string{"Time and location", "Updates", "MQTT and telemetr
 // them readable and comparable.
 func policyTemplates(brokerHost string) []ruleTemplate {
 	t := []ruleTemplate{
-		{ID: "timezone", Group: "Time and location", Title: "Local timezone", Hint: "Daylight saving from the location",
-			Text: "Daylight-saving rules from the device location (Timezone 99).",
+		{ID: "timezone", Group: "Time and location", Title: "Local timezone", Hint: "Switches to and from summer time on its own",
 			Spec: sysconfig.RuleSpec{Command: "Timezone", Want: "99"}},
-		{ID: "ntp", Group: "Time and location", Title: "NTP server", Hint: "Every device takes its time from one server",
-			Text: "Every device takes its time from the same NTP server (first slot).",
+		{ID: "ntp", Group: "Time and location", Title: "NTP server", Hint: "Every device takes its time from your server",
 			Spec: sysconfig.RuleSpec{Command: "NtpServer1"}},
-		{ID: "latitude", Group: "Time and location", Title: "Latitude", Hint: "Any decimals; compared to 4 decimals (about 11 m)",
-			Text: "Every device knows where it is, for sunrise and sunset. Any decimals; compared to 4 decimals (about 11 m), e.g. 52.52.",
+		{ID: "latitude", Group: "Time and location", Title: "Latitude", Hint: "Sunrise and sunset times fit where the devices are",
 			Spec: sysconfig.RuleSpec{Command: "Latitude"}},
-		{ID: "longitude", Group: "Time and location", Title: "Longitude", Hint: "Any decimals; compared to 4 decimals (about 11 m)",
-			Text: "Every device knows where it is, for sunrise and sunset. Any decimals; compared to 4 decimals (about 11 m), e.g. 13.40.",
+		{ID: "longitude", Group: "Time and location", Title: "Longitude", Hint: "Sunrise and sunset times fit where the devices are",
 			Spec: sysconfig.RuleSpec{Command: "Longitude"}},
-		{ID: "otaurl-esp8266", Group: "Updates", Title: "OTA URL for ESP8266", Hint: "Where ESP8266 devices fetch firmware",
-			Text: "ESP8266 devices fetch firmware from one address.",
+		{ID: "otaurl-esp8266", Group: "Updates", Title: "OTA URL for ESP8266", Hint: "ESP8266 devices update from your firmware server",
 			Spec: sysconfig.RuleSpec{Command: "OtaUrl", Families: []string{string(model.ChipESP8266)}}},
-		{ID: "otaurl-esp32", Group: "Updates", Title: "OTA URL for ESP32", Hint: "Where ESP32 devices fetch firmware",
-			Text: "ESP32 devices fetch firmware from one address.",
+		{ID: "otaurl-esp32", Group: "Updates", Title: "OTA URL for ESP32", Hint: "ESP32 devices update from your firmware server",
 			Spec: sysconfig.RuleSpec{Command: "OtaUrl", Families: []string{policy.AllESP32}}},
-		{ID: "telemetry", Group: "MQTT and telemetry", Title: "Telemetry every 5 minutes", Hint: "Devices publish every 5 minutes",
-			Text: "Devices publish their state every 5 minutes.",
+		{ID: "telemetry", Group: "MQTT and telemetry", Title: "Telemetry every 5 minutes", Hint: "State and sensor values arrive every 5 minutes",
 			Spec: sysconfig.RuleSpec{Command: "TelePeriod", Want: "300"}},
 	}
 	if brokerHost != "" {
-		t = append(t, ruleTemplate{ID: "broker", Group: "MQTT and telemetry", Title: "Use one MQTT broker", Hint: "All devices on one broker",
-			Text: "Every device talks to the same broker.",
+		t = append(t, ruleTemplate{ID: "broker", Group: "MQTT and telemetry", Title: "Use one MQTT broker", Hint: "Every device reports to the broker this app uses",
 			Spec: sysconfig.RuleSpec{Command: "MqttHost", Want: brokerHost}})
 	}
 	t = append(t,
-		ruleTemplate{ID: "powerretain", Group: "MQTT and telemetry", Title: "Retain power state", Hint: "The broker keeps the last relay state",
-			Text: "Relay state messages carry the retain flag, so the broker keeps the last state.",
+		ruleTemplate{ID: "powerretain", Group: "MQTT and telemetry", Title: "Retain power state", Hint: "Apps that connect later still see whether a relay is on",
 			Spec: sysconfig.RuleSpec{Command: "PowerRetain", Want: "1"}},
-		ruleTemplate{ID: "poweron", Group: "Behaviour", Title: "Restore power after an outage", Hint: "Relays come back as they were",
-			Text: "Relays come back the way they were.",
+		ruleTemplate{ID: "poweron", Group: "Behaviour", Title: "Restore power after an outage", Hint: "Relays come back as they were after a power cut",
 			Spec: sysconfig.RuleSpec{Command: "PowerOnState", Want: "3"}},
-		ruleTemplate{ID: "ledstate", Group: "Behaviour", Title: "Status LED", Hint: "The LED shows the relay state",
-			Text: "The status LED follows the relay (LedState 1).",
+		ruleTemplate{ID: "ledstate", Group: "Behaviour", Title: "Status LED", Hint: "The LED shows whether the relay is on",
 			Spec: sysconfig.RuleSpec{Command: "LedState", Want: "1"}},
-		ruleTemplate{ID: "sleep", Group: "Behaviour", Title: "Dynamic sleep", Hint: "Less heat and power use",
-			Text: "The processor sleeps between cycles (Sleep 50).",
+		ruleTemplate{ID: "sleep", Group: "Behaviour", Title: "Dynamic sleep", Hint: "Devices run cooler and use less power",
 			Spec: sysconfig.RuleSpec{Command: "Sleep", Want: "50"}},
 	)
 	for i := range t {

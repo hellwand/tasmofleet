@@ -532,15 +532,20 @@ test("devices: the bulk bar appears on selection and Clear hides it", async ({ p
   expect(box!.x + box!.width).toBeLessThanOrEqual(375);
 });
 
-// UX review #27 (reworked in #197): New rule is a page of its own; its choices and the Any command
-// field are on screen, also where the columns stack.
-test("policy: New rule shows its choices on screen, with the Any command field reachable", async ({ page }) => {
+// UX review #27 (reworked in #197): New rule is a page of its own; its templates are on screen and the Any command
+// field is reachable in the fold "Other ways to start" (#1141), also where the columns stack.
+test("policy: New rule shows its templates on screen, with the Any command field reachable in its fold", async ({ page }) => {
   await page.setExtraHTTPHeaders(admin);
   for (const [w, h] of [[1280, 900], [375, SCREEN]]) {
     await page.setViewportSize({ width: w, height: h });
     await page.goto(app.url + "/policy/rules/new");
     await expect(page.getByRole("heading", { level: 1, name: "New rule" })).toBeInViewport();
     await expect(page.getByRole("link", { name: /Local timezone/ })).toBeVisible();
+    // Any command sits in the closed fold "Other ways to start": its summary is reachable, the field after opening
+    const summary = page.locator("#other-starts > summary");
+    await summary.scrollIntoViewIfNeeded();
+    await expect(summary).toBeInViewport();
+    await summary.click();
     await page.locator("#any-command").scrollIntoViewIfNeeded();
     await expect(page.locator("#any-command")).toBeInViewport();
   }
