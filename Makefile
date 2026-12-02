@@ -38,10 +38,10 @@ BIN       := bin
 MUTATION := ./internal/fwselect:90 ./internal/ota:85 ./internal/policy:85 ./internal/cmdpolicy:90 ./internal/mqttcmd:85 ./internal/transport:90 ./internal/tasmota:85 ./internal/restore:80
 
 # Safety-critical packages (docs/dev/safety-rules.md: guard, OTA engine, device client and
-# credentials, accounts, trusted proxies) plus the mutation packages. A pull request that changes
-# one of them runs their race tests and the diff coverage gate (make safety BASE=<ref>) in the FAST
-# tier; pr.yml reads this list.
-SAFETY := ./internal/fwselect ./internal/ota ./internal/tasmota ./internal/secretbox ./internal/auth ./internal/httpx ./internal/policy ./internal/cmdpolicy ./internal/mqttcmd ./internal/transport ./internal/restore
+# credentials, accounts, trusted proxies, per-device operation lock) plus the mutation packages. A
+# pull request that changes one of them runs their race tests and the diff coverage gate
+# (make safety BASE=<ref>) in the FAST tier; pr.yml reads this list.
+SAFETY := ./internal/fwselect ./internal/ota ./internal/tasmota ./internal/secretbox ./internal/auth ./internal/httpx ./internal/policy ./internal/cmdpolicy ./internal/mqttcmd ./internal/transport ./internal/restore ./internal/devlock
 
 # go test flags for test and integration. Empty locally and on PRs, so unchanged packages come
 # from the go test cache; the FULL tier passes TESTFLAGS=-count=1.

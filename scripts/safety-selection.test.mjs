@@ -61,7 +61,7 @@ function newRepo() {
     writeFileSync(join(dir, "tools", name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(dir, "tools", name), 0o755);
   }
-  for (const p of ["fwselect", "ota", "tasmota", "auth", "web"]) {
+  for (const p of ["fwselect", "ota", "tasmota", "auth", "devlock", "web"]) {
     mkdirSync(join(dir, "internal", p), { recursive: true });
     writeFileSync(join(dir, "internal", p, `${p}.go`), `package ${p}\n`);
   }
@@ -101,6 +101,15 @@ test("an uncommitted edit of a SAFETY package is selected (it was invisible befo
   assert.deepEqual(r.mutated("main"), ["fwselect"]);
 });
 
+// Why: devlock keeps two writes, or a second update while a typed Upgrade is still flashing, off the
+// same device (safety rule 1). A race in it must fail the pull request, not only the nightly run (#1443).
+test("an edit of the device lock package runs its race tests (#1443)", () => {
+  const r = newRepo();
+  r.git("switch", "-q", "-c", "work");
+  r.write("internal/devlock/devlock.go", "package devlock\n// edited\n");
+  assert.deepEqual(r.raced("main"), ["./internal/devlock"]);
+});
+
 test("a staged edit and a new untracked file are selected", () => {
   const r = newRepo();
   r.git("switch", "-q", "-c", "work");
@@ -134,9 +143,9 @@ test("a change outside the SAFETY packages selects nothing", () => {
 
 test("without a usable BASE every package runs, as before", () => {
   const r = newRepo();
-  assert.equal(r.raced("no-such-ref").length, 11);
+  assert.equal(r.raced("no-such-ref").length, 12);
   assert.equal(r.mutated("no-such-ref").length, 8);
-  assert.equal(r.raced("").length, 11);
+  assert.equal(r.raced("").length, 12);
 });
 
 test("only mutation-changed hands BASE to the gate as the diff scope (#475), the full run does not", () => {

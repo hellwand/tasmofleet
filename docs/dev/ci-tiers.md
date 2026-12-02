@@ -24,7 +24,7 @@ SAFETY package, catalogue, image paths). Every gate runs through the Makefile.
   Every e2e spec file the PR adds or changes (`e2e/tests/*.spec.ts`) runs completely on top of that, `@core` tests included, in file order (#820; see
   "Changed e2e specs" below).
   When a PR changes a package listed in `SAFETY` (Makefile: fwselect, ota, tasmota, secretbox, auth, httpx,
-  policy, cmdpolicy, mqttcmd, transport, restore), the race tests of the changed ones and diff coverage (`make diff-cover`) run too, and are then
+  policy, cmdpolicy, mqttcmd, transport, restore, devlock), the race tests of the changed ones and diff coverage (`make diff-cover`) run too, and are then
   required. Every PR that changes Go code also runs the revert check (`make revert-check`). There is no mutation testing in the PR path (#555);
   the weekly run shards it in eight (`MUTATION_SHARD`, files dealt out by estimated cost, `tools/mutation-weights.txt`) and gates on their sum
   (`make mutation-sum`). CI restores the Go build/test cache (`.github/actions/go`, keyed on Go
