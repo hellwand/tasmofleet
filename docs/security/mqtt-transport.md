@@ -106,7 +106,10 @@ MAC in the inventory teaches nothing. A refusal (`Error 1`) is recorded only for
 dump, a file of the backup (Type 8), the settings upload and the test alike: when the stored one changed meanwhile,
 nothing is marked (`store.MarkMQTTPasswordBadFor`). A backup taken after a refusal that shows the stored
 password again ends the refusal mark, since the device holds that password. The edit form posts back the mode it
-showed, so a save that leaves the select alone keeps a password learned while the form was open. A
+showed, so a save that leaves the select alone keeps a password learned while the form was open, and the set time and
+refused mark it showed (#1405), so Retry or a blank own password takes back only the refusal the page showed: a
+refusal or a password that came after the page was drawn stays, and the save says that the password part was not
+applied. A
 replacement-hardware run is not the device's own and teaches nothing, and neither does an own newest run without a
 decoded file, or with one an older decoder made (spec 12.2): its `mqtt_pwd` may be other bytes of the settings, and
 what is stored here is sent to the broker.

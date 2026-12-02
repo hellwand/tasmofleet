@@ -409,6 +409,10 @@ templ editPage(f deviceForm, base, csrf string) {
 // never rendered, and an empty field keeps the stored one.
 templ mqttPasswordFields(f deviceForm) {
 	<input type="hidden" name="mqtt_password_mode_shown" value={ string(f.MQTTShown) }/>
+	// The set time and refused mark of the record this form draws (#1405): a blank own password or Retry takes back
+	// only the refusal shown here. Two timestamps, nothing about the password itself.
+	<input type="hidden" name="mqtt_password_set_at_shown" value={ shownMS(f.Device.MQTTPasswordSetAt) }/>
+	<input type="hidden" name="mqtt_password_bad_at_shown" value={ shownMS(f.Device.MQTTPasswordBadAt) }/>
 	<label class="ufield">
 		<span class="ufield-label">MQTT password</span>
 		<select name="mqtt_password_mode">

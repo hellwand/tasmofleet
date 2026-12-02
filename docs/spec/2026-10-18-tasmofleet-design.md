@@ -1810,9 +1810,11 @@ restart usually helps (`backup.LowMemoryError`). `Error 1` is the typed
 password and a minimal firmware echoes it back as `{"Command":"Unknown"}`. The password per device is
 set on the edit form (admin; mode not set / broker / own; write-only; a chosen mode or a typed password clears the
 refused mark; blank and "Retry the stored MQTT password" write no password and clear the mark with
-`ClearMQTTPasswordBad` only while mode, set time and mark are the ones read; when the password changed,
-a retry was refused again, or a form without the mode it showed posts another mode, the save answers 409 and the audit
-row is refused, #1122) and stored sealed (D6). `transport.Router.DownloadConfig` uses it when `Paths.Backup` is
+`ClearMQTTPasswordBad` only while the mode read and the set time and mark the form showed are still stored (the form
+posts both as hidden Unix milliseconds, #1405); when the password changed since the form was drawn, a retry was
+refused again, the form does not post the set time and mark it showed, or a form without the mode it showed posts
+another mode, the save answers 409 and the audit row is refused, #1122) and stored sealed (D6).
+`transport.Router.DownloadConfig` uses it when `Paths.Backup` is
 MQTT (MQTT first since #607, or pinned to it): own mode sends the sealed value, broker mode the live `MQTT_PASSWORD`;
 `Error 1` writes `mqtt_password_bad_at`; a started transfer never falls back to HTTP (only one that provably
 published nothing goes over HTTP once, while HTTP is not failing); a backup neither transport can carry fails with a

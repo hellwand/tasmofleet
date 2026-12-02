@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,7 @@ func TestKeepingTheStoredMQTTPasswordNeverWritesAnOlderOne(t *testing.T) {
 		for _, when := range []string{"before", "after"} {
 			t.Run(c.name+", "+when+" the update", func(t *testing.T) {
 				e, st, inv, aud, id := raceEnv(t, c.start, c.startPW, c.refused)
+				post := withDrawnState(t, e, id, c.post) // the change lands after the page was drawn and read
 				var changed model.Device
 				hook := func() {
 					c.mid(t, st, id)
@@ -182,7 +184,7 @@ func TestKeepingTheStoredMQTTPasswordNeverWritesAnOlderOne(t *testing.T) {
 				} else {
 					inv.after = hook
 				}
-				res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(c.post))
+				res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(post))
 				got, err := st.GetDevice(t.Context(), id)
 				if err != nil {
 					t.Fatal(err)
@@ -238,7 +240,8 @@ func TestKeepingTheStoredMQTTPasswordNeverWritesAnOlderOne(t *testing.T) {
 }
 
 // Why: the predicates must not cost the plain case. Retry without a race clears the mark and leaves mode, value, source
-// and set time alone: a new set time would make the learner ignore every backup taken before it.
+// and set time alone: a new set time would make the learner ignore every backup taken before it. A guard for the
+// success path of #1405 too: the form posts the state it showed, and that state clears the mark and is audited.
 func TestRetryClearsOnlyTheRefusedMark(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -254,7 +257,7 @@ func TestRetryClearsOnlyTheRefusedMark(t *testing.T) {
 			e, st, _, aud, id := raceEnv(t, c.mode, c.plain, true)
 			was, _ := st.GetDevice(t.Context(), id)
 			time.Sleep(3 * time.Millisecond) // a rewritten set time differs (stored in milliseconds)
-			res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(c.post))
+			res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(withDrawnState(t, e, id, c.post)))
 			got, _ := st.GetDevice(t.Context(), id)
 			if res.StatusCode != 303 || !strings.Contains(res.Header.Get("Location"), "ok=saved") || !got.MQTTPasswordBadAt.IsZero() {
 				t.Fatalf("status %d, mark %v", res.StatusCode, got.MQTTPasswordBadAt)
@@ -279,7 +282,7 @@ func TestBlankOwnWithoutARefusalWritesNothing(t *testing.T) {
 	e, st, _, aud, id := raceEnv(t, model.MQTTPasswordOwn, storedOwnPW, false)
 	was, _ := st.GetDevice(t.Context(), id)
 	time.Sleep(3 * time.Millisecond)
-	res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(shownAs("own", "broker")))
+	res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(withDrawnState(t, e, id, shownAs("own", "broker"))))
 	got, _ := st.GetDevice(t.Context(), id)
 	if res.StatusCode != 303 || got.MQTTPassword != storedOwnPW || !got.MQTTPasswordSetAt.Equal(was.MQTTPasswordSetAt) {
 		t.Fatalf("status %d, stored %+v, was %+v", res.StatusCode, got, was)
@@ -295,12 +298,13 @@ func TestKeepingThePasswordOfADeletedDeviceIsNotFound(t *testing.T) {
 	for name, refused := range map[string]bool{"with a refused mark": true, "without one": false} {
 		t.Run(name, func(t *testing.T) {
 			e, st, inv, aud, id := raceEnv(t, model.MQTTPasswordOwn, storedOwnPW, refused)
+			post := withDrawnState(t, e, id, shownAs("own", "broker"))
 			inv.after = func() {
 				if err := st.DeleteDevice(t.Context(), id); err != nil {
 					t.Error(err)
 				}
 			}
-			res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(shownAs("own", "broker")))
+			res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(post))
 			if res.StatusCode != 404 || !strings.Contains(body, "This device doesn’t exist") {
 				t.Fatalf("status %d", res.StatusCode)
 			}
@@ -318,7 +322,7 @@ func TestAFailedRetryIsAnErrorAndClaimsNothing(t *testing.T) {
 	d.MQTTPasswordBadAt = time.Now()
 	e, pw := mqttEnv(t, d)
 	pw.clearErr = errors.New("disk full")
-	res, _ := e.do(t, "POST", "/devices/7", "admin", editPost(shownAs("own", "own", "retry_mqtt_password", "1")))
+	res, _ := e.do(t, "POST", "/devices/7", "admin", editPost(withDrawnState(t, e, 7, shownAs("own", "own", "retry_mqtt_password", "1"))))
 	if res.StatusCode != 500 {
 		t.Fatalf("status %d", res.StatusCode)
 	}
@@ -406,6 +410,7 @@ func TestABlankOwnPasswordIsKeptOnlyWhileEveryFactIsTheSame(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, pw := mqttEnv(t, ownDevice())
+			post := withDrawnState(t, e, 7, shownAs("own", "broker"))
 			ran := false
 			e.inv.beforeUpdateIf = func() { // the conflict makes the save read the device again and apply the form again
 				if ran {
@@ -418,7 +423,7 @@ func TestABlankOwnPasswordIsKeptOnlyWhileEveryFactIsTheSame(t *testing.T) {
 				c.change(&d)
 				e.inv.devs[7] = d
 			}
-			res, _ := e.do(t, "POST", "/devices/7", "admin", editPost(shownAs("own", "broker")))
+			res, _ := e.do(t, "POST", "/devices/7", "admin", editPost(post))
 			if res.StatusCode != c.status || !ran {
 				t.Fatalf("status %d (changed %v), want %d", res.StatusCode, ran, c.status)
 			}
@@ -453,17 +458,271 @@ func TestAnExplicitChoiceOnADeletedDeviceIsNotFound(t *testing.T) {
 // answer is an error, never "saved".
 func TestAFailedReadAfterARefusedClearIsAnError(t *testing.T) {
 	e, st, inv, aud, id := raceEnv(t, model.MQTTPasswordOwn, storedOwnPW, true)
+	post := withDrawnState(t, e, id, shownAs("own", "own", "retry_mqtt_password", "1"))
 	inv.after = func() {
 		if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now().Add(time.Minute)); err != nil {
 			t.Error(err)
 		}
 		inv.getErr = errors.New("disk full")
 	}
-	res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(shownAs("own", "own", "retry_mqtt_password", "1")))
+	res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(post))
 	if res.StatusCode != 500 {
 		t.Fatalf("status %d", res.StatusCode)
 	}
 	if rows := passwordRows(aud); len(rows) != 1 || rows[0].Result != "error" {
 		t.Fatalf("audit rows %+v", rows)
+	}
+}
+
+// withDrawnState is v plus the set time and refused mark the edit form of id draws as hidden fields (#1405), read from
+// the page as a browser posts them, never written by hand.
+func withDrawnState(t *testing.T, e *env, id model.DeviceID, v url.Values) url.Values {
+	t.Helper()
+	_, body := e.do(t, "GET", devPath(id, "/edit"), "admin", nil)
+	return withStateOf(body, v)
+}
+
+// withStateOf is a copy of v plus the hidden fields that say which password state the page in body showed; a page
+// without them adds nothing.
+func withStateOf(body string, v url.Values) url.Values {
+	out := url.Values{}
+	for k, vals := range v {
+		out[k] = vals
+	}
+	for _, name := range []string{"mqtt_password_set_at_shown", "mqtt_password_bad_at_shown"} {
+		if m := regexp.MustCompile(`<input[^>]*name="` + name + `"[^>]*value="([^"]*)"`).FindStringSubmatch(body); m != nil {
+			out.Set(name, m[1])
+		}
+	}
+	return out
+}
+
+// retryTicked says whether the page draws "Retry the stored MQTT password" ticked.
+func retryTicked(body string) bool {
+	return strings.Contains(regexp.MustCompile(`<input[^>]*name="retry_mqtt_password"[^>]*>`).FindString(body), "checked")
+}
+
+// wantOneRefusedRow asserts that the save left exactly one audit row for the password part (the last n rows when the
+// test saved before): refused for reason, with no cleared mark claimed.
+func wantOneRefusedRow(t *testing.T, aud *fakeAudit, skip int, reason string) {
+	t.Helper()
+	rows := passwordRows(aud)
+	if len(rows) != skip+1 {
+		t.Fatalf("audit rows %+v, want %d", rows, skip+1)
+	}
+	if r := rows[skip]; auditStatus(r) != auditRefused || !strings.Contains(r.Result, reason) || !strings.Contains(r.Detail, `"cleared_refused_mark":false`) {
+		t.Errorf("audit row %+v, want one refused (%s) that claims no cleared mark", r, reason)
+	}
+}
+
+// Why (#1405): Retry takes back the refusal the person saw, nothing else. A tab opened before another admin chose
+// another password, which the device then refused too, must not clear that newer refusal: the refused password would
+// go out again with the next transfer until the device refuses it once more. The person is told that the password
+// changed, and the mark stays.
+func TestAStaleTabNeverClearsANewerRefusal(t *testing.T) {
+	e, st, _, aud, id := raceEnv(t, model.MQTTPasswordOwn, "older-own-pw-1", true)
+	form := withDrawnState(t, e, id, shownAs("own", "own", "retry_mqtt_password", "1"))
+	time.Sleep(3 * time.Millisecond) // the other admin's save gets a set time of its own (stored in milliseconds)
+	if err := st.SetMQTTPassword(t.Context(), id, model.MQTTPasswordBroker, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	refused, _ := st.GetDevice(t.Context(), id)
+	res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+	got, _ := st.GetDevice(t.Context(), id)
+	if res.StatusCode != 409 || !strings.Contains(body, msgMQTTNotRetried) {
+		t.Fatalf("status %d: the stale tab's retry was not refused with the changed-password words", res.StatusCode)
+	}
+	if got.MQTTPasswordBadAt.IsZero() || !got.MQTTPasswordBadAt.Equal(refused.MQTTPasswordBadAt) || got.MQTTPasswordMode != model.MQTTPasswordBroker {
+		t.Errorf("stored %q refused %v, want broker with the newer refusal %v kept", got.MQTTPasswordMode, got.MQTTPasswordBadAt, refused.MQTTPasswordBadAt)
+	}
+	wantOneRefusedRow(t, aud, 0, "changed meanwhile")
+}
+
+// Why (#1405): a browser sends a form again (reload, back button). A retry that was applied once must not take back a
+// refusal that came after it: the device refused the same password again, so it is wrong, and the person is told so.
+func TestAResubmittedRetryNeverClearsALaterRefusal(t *testing.T) {
+	e, st, _, aud, id := raceEnv(t, model.MQTTPasswordOwn, "older-own-pw-1", true)
+	form := withDrawnState(t, e, id, shownAs("own", "own", "retry_mqtt_password", "1"))
+	if res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(form)); res.StatusCode != 303 {
+		t.Fatalf("status %d: the first retry was not applied", res.StatusCode)
+	}
+	if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	refused, _ := st.GetDevice(t.Context(), id)
+	res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+	got, _ := st.GetDevice(t.Context(), id)
+	if res.StatusCode != 409 || !strings.Contains(body, msgMQTTRefusedAgain) {
+		t.Fatalf("status %d: the resubmitted retry was not refused", res.StatusCode)
+	}
+	if got.MQTTPasswordBadAt.IsZero() || !got.MQTTPasswordBadAt.Equal(refused.MQTTPasswordBadAt) {
+		t.Errorf("refused %v, want the later refusal %v kept", got.MQTTPasswordBadAt, refused.MQTTPasswordBadAt)
+	}
+	wantOneRefusedRow(t, aud, 1, "refused the MQTT password again")
+}
+
+// Why (#1405, from the review of #1401): the form showed a refusal and the person ticked Retry beside an untouched
+// select. When that mark was gone at the save's read and a new refusal, a new refused password or a delete arrived
+// before the password part, the save answered "saved" with nothing written and no audit row: the person believes the
+// password is retried while transfers stay blocked. It must say that the password part was not applied.
+func TestAnUntouchedRetryIsNeverSavedOverALaterChange(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		mid     func(*testing.T, *store.SQLite, model.DeviceID)
+		status  int
+		message string
+		reason  string
+	}{
+		{"the device refuses it again", func(t *testing.T, st *store.SQLite, id model.DeviceID) {
+			if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now().Add(time.Minute)); err != nil {
+				t.Error(err)
+			}
+		}, 409, msgMQTTRefusedAgain, "refused the MQTT password again"},
+		{"another admin types a password the device refuses", func(t *testing.T, st *store.SQLite, id model.DeviceID) {
+			if err := st.SetMQTTPassword(t.Context(), id, model.MQTTPasswordOwn, "newer-own-pw-2"); err != nil {
+				t.Error(err)
+			}
+			if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now().Add(time.Minute)); err != nil {
+				t.Error(err)
+			}
+		}, 409, msgMQTTNotRetried, "changed meanwhile"},
+		{"another admin deletes the device", func(t *testing.T, st *store.SQLite, id model.DeviceID) {
+			if err := st.DeleteDevice(t.Context(), id); err != nil {
+				t.Error(err)
+			}
+		}, 404, "This device doesn’t exist", "changed meanwhile"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, st, inv, aud, id := raceEnv(t, model.MQTTPasswordOwn, "older-own-pw-1", true)
+			form := withDrawnState(t, e, id, shownAs("own", "own", "retry_mqtt_password", "1"))
+			d, _ := st.GetDevice(t.Context(), id) // another retry was faster: the save reads no mark
+			if err := st.ClearMQTTPasswordBad(t.Context(), id, d.MQTTPasswordMode, d.MQTTPasswordSetAt, d.MQTTPasswordBadAt); err != nil {
+				t.Fatal(err)
+			}
+			var after model.Device
+			inv.after = func() {
+				c.mid(t, st, id)
+				after, _ = st.GetDevice(t.Context(), id)
+			}
+			res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+			if res.StatusCode != c.status || !strings.Contains(body, c.message) {
+				t.Fatalf("status %d, location %q: the password part was not applied and the page does not say so", res.StatusCode, res.Header.Get("Location"))
+			}
+			if got, err := st.GetDevice(t.Context(), id); err == nil && (got.MQTTPasswordBadAt.IsZero() || !got.MQTTPasswordBadAt.Equal(after.MQTTPasswordBadAt)) {
+				t.Errorf("refused %v, want the later refusal %v kept", got.MQTTPasswordBadAt, after.MQTTPasswordBadAt)
+			}
+			wantOneRefusedRow(t, aud, 0, c.reason)
+		})
+	}
+}
+
+// Why (#1405): a blank own password keeps the stored one and takes back only a refusal the form showed. A refusal that
+// came after the page was drawn is news the person has not seen: it stays, and the save of the rest is "saved".
+func TestABlankOwnPasswordKeepsARefusalTheFormDidNotShow(t *testing.T) {
+	e, st, _, aud, id := raceEnv(t, model.MQTTPasswordOwn, storedOwnPW, false)
+	form := withDrawnState(t, e, id, shownAs("own", "broker"))
+	if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	refused, _ := st.GetDevice(t.Context(), id)
+	res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+	got, _ := st.GetDevice(t.Context(), id)
+	if res.StatusCode != 303 || !strings.Contains(res.Header.Get("Location"), "ok=saved") {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	if got.MQTTPasswordBadAt.IsZero() || !got.MQTTPasswordBadAt.Equal(refused.MQTTPasswordBadAt) {
+		t.Errorf("refused %v, want the refusal the form did not show (%v) kept", got.MQTTPasswordBadAt, refused.MQTTPasswordBadAt)
+	}
+	if rows := passwordRows(aud); len(rows) != 0 {
+		t.Errorf("audit rows %+v for a save that wrote no password fact", rows)
+	}
+}
+
+// Why (#1405): the person picks "This device's own" with an empty field to keep the password the form showed. When the
+// learner (#609) stored another own password after the page was drawn, the person never saw that one: the save says
+// that the password changed meanwhile instead of "saved", and nothing is written.
+func TestABlankOwnPasswordIsNotKeptForAPasswordTheFormDidNotShow(t *testing.T) {
+	const learned = "learned-own-pw-5"
+	e, st, _, aud, id := raceEnv(t, model.MQTTPasswordBroker, "", false)
+	form := withDrawnState(t, e, id, shownAs("own", "broker"))
+	if ok, err := st.ApplyMQTTPasswordFromBackup(t.Context(), id, model.MQTTPasswordOwn, learned, time.Now().Add(time.Second)); err != nil || !ok {
+		t.Fatalf("learner: applied %v, %v", ok, err)
+	}
+	was, _ := st.GetDevice(t.Context(), id)
+	res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+	got, _ := st.GetDevice(t.Context(), id)
+	if res.StatusCode != 409 || !strings.Contains(body, msgMQTTNotKept) || strings.Contains(body, learned) {
+		t.Fatalf("status %d: a password the form did not show was kept as the person's choice", res.StatusCode)
+	}
+	if got.MQTTPasswordMode != model.MQTTPasswordOwn || got.MQTTPassword != learned || !got.MQTTPasswordSetAt.Equal(was.MQTTPasswordSetAt) {
+		t.Errorf("stored %q/%q set %v, want the learned password untouched", got.MQTTPasswordMode, got.MQTTPassword, got.MQTTPasswordSetAt)
+	}
+	wantOneRefusedRow(t, aud, 0, "changed meanwhile")
+}
+
+// Why (#1405): a form that does not post the set time and mark it showed, or posts them garbled, cannot say which
+// refusal the person meant (a page opened before this field, or a hand-made post). It clears nothing and says that the
+// page was out of date, for Retry and for a blank own password alike.
+func TestAKeepWithoutTheShownStateClearsNothing(t *testing.T) {
+	for _, post := range []url.Values{shownAs("own", "own", "retry_mqtt_password", "1"), shownAs("own", "broker")} {
+		for _, c := range []struct {
+			name string
+			edit func(url.Values)
+		}{
+			{"no set time", func(v url.Values) { v.Del("mqtt_password_set_at_shown") }},
+			{"no mark", func(v url.Values) { v.Del("mqtt_password_bad_at_shown") }},
+			{"neither", func(v url.Values) { v.Del("mqtt_password_set_at_shown"); v.Del("mqtt_password_bad_at_shown") }},
+			{"a mark that is no number", func(v url.Values) { v.Set("mqtt_password_bad_at_shown", "abc") }},
+			{"an empty mark", func(v url.Values) { v.Set("mqtt_password_bad_at_shown", "") }},
+			{"a negative set time", func(v url.Values) { v.Set("mqtt_password_set_at_shown", "-1") }},
+		} {
+			t.Run(post.Get("mqtt_password_mode_shown")+", "+c.name, func(t *testing.T) {
+				e, st, _, aud, id := raceEnv(t, model.MQTTPasswordOwn, storedOwnPW, true)
+				form := withDrawnState(t, e, id, post)
+				c.edit(form)
+				was, _ := st.GetDevice(t.Context(), id)
+				res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+				got, _ := st.GetDevice(t.Context(), id)
+				if res.StatusCode != 409 || !strings.Contains(body, msgMQTTOutOfDate) {
+					t.Fatalf("status %d: the page does not say that it was out of date", res.StatusCode)
+				}
+				if got.MQTTPasswordBadAt.IsZero() || !got.MQTTPasswordBadAt.Equal(was.MQTTPasswordBadAt) || got.Notes != "edited-notes" {
+					t.Errorf("refused %v notes %q, want the mark kept and the other fields saved", got.MQTTPasswordBadAt, got.Notes)
+				}
+				wantOneRefusedRow(t, aud, 0, "out of date")
+			})
+		}
+	}
+}
+
+// Why (#1405): a save refused for another reason (a bad port) draws the form again with the retry box ticked as it was
+// posted, and the person then fixes the port and saves. When the device refused again meanwhile, the redraw shows that
+// newer refusal, and a tick carried over would take it back unseen. So the box comes back ticked only while the record
+// is the one the form showed, and the redraw carries the state it draws, so a fresh tick takes back what it shows.
+func TestARefusedSaveDropsTheTickWhenTheRefusalChanged(t *testing.T) {
+	e, st, _, _, id := raceEnv(t, model.MQTTPasswordOwn, storedOwnPW, true)
+	form := withDrawnState(t, e, id, shownAs("own", "own", "retry_mqtt_password", "1", "port", "99999"))
+	if res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form)); res.StatusCode != 422 || !retryTicked(body) {
+		t.Fatalf("status %d, ticked %v: a refused save of the record the form showed lost the tick", res.StatusCode, retryTicked(body))
+	}
+	if err := st.MarkMQTTPasswordBad(t.Context(), id, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	res, body := e.do(t, "POST", devPath(id, ""), "admin", editPost(form))
+	if res.StatusCode != 422 || !strings.Contains(body, "The device refused the stored MQTT password") {
+		t.Fatalf("status %d: the redraw does not show the refusal", res.StatusCode)
+	}
+	if retryTicked(body) {
+		t.Fatal("the redraw ticks Retry for a refusal the person has not seen")
+	}
+	again := withStateOf(body, shownAs("own", "own", "retry_mqtt_password", "1"))
+	if res, _ := e.do(t, "POST", devPath(id, ""), "admin", editPost(again)); res.StatusCode != 303 {
+		t.Fatalf("status %d: a tick on the redraw does not retry the refusal it shows", res.StatusCode)
+	}
+	if got, _ := st.GetDevice(t.Context(), id); !got.MQTTPasswordBadAt.IsZero() {
+		t.Errorf("refused %v after a retry of the refusal the page showed", got.MQTTPasswordBadAt)
 	}
 }

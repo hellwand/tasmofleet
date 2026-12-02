@@ -31,6 +31,10 @@ const (
 	fieldMQTTModeShown = "mqtt_password_mode_shown" // the mode the form showed (hidden)
 	fieldMQTTPassword  = "mqtt_password"
 	maxMQTTPassword    = 128
+
+	// The set time and refused mark of the record the form showed (hidden, Unix milliseconds, "0" for none; #1405).
+	fieldMQTTSetAtShown = "mqtt_password_set_at_shown"
+	fieldMQTTBadAtShown = "mqtt_password_bad_at_shown"
 )
 
 // What the edit form says when the MQTT password part of a save was not applied (#1122).
@@ -66,7 +70,8 @@ func mqttNotApplied(err error, c mqttChange) string {
 // form posts back as the one it showed. keep means that the person chose no value (Retry, or a blank own
 // password): the stored password stays as it is, at most its refused mark is cleared. changedMsg is what the
 // form says when that password changed meanwhile, retry that its refusal was to be taken back, and outOfDate that the
-// form cannot say what it showed but asks for another mode: nothing is written.
+// form cannot say what it showed but asks for another mode: nothing is written. For a keep, shownSetAt and shownBadAt
+// are the set time and refused mark the form showed (#1405); stateKnown is false when it did not post them readably.
 type mqttChange struct {
 	mode  model.MQTTPasswordMode
 	plain string
@@ -75,6 +80,38 @@ type mqttChange struct {
 
 	keep, retry, outOfDate bool
 	changedMsg             string
+
+	shownSetAt, shownBadAt time.Time
+	stateKnown             bool
+}
+
+// shownMS is how the form carries a password time: Unix milliseconds, the precision the store keeps, "0" for none.
+func shownMS(t time.Time) string {
+	if t.IsZero() {
+		return "0"
+	}
+	return strconv.FormatInt(t.UnixMilli(), 10)
+}
+
+// shownState reads the set time and refused mark the form showed. ok is false when either field is missing or is
+// not a non-negative integer: the form then cannot say which refusal the person saw.
+func shownState(r *http.Request) (setAt, badAt time.Time, ok bool) {
+	var at [2]time.Time
+	for i, name := range []string{fieldMQTTSetAtShown, fieldMQTTBadAtShown} {
+		ms, err := strconv.ParseInt(r.PostFormValue(name), 10, 64)
+		if err != nil || ms < 0 {
+			return time.Time{}, time.Time{}, false
+		}
+		if ms > 0 {
+			at[i] = time.UnixMilli(ms).UTC()
+		}
+	}
+	return at[0], at[1], true
+}
+
+// showsState says whether the form posted exactly the set time and refused mark that d carries.
+func showsState(r *http.Request, d model.Device) bool {
+	return r.PostFormValue(fieldMQTTSetAtShown) == shownMS(d.MQTTPasswordSetAt) && r.PostFormValue(fieldMQTTBadAtShown) == shownMS(d.MQTTPasswordBadAt)
 }
 
 // mqttFormChange reads the MQTT password section of the edit form. The password is write-only:
@@ -102,15 +139,19 @@ func mqttFormChange(r *http.Request, old model.Device) (c mqttChange, mode model
 		return mqttChange{mode: old.MQTTPasswordMode, shown: old.MQTTPasswordMode, apply: true, keep: true, outOfDate: true}, old.MQTTPasswordMode, ""
 	}
 	if !touched {
-		// An untouched select. Only "Retry the stored MQTT password" on a device that still carries the refused mark
-		// does anything, and it retries what is STORED now: the mode shown may be older than the stored one (the
-		// learner), and text typed beside an untouched select is not a password to store.
-		if r.PostFormValue("retry_mqtt_password") != "1" || old.MQTTPasswordBadAt.IsZero() {
+		// An untouched select. Only "Retry the stored MQTT password" does anything, and it retries what is STORED now:
+		// the mode shown may be older than the stored one (the learner), and text typed beside an untouched select is
+		// not a password to store. It is a retry even when this read finds no mark: a refusal or another password can
+		// arrive before the password part, and only keepMQTTPassword, which compares with the state the form showed,
+		// can tell "saved" from "not applied" (#1405).
+		if r.PostFormValue("retry_mqtt_password") != "1" {
 			return mqttChange{shown: old.MQTTPasswordMode}, old.MQTTPasswordMode, ""
 		}
 		// The shown mode is replaced too: a refused save draws this form again, and a select that then differs from
 		// the mode it posts back would count as a touched one on the next save.
-		return mqttChange{mode: old.MQTTPasswordMode, shown: old.MQTTPasswordMode, apply: true, keep: true, retry: true, changedMsg: msgMQTTNotRetried}, old.MQTTPasswordMode, ""
+		c = mqttChange{mode: old.MQTTPasswordMode, shown: old.MQTTPasswordMode, apply: true, keep: true, retry: true, changedMsg: msgMQTTNotRetried}
+		c.shownSetAt, c.shownBadAt, c.stateKnown = shownState(r)
+		return c, old.MQTTPasswordMode, ""
 	}
 	switch mode {
 	case model.MQTTPasswordNone, model.MQTTPasswordBroker, model.MQTTPasswordEmpty:
@@ -131,16 +172,24 @@ func mqttFormChange(r *http.Request, old model.Device) (c mqttChange, mode model
 		return mqttChange{shown: shown}, old.MQTTPasswordMode, "Choose where the password comes from."
 	}
 	c.apply = true
+	if c.keep {
+		c.shownSetAt, c.shownBadAt, c.stateKnown = shownState(r)
+	}
 	return c, mode, ""
 }
 
 // keepMQTTPassword applies a change that keeps the stored password. It never writes a password: the copy in old may
-// be older than what another admin or the learner stored since, so old only says which refusal to take back.
+// be older than what another admin or the learner stored since. It takes back only the refusal the form showed
+// (#1405): the store clears the mark only while the set time and mark are still the shown ones, so a refusal that
+// came after the page was drawn (a stale tab, a resubmitted form) or another password's mark stays.
 // wrote is false when there was nothing to take back. The read after a refused clear only words the answer: nothing is
 // written after it. A device that is gone counts as changed, the caller reads the device again anyway.
 func (h *handler) keepMQTTPassword(ctx context.Context, old model.Device, c mqttChange) (wrote bool, err error) {
-	if !old.MQTTPasswordBadAt.IsZero() {
-		err = h.d.MQTTPasswords.ClearMQTTPasswordBad(ctx, old.ID, old.MQTTPasswordMode, old.MQTTPasswordSetAt, old.MQTTPasswordBadAt)
+	if !c.stateKnown {
+		return false, errMQTTOutOfDate // the form cannot say which refusal the person saw
+	}
+	if !c.shownBadAt.IsZero() {
+		err = h.d.MQTTPasswords.ClearMQTTPasswordBad(ctx, old.ID, old.MQTTPasswordMode, c.shownSetAt, c.shownBadAt)
 		if !errors.Is(err, store.ErrNotFound) {
 			return err == nil, err
 		}
@@ -151,7 +200,7 @@ func (h *handler) keepMQTTPassword(ctx context.Context, old model.Device, c mqtt
 		return false, errMQTTChanged
 	case err != nil:
 		return false, err
-	case now.MQTTPasswordMode != old.MQTTPasswordMode || !now.MQTTPasswordSetAt.Equal(old.MQTTPasswordSetAt) || now.MQTTPassword != old.MQTTPassword:
+	case now.MQTTPasswordMode != old.MQTTPasswordMode || !now.MQTTPasswordSetAt.Equal(c.shownSetAt) || now.MQTTPassword != old.MQTTPassword:
 		return false, errMQTTChanged
 	case c.retry && !now.MQTTPasswordBadAt.IsZero():
 		return false, errMQTTRefusedAgain
@@ -166,18 +215,19 @@ func (h *handler) saveMQTTPassword(r *http.Request, id model.DeviceID, old model
 		return nil
 	}
 	var err error
+	cleared := false // whether a refused mark was taken back
 	if c.outOfDate {
 		err = errMQTTOutOfDate
 	} else if c.keep {
-		var wrote bool
-		if wrote, err = h.keepMQTTPassword(r.Context(), old, c); err == nil && !wrote {
+		if cleared, err = h.keepMQTTPassword(r.Context(), old, c); err == nil && !cleared {
 			return nil // nothing was written, so there is nothing to audit
 		}
 	} else {
 		err = h.d.MQTTPasswords.SetMQTTPassword(r.Context(), id, c.mode, c.plain)
+		cleared = err == nil && !old.MQTTPasswordBadAt.IsZero()
 	}
 	if h.d.Recorder != nil {
-		facts := map[string]any{"mode": string(c.mode), "was": string(old.MQTTPasswordMode), "cleared_refused_mark": err == nil && !old.MQTTPasswordBadAt.IsZero()}
+		facts := map[string]any{"mode": string(c.mode), "was": string(old.MQTTPasswordMode), "cleared_refused_mark": cleared}
 		if c.keep {
 			facts["kept"] = true
 		}

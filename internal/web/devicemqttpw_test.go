@@ -215,7 +215,7 @@ func TestRefusedMarkIsClearedOnlyByATouchedSection(t *testing.T) {
 			t.Fatal("an unrelated save was audited as an MQTT password change")
 		}
 	}
-	e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"own"}, "retry_mqtt_password": {"1"}}))
+	e.do(t, "POST", "/devices/7", "admin", editPost(withDrawnState(t, e, 7, url.Values{"mqtt_password_mode": {"own"}, "retry_mqtt_password": {"1"}})))
 	wantRetried(t, e, pw, d)
 }
 
@@ -434,7 +434,7 @@ func TestRetryBoxPostsWhatTheServerReads(t *testing.T) {
 	if v == "" {
 		t.Fatal("a device with a refused MQTT password offers no retry box")
 	}
-	e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"}, "retry_mqtt_password": {v}}))
+	e.do(t, "POST", "/devices/7", "admin", editPost(withStateOf(body, url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"}, "retry_mqtt_password": {v}})))
 	if len(pw.cleared()) == 0 {
 		t.Fatalf("the retry box posted %q and nothing was retried", v)
 	}
@@ -448,12 +448,13 @@ func TestRetryBoxPostsWhatTheServerReads(t *testing.T) {
 func TestRetryNeverWritesTheModeTheFormShowed(t *testing.T) {
 	d := refusedOwnDevice()
 	e, pw := mqttEnv(t, d)
-	e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"broker"}, "mqtt_password_mode_shown": {"broker"},
-		"mqtt_password": {"typed-beside-broker"}, "retry_mqtt_password": {"1"}}))
+	// The state is the stored record's, as on a refused save's redraw: there the posted mode can be older (#609).
+	e.do(t, "POST", "/devices/7", "admin", editPost(withDrawnState(t, e, 7, url.Values{"mqtt_password_mode": {"broker"}, "mqtt_password_mode_shown": {"broker"},
+		"mqtt_password": {"typed-beside-broker"}, "retry_mqtt_password": {"1"}})))
 	wantRetried(t, e, pw, d)
 
 	e, pw = mqttEnv(t, ownDevice()) // no refused mark
-	e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"broker"}, "mqtt_password_mode_shown": {"broker"}, "retry_mqtt_password": {"1"}}))
+	e.do(t, "POST", "/devices/7", "admin", editPost(withDrawnState(t, e, 7, url.Values{"mqtt_password_mode": {"broker"}, "mqtt_password_mode_shown": {"broker"}, "retry_mqtt_password": {"1"}})))
 	if c := pw.got(); len(c) != 0 || len(pw.cleared()) != 0 {
 		t.Fatalf("nothing to retry, yet %+v", c)
 	}
@@ -472,8 +473,8 @@ func TestRefusedRetryRedrawsTheStoredModeAsShown(t *testing.T) {
 	d := ownDevice()
 	d.MQTTPasswordBadAt = time.Now()
 	e, pw := mqttEnv(t, d)
-	res, body := e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"broker"}, "mqtt_password_mode_shown": {"broker"},
-		"retry_mqtt_password": {"1"}, "port": {"99999"}}))
+	res, body := e.do(t, "POST", "/devices/7", "admin", editPost(withDrawnState(t, e, 7, url.Values{"mqtt_password_mode": {"broker"}, "mqtt_password_mode_shown": {"broker"},
+		"retry_mqtt_password": {"1"}, "port": {"99999"}})))
 	if res.StatusCode != 422 {
 		t.Fatalf("status %d, want the refused save", res.StatusCode)
 	}
@@ -521,17 +522,17 @@ func TestRefusedSaveKeepsTheRetryTick(t *testing.T) {
 	d := ownDevice()
 	d.MQTTPasswordBadAt = time.Now()
 	e, _ := mqttEnv(t, d)
-	res, body := e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"},
-		"retry_mqtt_password": {"1"}, "port": {"99999"}}))
+	res, body := e.do(t, "POST", "/devices/7", "admin", editPost(withDrawnState(t, e, 7, url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"},
+		"retry_mqtt_password": {"1"}, "port": {"99999"}})))
 	if res.StatusCode != 422 || !ticked(body) {
 		t.Fatalf("status %d, ticked %v: the refused save lost the tick", res.StatusCode, ticked(body))
 	}
-	_, body = e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"},
-		"retry_mqtt_password": {"1"}, "mqtt_password": {"typed-new-pw"}, "port": {"99999"}}))
+	_, body = e.do(t, "POST", "/devices/7", "admin", editPost(withStateOf(body, url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"},
+		"retry_mqtt_password": {"1"}, "mqtt_password": {"typed-new-pw"}, "port": {"99999"}})))
 	if ticked(body) {
 		t.Fatal("a typed password was posted with the tick, yet the redraw ticks the box")
 	}
-	_, body = e.do(t, "POST", "/devices/7", "admin", editPost(url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"}, "port": {"99999"}}))
+	_, body = e.do(t, "POST", "/devices/7", "admin", editPost(withStateOf(body, url.Values{"mqtt_password_mode": {"own"}, "mqtt_password_mode_shown": {"own"}, "port": {"99999"}})))
 	if ticked(body) {
 		t.Fatal("the box was not ticked, yet the redraw ticks it")
 	}

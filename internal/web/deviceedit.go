@@ -26,7 +26,8 @@ type deviceForm struct {
 	// was typed with it (the typed one wins, and it is not in the page).
 	ClearPassword bool
 	// RetryMQTT redraws a ticked "Retry the stored MQTT password" after a refused save; false when an MQTT password
-	// was typed with it (the typed one wins, and it is not in the page).
+	// was typed with it (the typed one wins, and it is not in the page), or when the record the redraw shows is not
+	// the one the form showed: the tick was for another refusal than the one now on the page (#1405).
 	RetryMQTT bool
 	TagsText  string
 	Error     string
@@ -234,7 +235,7 @@ func (h *handler) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r)
 	d, err := applyForm(r, old) // starts from the stored record, so the password and identity survive
 	form := deviceForm{Device: d, HasPassword: old.HTTPPassword != "", ClearPassword: r.PostFormValue("clear_password") == "1" && r.PostFormValue("http_password") == "",
-		RetryMQTT: r.PostFormValue("retry_mqtt_password") == "1" && r.PostFormValue(fieldMQTTPassword) == "",
+		RetryMQTT: r.PostFormValue("retry_mqtt_password") == "1" && r.PostFormValue(fieldMQTTPassword) == "" && showsState(r, old),
 		Stored:    old.Name, MQTTMode: old.MQTTPasswordMode, MQTTShown: old.MQTTPasswordMode}
 	var mq mqttChange
 	if h.d.MQTTPasswords != nil {
