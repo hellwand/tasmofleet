@@ -356,8 +356,13 @@ func offRoute(ctx context.Context, p Path) error {
 }
 
 func pathName(p Path) string {
-	if p == MQTT || p == HTTP {
-		return strings.ToUpper(string(p))
+	// Constant strings only: nothing derived from the request context (which may also carry a device
+	// password) flows into the error text (#1418).
+	if p == MQTT {
+		return "MQTT"
+	}
+	if p == HTTP {
+		return "HTTP"
 	}
 	return "no transport"
 }

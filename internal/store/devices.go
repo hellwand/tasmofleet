@@ -789,7 +789,7 @@ func (s *SQLite) sealMQTTPassword(mode model.MQTTPasswordMode, plain string) (st
 		}
 		return s.box.Seal(plain)
 	}
-	return "", fmt.Errorf("store: unknown MQTT password mode %q", mode)
+	return "", errors.New("store: unknown MQTT password mode")
 }
 
 // ApplyMQTTPasswordFromBackup stores the mode and password learned from the device's decoded backup taken
