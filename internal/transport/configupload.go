@@ -138,7 +138,8 @@ var identityWindow = 1500 * time.Millisecond
 // MQTTMultiReader is what the command channel offers to hear every reply to a command within a
 // window (mqttcmd.Channel.DoAll). A list comes back only for a window heard to its end: a window cut
 // short (the context ends or the channel closes inside it) is an error and no list, since a device
-// that would answer later went unheard (#877). An implementation must keep that rule; statusFive
+// that would answer later went unheard (#877); so is a window in which the channel dropped a message
+// (a flood on the topic, #1407). An implementation must keep that rule; statusFive
 // takes every list it returns as every reply on the topic.
 type MQTTMultiReader interface {
 	DoAll(ctx context.Context, d model.Device, cmd string, window time.Duration) ([]json.RawMessage, error)

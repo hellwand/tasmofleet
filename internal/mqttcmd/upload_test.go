@@ -860,6 +860,149 @@ func TestADoAllWindowCutShortIsAnErrorNotAShortList(t *testing.T) {
 	}
 }
 
+// Why (#1407): DoAll is the check that hears every device on a topic, and one reply reads as the device alone there:
+// that ends a topic mark (T19), lets a restore upload over MQTT and vouches for the reads on the topic. A waiter keeps
+// waitDepth messages and the bus drops the rest rather than block, so a flood of other messages on stat/<topic>/ (anyone
+// who may publish there can send one) between the first reply and a second device's reply used to drop that second
+// reply and return the short list as a full window. A window that dropped a message did not hear every reply: it is an
+// error and no list, published and answered, so ErrTimeout (outcome unknown), never ErrUnreachable (not sent). A flood
+// the buffer can hold changes nothing, and a single-reply command (Do) still takes its first reply.
+func TestADoAllWindowThatDroppedMessagesIsAnErrorNotAShortList(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		junk int
+		full bool // the window heard every reply: both come back
+	}{
+		{0, true},
+		{30, true}, // first reply + 30 + second reply = waitDepth: nothing dropped
+		{31, false},
+		{200, false},
+	} {
+		t.Run(fmt.Sprintf("%d other messages between the replies", c.junk), func(t *testing.T) {
+			t.Parallel()
+			b := &fakeBus{}
+			b.onPub = func(b *fakeBus, p pub) {
+				// Emitted inside Command: all of it reaches the waiter before DoAll takes the first reply out.
+				b.emit(mqttbus.KindStatus, p.topic, "STATUS5", `{"StatusNET":{"Mac":"AA:AA:AA:AA:AA:01"}}`, false)
+				for range c.junk {
+					b.result(p.topic, `{"POWER":"ON"}`)
+				}
+				b.emit(mqttbus.KindStatus, p.topic, "STATUS5", `{"StatusNET":{"Mac":"BB:BB:BB:BB:BB:02"}}`, false)
+			}
+			got, err := newChan(b).DoAll(t.Context(), plug(), "Status 5", 80*time.Millisecond)
+			if c.full {
+				if err != nil || len(got) != 2 {
+					t.Fatalf("DoAll = %d replies, %v; want both devices' replies", len(got), err)
+				}
+			} else {
+				if got != nil {
+					t.Errorf("DoAll = %d replies after a window that dropped messages; want none: a short list reads as one device alone on the topic", len(got))
+				}
+				if !errors.Is(err, tasmota.ErrTimeout) || errors.Is(err, tasmota.ErrUnreachable) {
+					t.Errorf("DoAll err = %v; want ErrTimeout (published and answered, outcome unknown), not ErrUnreachable", err)
+				}
+			}
+			raw, err := newChan(b).Do(t.Context(), plug(), "Status 5")
+			if err != nil || !strings.Contains(string(raw), "AA:AA:AA:AA:AA:01") {
+				t.Errorf("Do = %s, %v; want the first reply: a single-reply command keeps its behaviour under a flood", raw, err)
+			}
+		})
+	}
+}
+
+// Why (#1407): the drop that makes a window incomplete can come before the first reply too. A flood ahead of it fills
+// the waiter's buffer while DoAll waits for the first reply, and a second device's reply in it is lost just the same;
+// the device's own reply that comes after DoAll drained the flood must not read as the device alone on its topic.
+func TestADropBeforeTheFirstReplyMakesDoAllAnError(t *testing.T) {
+	t.Parallel()
+	b := &fakeBus{}
+	var ch *Channel
+	b.onPub = func(b *fakeBus, p pub) {
+		for range waitDepth + 8 { // 8 dropped, a second device's Status 5 could be among them
+			b.result(p.topic, `{"POWER":"ON"}`)
+		}
+		go func() { // started after the flood, so it never sees the buffer empty before it
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				ch.mu.Lock()
+				w := ch.waiters[p.topic]
+				ch.mu.Unlock()
+				if w != nil && len(w.ch) == 0 {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			b.emit(mqttbus.KindStatus, p.topic, "STATUS5", `{"StatusNET":{"Mac":"AA:AA:AA:AA:AA:01"}}`, false)
+		}()
+	}
+	o := fast()
+	o.ReplyWait = time.Minute // the error must come from the drop, never from a first reply that came too late
+	ch = New(b, o)
+	got, err := ch.DoAll(t.Context(), plug(), "Status 5", 80*time.Millisecond)
+	if got != nil {
+		t.Errorf("DoAll = %d replies after a window that dropped messages; want none: one reply reads as the device alone on the topic", len(got))
+	}
+	if !errors.Is(err, tasmota.ErrTimeout) || errors.Is(err, tasmota.ErrUnreachable) {
+		t.Errorf("DoAll err = %v; want ErrTimeout (published and answered, outcome unknown), not ErrUnreachable", err)
+	}
+}
+
+// Why (#1407): on a real device the first reply is taken at once, and the flood and a second device's reply arrive
+// while DoAll's window listens. A drop then must fail the window too, so a drop is not only noticed before the window
+// opens; and only at the window's end, never on the drop: until then the waiter stays the topic's, so a late reply
+// still lands in it and not in the next command on the topic.
+func TestADropWhileTheWindowListensFailsTheWindowAtItsEnd(t *testing.T) {
+	t.Parallel()
+	b := &fakeBus{}
+	b.onPub = func(b *fakeBus, p pub) {
+		b.emit(mqttbus.KindStatus, p.topic, "STATUS5", `{"StatusNET":{"Mac":"AA:AA:AA:AA:AA:01"}}`, false)
+	}
+	ch := newChan(b)
+	const window = 300 * time.Millisecond
+	type result struct {
+		got     []json.RawMessage
+		err     error
+		elapsed time.Duration
+	}
+	done, returned := make(chan result, 1), make(chan struct{})
+	go func() {
+		start := time.Now()
+		got, err := ch.DoAll(t.Context(), plug(), "Status 5", window)
+		done <- result{got, err, time.Since(start)}
+		close(returned)
+	}()
+	waitFirstReplyTaken(t, ch, plug().Topic)
+	b.result(plug().Topic, `{"POWER":"ON"}`)
+	waitFirstReplyTaken(t, ch, plug().Topic) // taken out again: moreReplies listens
+	ch.mu.Lock()
+	w := ch.waiters[plug().Topic]
+	ch.mu.Unlock()
+flood: // until the waiter has dropped a message, or the window has ended without noticing one
+	for !w.dropped.Load() {
+		select {
+		case <-returned:
+			break flood
+		default:
+			b.result(plug().Topic, `{"POWER":"ON"}`)
+		}
+	}
+	b.emit(mqttbus.KindStatus, plug().Topic, "STATUS5", `{"StatusNET":{"Mac":"BB:BB:BB:BB:BB:02"}}`, false)
+	select {
+	case r := <-done:
+		if r.got != nil {
+			t.Errorf("DoAll = %d replies after a window that dropped messages; want none: a short list reads as one device alone on the topic", len(r.got))
+		}
+		if !errors.Is(r.err, tasmota.ErrTimeout) || errors.Is(r.err, tasmota.ErrUnreachable) {
+			t.Errorf("DoAll err = %v; want ErrTimeout (published and answered, outcome unknown), not ErrUnreachable", r.err)
+		}
+		if r.elapsed < window {
+			t.Errorf("DoAll returned after %v, before its window of %v ended: the drop must fail the window at its end, so a late reply still lands in this waiter", r.elapsed, window)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("DoAll did not return after its window")
+	}
+}
+
 // waitFirstReplyTaken waits until the waiter on topic has taken the first reply out of its buffer: DoAll is then inside
 // its window (collect returned, moreReplies listens or is about to).
 func waitFirstReplyTaken(t *testing.T, ch *Channel, topic string) {

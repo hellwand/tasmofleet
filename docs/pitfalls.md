@@ -278,6 +278,21 @@ means nothing stops you: you have to know it. The full working rules are in
 - **Enforced:** `TestMatchesKnowsTheFirmwaresOwnForms`, `TestAWrittenTimezoneIsVerifiedInTheFirmwaresForm`;
   otherwise convention.
 
+### A buffer that dropped messages made a short list read as a full window (#1407)
+
+- **Happened:** the check that hears every reply on a topic (`mqttcmd.Channel.DoAll`, the topic check of T19) keeps
+  32 messages for the command in flight, and the bus goroutine drops the rest rather than block. The drop left no
+  trace, so a first reply, 31 or more other messages on `stat/<topic>/` and then a second device's reply came back
+  as one reply and no error: "the device is alone on its topic", which can end a topic mark or let a restore go to a
+  shared topic.
+- **Rule:** a window that must hear every reply is complete only when nothing was lost: a dropped message marks the
+  waiter, and the window then ends in an error (ErrTimeout, outcome unknown) and no list, as a window cut short
+  does. The mark is read when the window ends, not on the drop, so a late reply still lands in that waiter. A bigger
+  buffer only moves the threshold.
+- **Enforced:** `TestADoAllWindowThatDroppedMessagesIsAnErrorNotAShortList`,
+  `TestADropBeforeTheFirstReplyMakesDoAllAnError`, `TestADropWhileTheWindowListensFailsTheWindowAtItsEnd` (claim T19 of
+  `docs/security/mqtt-transport.md`).
+
 ## Tests
 
 ### A test that depended on the time of day (#340)

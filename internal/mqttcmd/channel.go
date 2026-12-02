@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/cmdpolicy"
@@ -110,6 +111,9 @@ type Channel struct {
 type waiter struct {
 	ch  chan mqttbus.Message
 	off chan struct{} // LWT Offline arrived
+	// dropped: onMessage (the bus goroutine) found ch full and dropped a message for this command (#1407). Never
+	// cleared: it ends with the waiter. Only DoAll's window reads it (moreReplies).
+	dropped atomic.Bool
 }
 
 // New creates the channel and subscribes before it returns, so the first Do cannot miss a reply.
@@ -183,7 +187,9 @@ func (c *Channel) do(ctx context.Context, d model.Device, cmd string, loose bool
 // the topic. A failure as the first reply is the command's error, as for Do, and no list.
 // It is for identity checks (Status 5) right before a transfer; Backlogs are not supported. A window
 // cut short (ctx ends or the channel closes inside it) is an error wrapping tasmota.ErrTimeout and
-// returns no replies: the ones heard so far are not every reply on the topic (#877).
+// returns no replies: the ones heard so far are not every reply on the topic (#877). So is a window
+// whose waiter dropped a message, before the first reply or inside the window (a flood on the topic,
+// more than waitDepth messages waiting): a reply may have been among them (#1407).
 func (c *Channel) DoAll(ctx context.Context, d model.Device, cmd string, window time.Duration) ([]json.RawMessage, error) {
 	return c.doAll(ctx, d, cmd, false, window)
 }
@@ -299,7 +305,9 @@ var failedReply = json.RawMessage(`{"Command":"Error"}`)
 // moreReplies returns the further replies that match req within window, a failed one as failedReply. Only a window heard to its end gives a list:
 // when the caller's context ends or the channel closes inside it, a device that would answer later went unheard, so
 // the replies so far are not every reply (#877). That is an error (ErrTimeout: published and answered, outcome of the
-// window unknown, never "not sent") and no list.
+// window unknown, never "not sent") and no list. The same holds for a window whose waiter dropped a message since
+// the command was published (#1407): checked when the window ends, never earlier, so a late reply still lands here
+// and not in the next command on the topic.
 func (c *Channel) moreReplies(ctx context.Context, w *waiter, req *request, loose bool, window time.Duration) ([]json.RawMessage, error) {
 	var out []json.RawMessage
 	timer := time.NewTimer(window)
@@ -317,6 +325,9 @@ func (c *Channel) moreReplies(ctx context.Context, w *waiter, req *request, loos
 				}
 			}
 		case <-timer.C:
+			if w.dropped.Load() {
+				return nil, fmt.Errorf("mqtt: messages on the topic were dropped while %s waited for its replies (more than %d waiting), so not every device on the topic was heard: %w", req.name, waitDepth, tasmota.ErrTimeout)
+			}
 			return out, nil
 		case <-ctx.Done():
 			return nil, fmt.Errorf("mqtt: the reply window of %s was cut short before every device on the topic was heard: %w: %w", req.name, tasmota.ErrTimeout, ctx.Err())
@@ -468,7 +479,10 @@ func (c *Channel) onMessage(m mqttbus.Message) {
 		if w != nil {
 			select {
 			case w.ch <- m:
-			default: // a flood must not block the bus; the real reply is lost, the caller times out
+			default:
+				// A flood must not block the bus: the message is lost. A single command times out if it was its
+				// reply; DoAll's window reads the mark and fails, since a lost reply may be a second device's (#1407).
+				w.dropped.Store(true)
 			}
 		}
 	case mqttbus.KindFile:

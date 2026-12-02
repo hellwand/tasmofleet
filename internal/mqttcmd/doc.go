@@ -43,6 +43,10 @@
 //   - A device whose last LWT is Offline is not published to (ErrUnreachable: nothing was sent).
 //     No answer within ReplyWait is tasmota.ErrTimeout: the outcome is unknown and the channel
 //     never resends.
+//   - DoAll (every reply on the topic within a window) gives a list only for a window heard in full: a window cut
+//     short (#877) or one whose waiter dropped a message since the publish (more than waitDepth waiting, a flood on
+//     the topic, #1407) is tasmota.ErrTimeout and no list, since a second device's reply may be the one missing.
+//     The bus never blocks for a waiter; single-reply commands keep taking the first reply that matches.
 //   - Replies to commands that set a credential (WebPassword, MqttPassword, ...) are scrubbed with
 //     cmdpolicy.ScrubReply before they leave the package, because the device echoes the new
 //     secret. No payload is ever logged here.
