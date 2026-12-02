@@ -12,8 +12,8 @@ import (
 
 func severityOptions(sev string) []ui.Option {
 	return []ui.Option{
-		{Value: policy.SeverityInfo, Label: "Advisory · hint only", Checked: sev == policy.SeverityInfo},
-		{Value: policy.SeverityWarn, Label: "Required · counts, preselected in Make compliant", Checked: sev != policy.SeverityInfo},
+		{Value: policy.SeverityInfo, Label: "Advisory", Checked: sev == policy.SeverityInfo},
+		{Value: policy.SeverityWarn, Label: "Required", Checked: sev != policy.SeverityInfo},
 	}
 }
 
@@ -292,8 +292,10 @@ templ ruleEditCard(p rulePageView, e *ruleEditor) {
 				<span class="ufield-err" id="err-want" role="alert">{ e.Err }</span>
 			}
 			<div class="ufield">
-				<span class="ufield-label" id="sev-l">When a device deviates</span>
-				@ui.Segmented("When a device deviates", "severity", severityOptions(e.Spec.Severity))
+				<span class="ufield-label" id="sev-l">Level</span>
+				@ui.Segmented("Level", "severity", severityOptions(e.Spec.Severity))
+				<span class="ufield-help">Advisory: only a hint.</span>
+				<span class="ufield-help">Required: counted, and preselected in Make compliant.</span>
 				<span class="ufield-help">Nothing is ever written to devices automatically.</span>
 			</div>
 			@ruleScopeSection(e, p.Scope)

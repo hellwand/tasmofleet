@@ -38,6 +38,24 @@ test("the policy overview's deviation banner has one action and keeps its readin
   await expectBannerRules(page, "/policy after Run now");
 });
 
+// Why (#1137, A5-009): on a phone the deviation banner's text shared its line with the Show button and the device names
+// were squeezed into a narrow column; the action stands under the text instead, and the banner is above the rule table.
+test("on a phone the deviation banner has Show under its text and stands above the rule table", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(app.url + "/policy");
+  await page.getByRole("button", { name: "Run now" }).click();
+  const alert = page.locator(".banner", { hasText: "deviate from a required rule" });
+  await expect(alert).toBeVisible({ timeout: 60_000 });
+  const text = await alert.locator(".banner-text").boundingBox();
+  const show = await alert.getByRole("link", { name: "Show", exact: true }).boundingBox();
+  const table = await page.locator("#rules").boundingBox();
+  const box = await alert.boundingBox();
+  expect(text && show && table && box).toBeTruthy();
+  expect(show!.y, "Show stands under the text, not beside it").toBeGreaterThanOrEqual(text!.y + text!.height - 1);
+  expect(box!.y + box!.height, "the banner is above the table").toBeLessThanOrEqual(table!.y);
+  expect(box!.x + box!.width, "no horizontal overflow").toBeLessThanOrEqual(375);
+});
+
 for (const path of ["/devices/new", "/audit", "/devices", "/policy/deviations"]) {
   test(`banners of ${path} keep the reading width and have at most one action`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });

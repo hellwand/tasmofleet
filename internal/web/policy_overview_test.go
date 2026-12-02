@@ -106,7 +106,7 @@ func TestPolicyOverviewSummaryFollowsTheDefinitions(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("%d rows, want 3", len(rows))
 	}
-	for i, want := range []string{"2 / 5 · 1 deviate · 2 ?", "3 / 5 · 2 deviate", "not checked while disabled"} {
+	for i, want := range []string{"2\u00a0of\u00a05\u00a0meet\u00a0it · 1\u00a0deviates · 2\u00a0not\u00a0judged", "3\u00a0of\u00a05\u00a0meet\u00a0it · 2\u00a0deviate", "not checked while disabled"} {
 		if !strings.Contains(rows[i], want) {
 			t.Errorf("row %d lacks %q:\n%s", i, want, rows[i])
 		}
@@ -212,7 +212,7 @@ func TestPolicyOverviewOneBrokenRuleDoesNotHideTheOthers(t *testing.T) {
 	}
 	rows := regexp.MustCompile(`(?s)<tr class[^>]*>.*?</tr>`).FindAllString(body, -1)
 	if len(rows) != 3 || !strings.Contains(rows[1], "invalid: ") || strings.Contains(rows[1], "health-bar") ||
-		!strings.Contains(rows[0], "2 / 2") || !strings.Contains(rows[2], "1 / 2 · 1 deviate") {
+		!strings.Contains(rows[0], "2\u00a0of\u00a02\u00a0meet\u00a0it") || !strings.Contains(rows[2], "1\u00a0of\u00a02\u00a0meets\u00a0it · 1\u00a0deviates") {
 		t.Fatalf("rows (the broken one flagged, the others counted):\n%s", strings.Join(rows, "\n---\n"))
 	}
 	for _, id := range []string{"r1", "r3"} {
@@ -260,4 +260,136 @@ func TestPolicyRuleTableHasCaptionAndColumnScope(t *testing.T) {
 	if tb := regexp.MustCompile(`<tbody[^>]*>`).FindString(tbl); !strings.Contains(tb, ` data-rule-list`) || !strings.Contains(tb, `data-order-form="rule-order"`) {
 		t.Errorf("the drag script finds the rule list by data-rule-list and its form by data-order-form: %s", tb)
 	}
+}
+
+// Why (#1137, A5-003): a bare "?" in the compliance cell asks the reader to know what it stands for. The count of
+// devices the check could not judge is said in words, and the cell reads as one sentence that the bar's
+// accessible name repeats, so a screen reader hears it once. The parts are joined by no-break spaces: the fixed
+// 230 px column wraps the sentence under the bar, and it must break between the parts, never inside "2 not judged".
+func TestComplianceTextSaysNotJudgedInWords(t *testing.T) {
+	for _, c := range []struct {
+		t    policy.RuleTally
+		want string
+	}{
+		{policy.RuleTally{Match: 48, Deviate: 2, Unknown: 6}, "48\u00a0of\u00a056\u00a0meet\u00a0it · 2\u00a0deviate · 6\u00a0not\u00a0judged"},
+		{policy.RuleTally{Match: 3, Deviate: 2}, "3\u00a0of\u00a05\u00a0meet\u00a0it · 2\u00a0deviate"},
+		{policy.RuleTally{Match: 1, Deviate: 1, Unknown: 3}, "1\u00a0of\u00a05\u00a0meets\u00a0it · 1\u00a0deviates · 3\u00a0not\u00a0judged"},
+		{policy.RuleTally{Match: 4}, "4\u00a0of\u00a04\u00a0meet\u00a0it"},
+		{policy.RuleTally{Match: 0, Unknown: 2}, "0\u00a0of\u00a02\u00a0meet\u00a0it · 2\u00a0not\u00a0judged"},
+	} {
+		got := complianceText(c.t)
+		if got != c.want {
+			t.Errorf("complianceText(%+v) = %q, want %q", c.t, got, c.want)
+		}
+		if strings.Contains(got, "?") {
+			t.Errorf("%q still has a bare question mark", got)
+		}
+	}
+}
+
+// Why (#1137, A5-003): the bar is a picture. Its wrapper is the one element a screen reader names, with the same
+// sentence the cell prints; role=img is what makes the name count (a label on a plain div is ignored) and keeps the
+// SVG and the text under it from being read a second time.
+func TestRuleRowBarNamedByTheSentence(t *testing.T) {
+	e := setupWith(t, func(d *Deps) { d.Policy = &fakePolicy{rep: fleetReport()} })
+	_, body := e.do(t, "GET", "/policy", "operator", nil)
+	rows := regexp.MustCompile(`(?s)<tr class[^>]*>.*?</tr>`).FindAllString(body, -1)
+	if len(rows) < 1 {
+		t.Fatalf("no rows:\n%s", body)
+	}
+	if !strings.Contains(rows[0], `<div role="img" aria-label="`+"2\u00a0of\u00a05\u00a0meet\u00a0it · 1\u00a0deviates · 2\u00a0not\u00a0judged"+`">`) {
+		t.Errorf("the bar's wrapper is not an image named by the sentence:\n%s", rows[0])
+	}
+}
+
+// Why (#1137, A5-004, A5-005): the empty page lost its tab row and grew Import and Export buttons next to two New rule
+// buttons. The tab row is the way to Import / export, so it is always drawn, and the empty card's New rule is the one
+// primary action of the page (the dashboard's rule, #1109). A viewer sees the tabs and no way to add.
+func TestEmptyPolicyPageKeepsTabsAndOneNewRule(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	newRule := `href="/tf/policy/rules/new">New rule<`
+	for _, path := range []string{"/policy", "/policy/deviations", "/policy/history"} {
+		_, body := e.do(t, "GET", path, "admin", nil)
+		if !strings.Contains(body, `aria-label="Policy views"`) {
+			t.Errorf("%s: the empty page has no tab row", path)
+		}
+		for _, bad := range []string{">Export<", "Import…"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s: the empty page still has %q in the header: Import / export is a tab", path, bad)
+			}
+		}
+		if n := strings.Count(body, newRule); n != 1 {
+			t.Errorf("%s: %d New rule buttons, want exactly one", path, n)
+		}
+	}
+	_, body := e.do(t, "GET", "/policy", "operator", nil)
+	if !strings.Contains(body, `aria-label="Policy views"`) || strings.Contains(body, "New rule") || strings.Contains(body, "Import…") {
+		t.Errorf("a viewer sees the tabs and no way to add:\n%s", body)
+	}
+}
+
+// Why (#1137, A5-005): the page header's New rule is hidden only while the page's own empty card draws it. With
+// rules, the header keeps it: it is the only way to add one.
+func TestPolicyHeaderKeepsNewRuleWhenThereAreRules(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	saveRule(t, e, nil)
+	_, body := e.do(t, "GET", "/policy", "admin", nil)
+	if n := strings.Count(body, `href="/tf/policy/rules/new">New rule<`); n != 1 {
+		t.Errorf("%d New rule buttons with rules, want the header's one", n)
+	}
+}
+
+// Why (#1137, A5-009): the deviation banner is the urgent message of the page. Under the table it came after a screen of
+// rows; it stands above the table, under the tabs.
+func TestRequiredAlertStandsAboveRuleTable(t *testing.T) {
+	e := fixEnv(t, &fakeFix{}, nil)
+	_, page := e.do(t, "GET", "/policy", "admin", nil)
+	alert, table := strings.Index(page, "deviate from a required rule"), strings.Index(page, `id="rules"`)
+	tabs := strings.Index(page, `aria-label="Policy views"`)
+	if alert < 0 || table < 0 || tabs < 0 {
+		t.Fatalf("alert %d, table %d, tabs %d:\n%s", alert, table, tabs, page)
+	}
+	if tabs >= alert || alert >= table {
+		t.Errorf("order: tabs %d, banner %d, table %d; want tabs, banner, table", tabs, alert, table)
+	}
+}
+
+// Why (#1137, A5-041): the level of a rule is one word everywhere: the column, the editor's group and the read-only
+// page say Level; the options are Advisory and Required, and what each means is said under the control, not packed
+// into the label of the option.
+func TestRuleLevelWording(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	saveRule(t, e, nil)
+	_, list := e.do(t, "GET", "/policy", "operator", nil)
+	if !strings.Contains(list, `<th scope="col">Level</th>`) && !strings.Contains(list, ">Level<") {
+		t.Errorf("the column is not called Level:\n%s", list)
+	}
+	if !strings.Contains(list, `data-label="Level"`) || strings.Contains(list, "When it deviates") {
+		t.Error("the row's data-label is not Level, or the old name is left")
+	}
+	_, ed := e.do(t, "GET", "/policy/rules/new?command=SetOption0", "admin", nil)
+	for _, want := range []string{`aria-label="Level"`, `>Level</span>`, `<span>Advisory</span>`, `<span>Required</span>`,
+		"Advisory: only a hint.", "Required: counted, and preselected in Make compliant.", "Nothing is ever written to devices automatically."} {
+		if !strings.Contains(ed, want) {
+			t.Errorf("the editor lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"When a device deviates", "hint only", "Advisory ·", "Required ·"} {
+		if strings.Contains(ed, bad) {
+			t.Errorf("the editor still says %q", bad)
+		}
+	}
+	_, one := e.do(t, "GET", "/policy/rules/"+firstRuleID(t, list), "operator", nil)
+	if strings.Contains(one, "When it deviates") || !strings.Contains(one, ">Level<") {
+		t.Errorf("the read-only rule page does not say Level:\n%s", one)
+	}
+}
+
+func firstRuleID(t *testing.T, list string) string {
+	t.Helper()
+	m := regexp.MustCompile(`href="/tf/policy/rules/([^"/]+)"`).FindStringSubmatch(list)
+	if m == nil {
+		t.Fatalf("no rule link in\n%s", list)
+	}
+	return m[1]
 }

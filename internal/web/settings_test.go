@@ -418,7 +418,7 @@ func TestPolicyPage(t *testing.T) {
 	}
 	// One Required rule over three devices: kitchen deviates, attic matches, cellar cannot be
 	// judged. "Unknown" must never count as compliant, so only attic is compliant.
-	for _, want := range []string{"SetOption0 = 0", "Chip family: ESP8266 · 3", "1 / 3 · 1 deviate · 1 ?", "kitchen", "1 min ago",
+	for _, want := range []string{"SetOption0 = 0", "Chip family: ESP8266 · 3", "1\u00a0of\u00a03\u00a0meets\u00a0it · 1\u00a0deviates · 1\u00a0not\u00a0judged", "kitchen", "1 min ago",
 		`1 of 3 compliant`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in %s", want, body)

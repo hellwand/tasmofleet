@@ -14146,16 +14146,19 @@ tbody[data-rule-list] td[data-label="Setting"] {
 }
 tbody[data-rule-list] td[data-label="Compliance"] > div {
   display: flex;
-  align-items: center;
-  gap: var(--sp-10);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-4);
 }
 tbody[data-rule-list] td[data-label="Compliance"] .health-bar {
-  flex: 1 1 0;
+  flex: none;
+  width: 100%;
   min-width: 4rem;
   margin: 0;
 }
+/* the sentence wraps under the bar; it breaks only at the " · " separators (no-break spaces inside the parts) */
 tbody[data-rule-list] td[data-label="Compliance"] > div > span {
-  white-space: nowrap;
+  white-space: normal;
   font-variant-numeric: tabular-nums;
 }
 /* the approved design gives the Compliance column 230 px (bar + numbers); Rule, Setting and Applies
@@ -14173,9 +14176,6 @@ tbody[data-rule-list] td[data-label="Compliance"] > div > span {
   tbody[data-rule-list] summary.btn-icon {
     min-width: var(--ctl-sm);
     min-height: var(--ctl-sm);
-  }
-  tbody[data-rule-list] td[data-label="Compliance"] > div > span {
-    white-space: normal;
   }
   tbody[data-rule-list] td[data-label="Setting"] {
     max-width: none;
@@ -16152,6 +16152,16 @@ details.devcard > summary {
 }
 .pol-page > .banner {
   margin-bottom: var(--sp-16);
+}
+/* the deviation banner on a phone: the text takes the full line beside the dot and the action stands under it, in line
+   with the text, so the device names are not squeezed into a narrow column next to the button (#1137) */
+@media (max-width: 44.99rem) {
+  .banner.pol-alert .banner-text {
+    flex-basis: calc(100% - var(--sp-8) - var(--sp-12));
+  }
+  .banner.pol-alert .banner-btn {
+    margin-left: calc(var(--sp-8) + var(--sp-12));
+  }
 }
 
 /* transaction: one card per device in column stacks; the steps are the change rows */

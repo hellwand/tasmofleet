@@ -467,7 +467,7 @@ func ruleKV(s sysconfig.RuleSpec) []ui.KVRow {
 		{Key: "Applies to", Value: appliesText(s)},
 		{Key: "Command", Value: s.Command, Mono: true},
 		{Key: "Expected value", Value: wantText(s.Command, s.Want), Mono: true},
-		{Key: "When it deviates", Value: sev},
+		{Key: "Level", Value: sev},
 	}
 	if len(s.Except) > 0 {
 		rows = append(rows, ui.KVRow{Key: "Exceptions", Value: strings.Join(s.Except, ", ")})

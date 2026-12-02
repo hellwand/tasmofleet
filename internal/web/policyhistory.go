@@ -195,6 +195,7 @@ func (h *handler) historyRender(w http.ResponseWriter, r *http.Request, live boo
 			return
 		}
 	}
+	p.Head.EmptyNew = len(p.Days) == 0 && v.IsAdmin // the empty card draws New rule (#1137)
 	h.show(w, r, http.StatusOK, "policyhistory", v, policyHistoryPage(p))
 }
 

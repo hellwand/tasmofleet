@@ -283,6 +283,7 @@ func (h *handler) policyData(r *http.Request, v view, o policyOpts) (policyView,
 	p.Head.HasVersions = len(st.History) > 0
 	p.Head.Show = p.HasRules || p.Head.HasVersions
 	p.Head.Counts = true
+	p.Head.EmptyNew = !p.HasRules && editable
 	p.Head.Tabs = h.policyTabs(v.Base, "rules", len(st.Specs), p.Head.Fleet.Deviating, 0)
 	if repErr == nil {
 		p.Alert = requiredAlert(rep, st.Specs)
@@ -298,15 +299,26 @@ func (h *handler) policyData(r *http.Request, v view, o policyOpts) (policyView,
 	return p, nil
 }
 
-// complianceText is "17 / 18", with "· 1 deviate · 2 ?" when some devices deviate or cannot be
-// judged.
+// complianceText is the rule's result in words: "17 of 18 meet it", then " · 1 deviates" and " · 2 not judged" when
+// some devices deviate or cannot be judged. The verb follows its number ("1 meets it", "1 deviates"). It is the cell's
+// text and the accessible name of the bar over it, one sentence from one place. The words of one part are joined by
+// no-break spaces, so the sentence in the narrow Compliance column breaks only at the " · " separators.
 func complianceText(t policy.RuleTally) string {
-	s := strconv.Itoa(t.Match) + " / " + strconv.Itoa(t.Applies())
+	const nb = "\u00a0"
+	n := strconv.Itoa
+	meet := "meet" + nb + "it"
+	if t.Match == 1 {
+		meet = "meets" + nb + "it"
+	}
+	s := n(t.Match) + nb + "of" + nb + n(t.Applies()) + nb + meet
 	if t.Deviate > 0 {
-		s += " · " + strconv.Itoa(t.Deviate) + " deviate"
+		s += " · " + n(t.Deviate) + nb + "deviate"
+		if t.Deviate == 1 {
+			s += "s"
+		}
 	}
 	if t.Unknown > 0 {
-		s += " · " + strconv.Itoa(t.Unknown) + " ?"
+		s += " · " + n(t.Unknown) + nb + "not" + nb + "judged"
 	}
 	return s
 }

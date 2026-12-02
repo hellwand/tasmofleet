@@ -23,8 +23,11 @@ type fleetSum struct {
 type policyHead struct {
 	Base, CSRF string
 	Admin      bool
-	// Show: summary and tabs are drawn. Without rules and versions the page is an empty state.
-	Show        bool
+	// Show: the summary and the cooldown note are drawn. Without rules and versions the page is an empty state
+	// and has neither; the tab row is drawn either way.
+	Show bool
+	// EmptyNew: the page's own empty card draws the primary New rule, so the header leaves its one out (#1137).
+	EmptyNew    bool
 	HasVersions bool
 	// Counts: the summary line with the fleet counts and the live check is drawn. Only the pages that are
 	// about the rules' results (Rules, Deviating devices) set it; History and the GPIO templates have

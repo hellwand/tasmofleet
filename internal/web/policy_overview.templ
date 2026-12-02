@@ -13,10 +13,10 @@ templ policyPage(p policyView) {
 			if !p.HasRules {
 				@policyEmpty(p)
 			} else {
-				@policyTable(p)
 				if p.Alert != nil {
 					@policyAlert(p)
 				}
+				@policyTable(p)
 				if len(p.Conflicts) > 0 {
 					@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Title: "Rules overlap."}) {
 						<ul class="banner-list">
@@ -67,7 +67,7 @@ templ policyTable(p policyView) {
 	<section class="devcard" id="rules" aria-label="Rules, highest first">
 		@ui.Table(ui.TableData{
 			Class: "dense", Caption: "Policy rules, highest first", BodyAttrs: ruleBodyAttrs,
-			Cols: p.tableCols(ui.TableCol{Label: "Rule"}, ui.TableCol{Label: "Setting"}, ui.TableCol{Label: "Applies to"}, ui.TableCol{Label: "When it deviates"}, ui.TableCol{Label: "Compliance"}),
+			Cols: p.tableCols(ui.TableCol{Label: "Rule"}, ui.TableCol{Label: "Setting"}, ui.TableCol{Label: "Applies to"}, ui.TableCol{Label: "Level"}, ui.TableCol{Label: "Compliance"}),
 		}) {
 			for i, r := range p.Rows {
 				@policyRow(p, i, r)
@@ -103,7 +103,7 @@ templ policyRow(p policyView, i int, r ruleRow) {
 		</td>
 		<td data-label="Setting" title={ r.Setting }><span class="mono">{ r.Setting }</span></td>
 		<td data-label="Applies to">{ r.Applies }</td>
-		<td data-label="When it deviates">
+		<td data-label="Level">
 			if r.Required {
 				@ui.Badge(ui.ToneWarn, r.Severity)
 			} else {
@@ -119,7 +119,7 @@ templ policyRow(p policyView, i int, r ruleRow) {
 				case r.Counted && r.Applied == 0:
 					<span class="pol-none">applies to no device</span>
 				case r.Counted:
-					<div>
+					<div role="img" aria-label={ r.Text }>
 						@ui.ComplianceBar(r.Match, r.Deviate, r.Unknown)
 						<span>{ r.Text }</span>
 					</div>
@@ -184,7 +184,7 @@ templ policyRowOp(p policyView, r ruleRow, path, move, back, label string) {
 // policyAlert is the banner of devices that deviate from a Required rule. Show opens the Deviating devices tab, where
 // Make compliant is (the banner has one action, the design system's rule, #1091).
 templ policyAlert(p policyView) {
-	@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Text: p.Alert.Text, Action: &ui.Btn{Label: "Show", Href: p.Base + policyPath + "/deviations"}}) {
+	@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Class: "pol-alert", Text: p.Alert.Text, Action: &ui.Btn{Label: "Show", Href: p.Base + policyPath + "/deviations"}}) {
 		{ p.Alert.Devices + " (" + p.Alert.Rules + ")" }
 	}
 }
