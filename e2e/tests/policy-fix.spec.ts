@@ -107,7 +107,8 @@ test("make compliant: operators see no action, admins review the plan, run it an
   const ruleURL = page.url();
   const opRow = page.locator("#rule-devices tr").filter({ hasText: "plug-4m-http" });
   await expect(opRow).toBeVisible();
-  await expect(opRow).not.toContainText(/\b2\b/);
+  // an operator is not shown the wanted value 2; the age of the read ("live · 2 s") is no value, and it reads 2 s when the page is slow
+  await expect(opRow).not.toContainText(/\b2\b(?! (s|min|h)\b)/);
 
   // the admin's banner has the one action Show; the plan opens from the Deviating devices tab
   await page.setExtraHTTPHeaders(admin);
