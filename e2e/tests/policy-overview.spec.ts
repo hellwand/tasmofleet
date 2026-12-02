@@ -38,10 +38,68 @@ test("drag a row to reorder: the order is stored and every rule keeps its id", a
   expect(await names(page)).toEqual(["Rule A", "Rule B", "Rule C"]);
   const idC = await hrefOf(page, "Rule C");
   const rows = page.locator("section#rules tbody tr");
-  await rows.nth(2).locator(".pol-grip").dragTo(rows.nth(0), { targetPosition: { x: 20, y: 2 } });
+  await rows.nth(2).locator(".drag-handle").dragTo(rows.nth(0), { targetPosition: { x: 20, y: 2 } });
   await expect(page.getByText("Rule saved")).toBeVisible();
   expect(await names(page)).toEqual(["Rule C", "Rule A", "Rule B"]);
   expect(await hrefOf(page, "Rule C"), "Rule C keeps its id when it moves to the top").toBe(idC);
+});
+
+// Why (#1138): the order is the precedence, and a keyboard user must be able to set it. The handle is a real button named
+// after its rule (at least 24 px, WCAG 2.5.8); Enter opens Move up / Move down, and the row itself is not draggable, so a
+// press on its link or text no longer starts a drag.
+test("keyboard: Tab to the handle, Enter, Move down reorders; the row is not draggable", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(app.url + "/policy");
+  const before = await names(page);
+  const first = before[0];
+  const handleName = `Move ${first}`;
+  let reached = false;
+  for (let i = 0; i < 60 && !reached; i++) {
+    await page.keyboard.press("Tab");
+    reached = await page.evaluate((n) => document.activeElement?.getAttribute("aria-label") === n, handleName);
+  }
+  expect(reached, `Tab reaches the handle "${handleName}"`).toBe(true);
+  const handle = page.getByLabel(handleName, { exact: true });
+  const box = (await handle.boundingBox())!;
+  expect(Math.min(box.width, box.height), "the handle is at least 24 px").toBeGreaterThanOrEqual(24);
+  const row = page.locator("section#rules tbody tr").first();
+  expect(await row.evaluate((el) => (el as HTMLElement).draggable), "the row is not draggable").toBe(false);
+  expect(await handle.evaluate((el) => (el as HTMLElement).draggable), "the handle is the drag source").toBe(true);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: `Move down: ${first}` }).first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  const ruleLinks = page.locator("section#rules tbody td.p1 a");
+  await expect(ruleLinks).toHaveText([before[1], first, ...before.slice(2)]);
+  // and back, by the handle's menu with the mouse, so the other tests start from the order they expect
+  await page.getByLabel(`Move ${first}`, { exact: true }).click();
+  await page.getByRole("button", { name: `Move up: ${first}` }).first().click();
+  await expect(ruleLinks).toHaveText(before);
+});
+
+// Why (#1138): a drag that starts on the row's text (to select it) or on its link must not reorder the rules: before, the
+// whole row was the drag source and a slip of the mouse moved a rule and stored the order. Only the handle drags.
+test("a drag that starts on the row's text reorders nothing", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(app.url + "/policy");
+  const before = await names(page);
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") posts.push(r.url());
+  });
+  const rows = page.locator("section#rules tbody tr");
+  const from = (await rows.nth(2).locator("td[data-label=Setting]").boundingBox())!;
+  const to = (await rows.nth(0).boundingBox())!;
+  await page.mouse.move(from.x + 10, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 200, to.y + 4, { steps: 12 });
+  await page.mouse.up();
+  // a negative: give a (wrongly started) drag the time its dragend and form post need
+  await page.waitForTimeout(500);
+  expect(posts, "no order was posted").toEqual([]);
+  expect(await names(page)).toEqual(before);
 });
 
 // Why: Move up / Move down in the row menu are the way to reorder on a phone and without
@@ -52,11 +110,12 @@ test("without JavaScript the row menu moves a rule down and back up", async ({ b
   await page.goto(app.url + "/policy");
   const before = await names(page);
   const first = before[0];
-  await page.locator("section#rules tbody tr").first().locator("summary").click();
-  await page.getByRole("button", { name: "Move down" }).first().click();
+  // the buttons are named after their rule (#1138: "Move down: <rule>"), and the row has two menus (handle and Actions)
+  await page.getByLabel(`Actions for ${first}`).click();
+  await page.getByRole("button", { name: `Move down: ${first}` }).click();
   expect(await names(page)).toEqual([before[1], first, ...before.slice(2)]);
-  await page.locator("section#rules tbody tr").nth(1).locator("summary").click();
-  await page.getByRole("button", { name: "Move up" }).first().click();
+  await page.getByLabel(`Actions for ${first}`).click();
+  await page.getByRole("button", { name: `Move up: ${first}` }).click();
   expect(await names(page)).toEqual(before);
   await ctx.close();
 });
@@ -94,7 +153,7 @@ test("an operator sees the table without handle, menu, Pause or New rule", async
   await page.setExtraHTTPHeaders(operator);
   await page.goto(app.url + "/policy");
   await expect(page.locator("section#rules tbody tr")).toHaveCount(3);
-  await expect(page.locator(".pol-grip")).toHaveCount(0);
+  await expect(page.locator(".drag-handle")).toHaveCount(0);
   await expect(page.getByLabel(/^Actions for/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "New rule" })).toHaveCount(0);
@@ -109,8 +168,8 @@ test("the first row's menu opens downwards", async ({ page }) => {
   await page.goto(app.url + "/policy");
   const row = page.locator("section#rules tbody tr").first();
   await row.getByLabel(/^Actions for/).click();
-  const btn = (await row.locator("summary").boundingBox())!;
-  const body = (await row.locator(".rowmenu-body").boundingBox())!;
+  const btn = (await row.getByLabel(/^Actions for/).boundingBox())!;
+  const body = (await row.locator("details:has(summary[aria-label^='Actions for']) .rowmenu-body").boundingBox())!;
   expect(body.y, "the menu starts below its button").toBeGreaterThanOrEqual(btn.y + btn.height - 1);
 });
 

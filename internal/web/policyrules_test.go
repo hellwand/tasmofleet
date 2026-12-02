@@ -187,7 +187,7 @@ func TestPolicyRulesOperatorIsReadOnly(t *testing.T) {
 		t.Fatalf("operator view: %d", r.StatusCode)
 	}
 	for _, bad := range []string{`name="want"`, `name="command"`, "/policy/rules/save", "/policy/rules/delete", "/policy/io/import", "/policy/rules/revert",
-		"/policy/rules/duplicate", "/policy/rules/order", "New rule", "Actions for", "Import…", "draggable", "Drag", "/policy/live/pause"} {
+		"/policy/rules/duplicate", "/policy/rules/order", "New rule", "Actions for", "Import…", "draggable", "Drag", "drag the handle", "Move ", "/policy/live/pause"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("operator page renders a write control: %q", bad)
 		}

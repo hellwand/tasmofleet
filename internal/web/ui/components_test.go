@@ -1169,3 +1169,26 @@ func TestBannerAndToastTakeTheToneClassOfTheTone(t *testing.T) {
 		}
 	}
 }
+
+// Why (#1138): the drag handle of an ordered list was a hand-written btn in the policy page, outside the component
+// layer. HandleMenu is the one place that writes it, and its contract is what the page script and the screen reader
+// rely on: the summary is the only draggable element, it is named by the label (not hidden), it carries the generic
+// drag-handle class the script keys on, and the panel holds the caller's moves.
+func TestHandleMenu(t *testing.T) {
+	got := withChildren(t, HandleMenu(`Move "A"`, false), `<form>M</form>`)
+	for _, want := range []string{
+		`<details class="rowmenu umenu handle-menu">`,
+		`<summary class="btn btn-ghost btn-icon btn-sm icon drag-handle" draggable="true" aria-label="Move &#34;A&#34;" title="Drag to reorder">⋮⋮</summary>`,
+		`<div class="rowmenu-body menu-panel"><form>M</form></div>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Count(got, `draggable="true"`) != 1 || strings.Contains(got, "aria-hidden") {
+		t.Errorf("one drag source, not hidden: %s", got)
+	}
+	if up := withChildren(t, HandleMenu("x", true), ""); !strings.Contains(up, `class="rowmenu umenu handle-menu up"`) {
+		t.Errorf("up opens above: %s", up)
+	}
+}

@@ -14120,6 +14120,18 @@ main.bare {
 }
 tbody[data-rule-list] > tr.is-drag {
   opacity: 0.4;
+  user-select: none;
+}
+/* the handle's menu opens into the table (the handle is the first cell, the row menu's panel hangs from the last) */
+tbody[data-rule-list] .handle-menu > .rowmenu-body {
+  left: 0;
+  right: auto;
+}
+/* the sentence under the table names the drag only where the handle is drawn */
+@media (max-width: 44.99rem) {
+  .pol-drag-hint {
+    display: none;
+  }
 }
 /* the rule table sits in its card edge to edge from 45rem (design-system.md, Data tables): the header band spans
    the card, whose corners it follows; below it every row is a card of its own and keeps the padding */
@@ -14169,7 +14181,7 @@ tbody[data-rule-list] td[data-label="Compliance"] > div > span {
   }
 }
 @media (max-width: 44.99rem) {
-  tbody[data-rule-list] td[aria-hidden="true"] {
+  tbody[data-rule-list] td.pol-handle {
     display: none;
   }
   /* 40 px touch targets: the row menu (the summary's buttons are .btn-sm, --ctl-sm tall) */
@@ -14266,15 +14278,15 @@ a.pol-tpl {
 .pol-cards {
   gap: var(--card-gap);
 }
-.pol-grip {
-  width: 24px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  color: var(--color-text-3);
+/* the drag handle of an ordered row (ui.HandleMenu, #1138): a 32 px button (the 24 px minimum), the one drag source; touch-action: none
+   keeps a touch on it from scrolling the page instead of dragging */
+.drag-handle {
   cursor: grab;
+  touch-action: none;
   letter-spacing: -2px;
-  font-size: var(--fs-small);
+}
+.drag-handle:active {
+  cursor: grabbing;
 }
 .pol-sev {
   font-weight: 500;

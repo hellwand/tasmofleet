@@ -527,6 +527,20 @@ templ MenuButton(label, title string) {
 	<summary class="btn btn-ghost btn-icon icon" aria-label={ label } if title != "" { title={ title } }>⋯</summary>
 }
 
+// HandleMenu is the handle of an ordered list row (the rule table, #1138): a <details class="rowmenu umenu handle-menu">
+// whose summary is the drag handle (the glyph ⋮⋮, draggable="true", named by label, title "Drag to reorder") and whose
+// panel is the children: the row's moves as forms that post, like the device list's own panel (MenuItem carries only a
+// link). The handle is the one drag source of the list (the row is not draggable) and a button for a keyboard or a
+// touch. Up opens the panel above the handle (last rows). A page's script keys on .drag-handle.
+templ HandleMenu(label string, up bool) {
+	<details class={ "rowmenu", "umenu", "handle-menu", templ.KV("up", up) }>
+		<summary class="btn btn-ghost btn-icon btn-sm icon drag-handle" draggable="true" aria-label={ label } title="Drag to reorder">⋮⋮</summary>
+		<div class="rowmenu-body menu-panel">
+			{ children... }
+		</div>
+	</details>
+}
+
 templ rowMenu(label string, items []MenuItem, up, static bool) {
 	<details class={ "rowmenu", "umenu", templ.KV("up", up) } open?={ static } data-static?={ static }>
 		@MenuButton(label, "")

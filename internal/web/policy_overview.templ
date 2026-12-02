@@ -28,7 +28,7 @@ templ policyPage(p policyView) {
 				}
 				<p class="pol-none">
 					if p.Admin {
-						When rules overlap, the higher one wins. Drag ⋮⋮ to reorder.
+						The higher rule wins when rules overlap. Reorder with Move up / Move down in the row menu<span class="pol-drag-hint">, or drag the handle</span>.
 					} else {
 						When rules overlap, the higher one wins.
 					}
@@ -61,8 +61,8 @@ templ ruleDeleteDialog(p policyView) {
 	</dialog>
 }
 
-// policyTable is the rule table. Admins get the drag handle and the row menu; on a phone every
-// row is a card (name, menu, then the labelled values).
+// policyTable is the rule table. Admins get the handle (the only drag source, and a menu with the moves) and the row
+// menu; on a phone every row is a card (name, menu, then the labelled values) and the handle is not drawn.
 templ policyTable(p policyView) {
 	<section class="devcard" id="rules" aria-label="Rules, highest first">
 		@ui.Table(ui.TableData{
@@ -87,12 +87,13 @@ templ policyRow(p policyView, i int, r ruleRow) {
 	<tr
 		class={ templ.KV("is-saved", r.Saved) }
 		data-rule-idx={ itoa(i) }
-		if p.Admin {
-			draggable="true"
-		}
 	>
 		if p.Admin {
-			<td aria-hidden="true"><span class="pol-grip" title="Drag to reorder">⋮⋮</span></td>
+			<td class="pol-handle">
+				if !(r.First && r.Last) {
+					@policyMoveMenu(p, r)
+				}
+			</td>
 		}
 		<td class="p1" data-label="Rule">
 			<a href={ templ.SafeURL(p.Base + rulesPath + "/" + r.ID) }>{ r.Name }</a>
@@ -144,16 +145,11 @@ templ policyRowMenu(p policyView, r ruleRow) {
 			<a class="menu-item" href={ templ.SafeURL(p.Base + rulesPath + "/" + r.ID) }><span>Edit</span></a>
 			<a class="menu-item" href={ templ.SafeURL(p.Base + rulesPath + "/duplicate?id=" + r.ID) }><span>Duplicate</span></a>
 			if r.Disabled {
-				@policyRowOp(p, r, "/enable", "", "list", "Enable")
+				@policyRowOp(p, r, "/enable", "", "list", "Enable", "")
 			} else {
-				@policyRowOp(p, r, "/disable", "", "list", "Disable")
+				@policyRowOp(p, r, "/disable", "", "list", "Disable", "")
 			}
-			if !r.First {
-				@policyRowOp(p, r, "/order", "up", "", "Move up")
-			}
-			if !r.Last {
-				@policyRowOp(p, r, "/order", "down", "", "Move down")
-			}
+			@policyMoves(p, r)
 			<hr/>
 			<a
 				class="menu-item danger"
@@ -166,7 +162,29 @@ templ policyRowMenu(p policyView, r ruleRow) {
 	</details>
 }
 
-templ policyRowOp(p policyView, r ruleRow, path, move, back, label string) {
+// policyMoveMenu is the rule's handle (ui.HandleMenu): the one place a drag starts, and a button for a keyboard or a
+// touch, named after its rule, that opens Move up / Move down (#1138). The panel is the row menu's: the same forms, the
+// same POST with its version check. It is not drawn on a phone (the row menu has the moves).
+templ policyMoveMenu(p policyView, r ruleRow) {
+	@ui.HandleMenu("Move "+r.Name, r.Last && !r.First) {
+		@policyMoves(p, r)
+	}
+}
+
+// policyMoves are the two moves of a rule: the first has no Move up, the last no Move down. The text stays short; the
+// accessible name says which rule moves, because every row carries them (#1138).
+templ policyMoves(p policyView, r ruleRow) {
+	if !r.First {
+		@policyRowOp(p, r, "/order", "up", "", "Move up", "Move up: "+r.Name)
+	}
+	if !r.Last {
+		@policyRowOp(p, r, "/order", "down", "", "Move down", "Move down: "+r.Name)
+	}
+}
+
+// policyRowOp is one row action as a form post; name, when set, is the button's accessible name where the visible
+// label alone would not say which rule it acts on.
+templ policyRowOp(p policyView, r ruleRow, path, move, back, label, name string) {
 	<form method="post" action={ templ.SafeURL(p.Base + rulesPath + path) }>
 		<input type="hidden" name="csrf" value={ p.CSRF }/>
 		<input type="hidden" name="version" value={ vstr(p.Version) }/>
@@ -177,7 +195,7 @@ templ policyRowOp(p policyView, r ruleRow, path, move, back, label string) {
 		if back != "" {
 			<input type="hidden" name="back" value={ back }/>
 		}
-		<button type="submit" class="menu-item">{ label }</button>
+		<button type="submit" class="menu-item" if name != "" { aria-label={ name } }>{ label }</button>
 	</form>
 }
 

@@ -316,10 +316,13 @@
   function cards() {
     return Array.prototype.slice.call(list.querySelectorAll("[data-rule-idx]"));
   }
+  // The handle (summary.drag-handle) is the one drag source (#1138): the row is not draggable, so a press on its link or
+  // its text selects and follows as usual. A drag that starts anywhere else is not ours.
   list.addEventListener("dragstart", function (e) {
-    var c =
-      e.target instanceof Element ? e.target.closest("[data-rule-idx]") : null;
-    if (!c || !c.draggable) {
+    var t = e.target instanceof Element ? e.target : null;
+    var grip = t ? t.closest(".drag-handle") : null;
+    var c = grip ? grip.closest("[data-rule-idx]") : null;
+    if (!c) {
       return;
     }
     dragged = c;

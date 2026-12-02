@@ -91,7 +91,7 @@ test("phone: the rule table becomes cards and a rule card keeps its menu", async
   const card = page.locator("section#rules tbody tr").first();
   await expect(card.locator("td.p1 a")).toHaveText("Keep power state");
   await expect(card.locator("td[data-label=Setting]")).toContainText("SetOption0");
-  await expect(card.locator(".pol-grip")).toBeHidden();
+  await expect(card.locator(".drag-handle")).toBeHidden();
   const box = (await card.boundingBox())!;
   const menu = (await card.getByLabel(/^Actions for/).boundingBox())!;
   expect(menu.x + menu.width).toBeLessThanOrEqual(box.x + box.width + 0.5);

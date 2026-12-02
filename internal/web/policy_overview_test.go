@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -177,8 +178,92 @@ func TestPolicyOverviewMoveEntriesWorkWithoutJavaScript(t *testing.T) {
 	if !strings.Contains(rows[1], `name="id" value="`+ids[1]+`"`) {
 		t.Error("the move form must name the rule by id")
 	}
-	if !strings.Contains(rows[0], `draggable="true"`) || !strings.Contains(rows[0], "⋮⋮") {
-		t.Error("an admin can drag a row")
+}
+
+// Why (#1138): a row that is draggable all over starts a drag from its link, its text and its menu, and a keyboard or
+// screen-reader user has no handle to reach. The handle is the one drag source and a real control with the rule's name,
+// so a screen reader says what it moves; the row itself is not draggable and no cell of it is hidden from assistive
+// technology.
+func TestPolicyOverviewHandleIsANamedControlAndTheOnlyDragSource(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	threeRules(t, e)
+	_, body := e.do(t, "GET", "/policy", "admin", nil)
+	rows := regexp.MustCompile(`(?s)<tr class[^>]*>.*?</tr>`).FindAllString(body, -1)
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	rowTag := regexp.MustCompile(`<tr [^>]*>`).FindString(rows[1])
+	if strings.Contains(rowTag, "draggable") {
+		t.Errorf("the row must not be draggable, only its handle: %s", rowTag)
+	}
+	if strings.Contains(rows[1], `<td aria-hidden`) {
+		t.Error("no cell of the row may be hidden from a screen reader (the handle is a control)")
+	}
+	grip := regexp.MustCompile(`<summary[^>]*drag-handle[^>]*>`).FindString(rows[1])
+	if !strings.Contains(grip, `aria-label="Move B"`) || !strings.Contains(grip, `draggable="true"`) {
+		t.Errorf("the handle is a summary named after the rule and draggable, got %q", grip)
+	}
+	if !strings.Contains(rows[1], "⋮⋮") {
+		t.Error("the handle shows the grip glyph")
+	}
+	if got := strings.Count(rows[1], `draggable="true"`); got != 1 {
+		t.Errorf("%d drag sources in a row, want the handle only", got)
+	}
+}
+
+// Why (#1138): the handle opens Move up / Move down; with one rule there is nothing to move, so no control that opens an
+// empty menu (and no grip to drag a rule above nothing). The cell stays so the row keeps the table's column count.
+func TestPolicyOverviewLoneRuleHasNoHandle(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	saveRule(t, e, url.Values{"name": {"Only"}, "version": {"0"}})
+	_, body := e.do(t, "GET", "/policy", "admin", nil)
+	if strings.Contains(body, "drag-handle") || strings.Contains(body, "⋮⋮") || strings.Contains(body, "Move Only") {
+		t.Error("a lone rule gets no drag handle")
+	}
+	row := regexp.MustCompile(`(?s)<tr class[^>]*>.*?</tr>`).FindString(body)
+	if got, want := strings.Count(row, "<td"), 7; got != want {
+		t.Errorf("%d cells in the lone rule's row, want %d (handle cell kept for the column count)", got, want)
+	}
+}
+
+// Why (#1138): the visible text of Move up / Move down is the short form, but several rows each carry one, so a screen
+// reader (or a voice-control list) must be told which rule a button moves. The accessible name names the rule, in the
+// handle's menu and in the row menu alike.
+func TestPolicyOverviewMoveEntriesNameTheirRule(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	threeRules(t, e)
+	_, body := e.do(t, "GET", "/policy", "admin", nil)
+	rows := regexp.MustCompile(`(?s)<tr class[^>]*>.*?</tr>`).FindAllString(body, -1)
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	if got := strings.Count(rows[1], `aria-label="Move up: B"`); got != 2 {
+		t.Errorf("Move up: B appears %d times in row B (handle menu and row menu), want 2", got)
+	}
+	if got := strings.Count(rows[1], `aria-label="Move down: B"`); got != 2 {
+		t.Errorf("Move down: B appears %d times in row B, want 2", got)
+	}
+	if !regexp.MustCompile(`aria-label="Move up: B"[^>]*>Move up</button>`).MatchString(rows[1]) {
+		t.Error("the visible text stays Move up")
+	}
+	if strings.Contains(rows[0], `Move up: A`) || strings.Contains(rows[2], `Move down: C`) {
+		t.Error("the first rule has no Move up, the last no Move down")
+	}
+}
+
+// Why (#1138): the hint tells an admin the two ways to reorder. The drag half is dropped below 45rem (CSS), because the
+// handle is hidden there; the sentence the phone keeps must still say how to reorder.
+func TestPolicyOverviewHintNamesTheMenuAndTheHandle(t *testing.T) {
+	e, _, _ := rulesEnv(t, "")
+	threeRules(t, e)
+	_, body := e.do(t, "GET", "/policy", "admin", nil)
+	for _, want := range []string{"The higher rule wins when rules overlap. Reorder with Move up / Move down in the row menu", `<span class="pol-drag-hint">, or drag the handle</span>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("hint lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "Drag ⋮⋮") {
+		t.Error("the old hint names a grip that is hidden on a phone")
 	}
 }
 
