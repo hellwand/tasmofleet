@@ -54,6 +54,17 @@ async function shot(page: Page, name: string) {
 const group = (page: Page, device: string) => page.locator("tbody[data-dev-group]", { has: page.locator("tr.pol-grp", { hasText: device }) });
 const box = (page: Page, device: string, rule: string) => page.getByRole("checkbox", { name: `Select ${rule} on ${device}` });
 
+// Why (#1142, A5-028): on a phone the family and address stood beside the name in a narrow column, and every row
+// repeated "Device →". The meta takes its own line under the name, and the one link sits on the group header.
+async function expectPhoneHeader(page: Page, device: string) {
+  const head = group(page, device).locator("tr.pol-grp");
+  const name = (await head.locator(".pol-grp-name").boundingBox())!;
+  const meta = (await head.locator(".pol-grp-meta").boundingBox())!;
+  expect(meta.y, "the meta starts at or below the bottom of the name").toBeGreaterThanOrEqual(name.y + name.height - 1);
+  await expect(group(page, device).locator("tr.pol-grp").getByRole("link", { name: /^Device →/ })).toHaveCount(1);
+  await expect(group(page, device).locator("tr:not(.pol-grp)").getByRole("link", { name: /Device →/ })).toHaveCount(0);
+}
+
 // Why: before anything was read no device can be judged, so there is nothing to fix; the way out is
 // a backup (for the settings it decodes). "Back up these N" must open the scope page with exactly the
 // devices of the list, and running it starts a Back up transaction.
@@ -62,16 +73,16 @@ test("nothing read yet: the table is empty and Back up these N backs up exactly 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(app.url + "/policy/deviations");
   await expect(page.getByText("No device deviates from a rule.")).toBeVisible();
-  await expect(page.getByText(/\d+ devices cannot be judged/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Not judged" })).toBeVisible();
+  await expect(page.locator("#unjudged .ucard-sub")).toContainText(/\d+ devices/);
   await expect(page.getByRole("button", { name: /Make compliant/ })).toHaveCount(0);
-  await page.locator("details#unjudged > summary").click();
+  await expect(page.locator("section#unjudged")).toBeVisible(); // a section on the page, not a fold (#1142)
   await shot(page, "empty");
 
   // the scope page leaves out a device the health tracker has not seen answer yet: retry until it has
   await expect(async () => {
     await page.goto(app.url + "/policy/deviations?q=lamp-1m");
-    await page.locator("details#unjudged > summary").click();
-    await expect(page.locator("details#unjudged .tag")).toHaveText(["lamp-1m"]);
+    await expect(page.locator("#unjudged .pol-unj-list a")).toHaveText(["lamp-1m"]);
     await page.getByRole("button", { name: "Back up these 1" }).click();
     await expect(page.getByRole("heading", { name: "Back up devices", level: 1 })).toBeVisible();
     await expect(page.locator(".bk-row")).toHaveCount(1);
@@ -107,7 +118,8 @@ test("deviations are grouped by device; Required rows start ticked, Advisory row
   await expect(box(page, "plug-4m-http", "Power after outage")).toBeChecked();
   await expect(box(page, "plug-4m-http", "LED hint")).not.toBeChecked();
   await expect(g.getByRole("link", { name: "Device →" }).first()).toHaveAttribute("href", /\/devices\/\d+$/);
-  await shot(page, "deviations");
+  await shot(page, "deviations-normal");
+  await expect(page.getByRole("link", { name: /^Not judged/ })).toHaveCount(0); // a section, not a chip (#1142)
 
   await page.getByRole("link", { name: /^Advisory/ }).click();
   await expect(page).toHaveURL(/show=advisory/);
@@ -116,6 +128,19 @@ test("deviations are grouped by device; Required rows start ticked, Advisory row
 
   await page.goto(app.url + "/policy/deviations?q=plug-4m-http");
   await expect(page.locator("tbody[data-dev-group]")).toHaveCount(1);
+});
+
+// Why (#1142, #907): the group header at 375 px: the meta under the name, one "Device →" on the header, and a row that
+// reads "Expected, now Actual" on one line. The old "Not judged" chip link is a plain address now: ?show=unknown shows All.
+test("at 375 px the meta sits under the name, Device → is on the header and ?show=unknown shows All", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(app.url + "/policy/deviations?show=unknown");
+  await expect(page.getByRole("link", { name: /^All/ })).toHaveAttribute("aria-current", "page");
+  await expect(group(page, "plug-4m-http")).toBeVisible({ timeout: 60_000 });
+  await expectPhoneHeader(page, "plug-4m-http");
+  const row = group(page, "plug-4m-http").locator("tr:not(.pol-grp)").first();
+  await expect(row.locator("td.pol-dev-val")).toContainText(/, now /);
 });
 
 // Why: "Make compliant" must write exactly what is ticked. Only the PowerOnState row of one device is

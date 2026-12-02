@@ -182,12 +182,17 @@ func TestDownloadFailedSaysWhyAsText(t *testing.T) {
 	}
 }
 
-// Why: the Actual value of a deviating row was marked by the amber tint alone. The cell now says "differs" in
-// words for a screen reader and carries a not-equal sign for everyone else.
+// Why: the Actual value of a deviating row was marked by the amber tint alone. The cell says it in words: the visible
+// "now" names the value as the current one next to the expected one, and a screen reader hears "differs". The test
+// fails when only the colour class marks the value.
 func TestDeviationActualIsMarkedBeyondColour(t *testing.T) {
 	body := devPage(t, "admin", "", devReport())
-	cell := between(body, `<td data-label="Actual"`, "</td>")
-	if !strings.Contains(cell, `<span class="pol-dev-mark" aria-hidden="true">≠</span>`) || !strings.Contains(cell, `<span class="sr-only">Differs: </span>`) {
-		t.Errorf("the Actual cell has no marker beyond its colour: %s", cell)
+	row := between(body, `value="1:r1"`, "</tr>")
+	cell := between(row, `class="pol-dev-val"`, "</td>")
+	if !strings.Contains(joinedText(cell), "0, now 3") {
+		t.Errorf("the cell does not say which value is the current one in words: %s", joinedText(cell))
+	}
+	if !strings.Contains(cell, `<span class="sr-only"> (differs)</span>`) {
+		t.Errorf("the cell has no marker beyond its colour for a screen reader: %s", cell)
 	}
 }

@@ -628,8 +628,7 @@ export type TableGuardId = "s" | "r" | "t";
  * entry is reported as an annotation ("clean now"). There is no blanket switch.
  */
 export const knownLayoutIssues: Record<string, { findings: string; guards: (GuardId | TableGuardId)[] }> = {
-  // red on main when the table guards of #821 landed: each finding has its own issue, the guard stays on
-  "policy deviations 375px": { findings: "#907 (a host name breaks inside a label)", guards: ["w"] },
+  // empty since #907 was fixed (#1142): an entry names a page red on main for a finding that has its own issue
 };
 
 /**

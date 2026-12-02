@@ -136,20 +136,21 @@ test("Firmware and the release page: a failed download says why in the file's ro
   }
 });
 
-// Why: the differing Actual value was told from the Expected one by an amber tint alone. It carries a not-equal sign for
-// everyone and the word "Differs" for a screen reader, and its title repeats what the cell shows.
+// Why: the differing Actual value was told from the Expected one by an amber tint alone. The cell reads "Expected, now
+// Actual" in words (#1142), a screen reader hears "(differs)", and each value's title only repeats what the cell shows.
 test("Policy deviations: the Actual value is marked beyond its colour", async ({ page }) => {
   await page.setExtraHTTPHeaders(admin);
   await page.setViewportSize({ width: 1280, height: 900 });
   await runLiveCheck(page);
-  const cells = page.locator("td[data-label=Actual]");
+  const cells = page.locator("td.pol-dev-val");
   expect(await cells.count()).toBeGreaterThan(0);
   for (const c of await cells.all()) {
-    await expect(c.locator(".pol-dev-mark")).toBeVisible();
-    await expect(c.locator(".pol-dev-mark")).toHaveText("≠");
-    await expect(c.locator(".sr-only")).toHaveText("Differs:");
-    const title = (await c.getAttribute("title")) ?? "";
-    expect(await c.innerText(), "the title only repeats the visible value").toContain(title);
+    await expect(c).toContainText(/, now /);
+    await expect(c.locator(".sr-only")).toHaveText("(differs)");
+    for (const v of await c.locator(".pol-dev-v").all()) {
+      const title = (await v.getAttribute("title")) ?? "";
+      expect(await v.innerText(), "the title only repeats the visible value").toContain(title);
+    }
   }
 });
 

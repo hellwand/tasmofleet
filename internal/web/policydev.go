@@ -13,8 +13,8 @@ import (
 )
 
 // The Deviating devices tab (/policy/deviations): every deviation of every device, grouped by
-// device, with a box per row for Make compliant, and the devices that cannot be judged yet
-// with the way to change that (a backup, or a live read). Nothing is written from here: the
+// device, with a box per row for Make compliant, and the Not judged section below it: the devices that
+// cannot be judged yet with the way to change that (a backup, or a live read). Nothing is written from here: the
 // boxes post to the Make compliant preview.
 
 const policyDevPath = policyPath + "/deviations"
@@ -65,7 +65,6 @@ type devView struct {
 	Failed       bool // the report could not be built: the live check says why
 	Show, Q      string
 	NReq, NAdv   int
-	NUnknown     int
 	Groups       []devGroup
 	Checked      int
 	Pickable     int
@@ -88,7 +87,7 @@ func (h *handler) devRender(w http.ResponseWriter, r *http.Request, status int, 
 	p := devView{Base: v.Base, CSRF: v.CSRF, Admin: v.IsAdmin, Failed: repErr != nil,
 		CanFix: v.IsAdmin && h.d.PolicyFix != nil, CanBackup: v.IsAdmin && h.d.BackupBatch != nil}
 	p.Show = r.URL.Query().Get("show")
-	if !slices.Contains([]string{"required", "advisory", "unknown"}, p.Show) {
+	if !slices.Contains([]string{"required", "advisory"}, p.Show) {
 		p.Show = ""
 	}
 	p.Q = strings.TrimSpace(r.URL.Query().Get("q"))
@@ -108,8 +107,8 @@ func (h *handler) devRender(w http.ResponseWriter, r *http.Request, status int, 
 	h.show(w, r, status, "policy_deviations", v, policyDevPage(p))
 }
 
-// devFill groups the report's deviations by device and sorts the unjudged devices into the two
-// folds. Tile and filter numbers come from the whole report; ?show= and ?q= only narrow the table.
+// devFill groups the report's deviations by device and sorts the unjudged devices into the
+// three lists of the Not judged section. Tile and filter numbers come from the whole report; ?show= and ?q= only narrow the table.
 func (h *handler) devFill(p *devView, rep PolicyReport) {
 	now := h.d.Clock.Now()
 	byDev := make(map[model.DeviceID]model.Device, len(rep.Devices))
@@ -169,7 +168,7 @@ func (h *handler) devFill(p *devView, rep PolicyReport) {
 		}
 		for _, row := range rs {
 			switch {
-			case p.Show == "required" && !row.Required, p.Show == "advisory" && row.Required, p.Show == "unknown":
+			case p.Show == "required" && !row.Required, p.Show == "advisory" && row.Required:
 				continue
 			case q != "" && !strings.Contains(strings.ToLower(d.Name), q) && !strings.Contains(strings.ToLower(row.Rule), q):
 				continue
@@ -194,7 +193,6 @@ func (h *handler) devFill(p *devView, rep PolicyReport) {
 		if len(rs) == 0 || deviates[d.ID] {
 			continue
 		}
-		p.NUnknown++
 		if q != "" && !strings.Contains(strings.ToLower(d.Name), q) {
 			continue
 		}
@@ -216,7 +214,7 @@ func (h *handler) devFill(p *devView, rep PolicyReport) {
 	}
 }
 
-// unjudgedMeta is the grey note of the "cannot be judged" fold: what is missing, and for the devices
+// unjudgedMeta is the grey note under the title of the Not judged section: what is missing, and for the devices
 // on safeboot or minimal firmware, that the firmware is the reason (#558).
 func (p devView) unjudgedMeta() string {
 	switch {

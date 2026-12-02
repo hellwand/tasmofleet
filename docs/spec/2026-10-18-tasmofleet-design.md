@@ -2324,8 +2324,10 @@ note, "chip family unknown", "not readable live", or, when none of those applies
 no stored backup and "not in backup" for one whose backups cannot answer the setting (only the settings in
 `policy.decodedKeys` are read from a backup); an offline device gets the prefix "offline · ".
 
-The Deviating devices tab (`GET /policy/deviations`, `?show=required|advisory|unknown`, `?q=`) lists every
-deviation grouped by device. Admins get a box per row read live (a backup-only value has none): Required rows
+The Deviating devices tab (`GET /policy/deviations`, `?show=required|advisory`, `?q=`; any other `show` value is All) lists every
+deviation grouped by device (#1142). The group header holds the device name (broken at its dots and dashes only,
+`ui.Soft`), its family and address with the count (below 45rem the meta takes a line of its own under the name) and
+the one "Device →" link; a row reads Rule, "Expected, now Actual" on one line, and Source. Admins get a box per row read live (a backup-only value has none): Required rows
 start ticked, Advisory rows never do. The boxes post `pick=<deviceID>:<ruleID>` to `/policy/fix`: with only
 `pick` the plan is exactly the picked deviations. With `only`, `all` or `device` (device tile, overview banner) the
 plan is every Required deviation of those devices, and an Advisory deviation joins only when its pick is
@@ -2344,7 +2346,8 @@ while a tick differs from the drawn plan and Run only while none does; without i
 back to the opening device page when its tile posted the marker `from=device` and that device is the only one on the
 plan, to the Deviating devices tab for a plan picked there, and to the policy page otherwise; the marker is a fixed
 value the server compares and writes back (the preview's forms carry it, so it survives Update plan), never a
-URL. Devices that cannot be judged sit in a fold: those with an unknown value a
+URL. Devices that cannot be judged are the section "Not judged" below the list, not a filter chip (#1142): those on
+safeboot or minimal firmware say so beside their name (#558); those with an unknown value a
 backup decodes (`policy.BackupReadable`) get "Back up these N" (POST `/devices/bulk/backup`, admin), the others a
 hint and Run now.
 

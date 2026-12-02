@@ -7,7 +7,7 @@ import (
 )
 
 // policyDevPage is GET /policy/deviations: the filter row, the deviations grouped by device (a box
-// per row for Make compliant) and the fold of the devices that cannot be judged.
+// per row for Make compliant) and, below them, the section of the devices that cannot be judged.
 templ policyDevPage(p devView) {
 	<div class="pol-page">
 		@policyShell(p.Head) {
@@ -15,9 +15,7 @@ templ policyDevPage(p devView) {
 				@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: "No deviations can be shown: the live check failed. Retry it in the Live check tile.", Alert: true})
 			} else {
 				@policyDevToolbar(p)
-				if p.Show != "unknown" {
-					@policyDevTable(p)
-				}
+				@policyDevTable(p)
 				@policyDevUnjudged(p)
 			}
 		}
@@ -36,7 +34,6 @@ templ policyDevToolbar(p devView) {
 			@policyDevChip(p, "", "All", p.NReq+p.NAdv)
 			@policyDevChip(p, "required", "Required", p.NReq)
 			@policyDevChip(p, "advisory", "Advisory", p.NAdv)
-			@policyDevChip(p, "unknown", "Not judged", p.NUnknown)
 		</div>
 		<form method="get" action={ templ.SafeURL(p.Base + policyDevPath) } class="pol-dev-q" role="search">
 			if p.Show != "" {
@@ -44,7 +41,7 @@ templ policyDevToolbar(p devView) {
 			}
 			<input type="search" name="q" value={ p.Q } placeholder="Filter devices…" aria-label="Filter devices" data-dev-filter/>
 		</form>
-		if p.CanFix && p.Show != "unknown" && p.Pickable > 0 {
+		if p.CanFix && p.Pickable > 0 {
 			@ui.Button(ui.Btn{Kind: "primary", Type: "submit", Form: "dev-pick"}) {
 				<span data-pick-label>{ "Make compliant… (" + itoa(p.Checked) + " selected)" }</span>
 			}
@@ -73,18 +70,19 @@ templ policyDevTable(p devView) {
 								<th class="sel"><input type="checkbox" data-pick-all hidden aria-label="Select all"/></th>
 							}
 							<th>Device / rule</th>
-							<th>Expected</th>
-							<th>Actual</th>
+							<th>Expected, now</th>
 							<th>Source</th>
-							<th><span class="sr-only">Open</span></th>
 						</tr>
 					</thead>
 					for _, g := range p.Groups {
 						<tbody data-dev-group>
 							<tr class="pol-grp">
-								<td colspan="6">
-									<a href={ templ.SafeURL(p.Base + "/devices/" + devStr(g.ID)) }>{ g.Name }</a>
-									<span class="pol-none">{ g.meta() } · { g.Count }</span>
+								<td colspan={ devCols(p) }>
+									<div class="pol-grp-in">
+										<span class="pol-grp-name">@ui.Soft(g.Name)</span>
+										<span class="pol-none pol-grp-meta">{ g.meta() } · { g.Count }</span>
+										<a class="pol-grp-open" href={ templ.SafeURL(p.Base + "/devices/" + devStr(g.ID)) }>Device →<span class="sr-only">{ " " + g.Name }</span></a>
+									</div>
 								</td>
 							</tr>
 							for _, r := range g.Rows {
@@ -104,15 +102,13 @@ templ policyDevTable(p devView) {
 											@ui.Badge(ui.ToneAccent, "Advisory")
 										}
 									</td>
-									<td data-label="Expected" title={ r.Expected }><span class="mono pol-dev-v">{ r.Expected }</span></td>
-									<td data-label="Actual" title={ r.Actual }><span class="mono pol-dev-v pol-dev-bad"><span class="pol-dev-mark" aria-hidden="true">≠</span><span class="sr-only">Differs: </span>{ r.Actual }</span></td>
+									<td class="pol-dev-val"><span class="pol-dev-line"><span class="mono pol-dev-v" title={ r.Expected }>{ r.Expected }</span>, now <span class="mono pol-dev-v pol-dev-bad" title={ r.Actual }>{ r.Actual }</span><span class="sr-only">{ " (differs)" }</span></span></td>
 									<td data-label="Source">
 										@ui.StampedText(r.Source)
 										if r.NotLiveNote != "" {
 											<span class="pol-none">{ r.NotLiveNote }</span>
 										}
 									</td>
-									<td data-label="Device" class="rowacts"><a href={ templ.SafeURL(p.Base + "/devices/" + devStr(g.ID)) }>Device →</a></td>
 								</tr>
 							}
 						</tbody>
@@ -123,30 +119,30 @@ templ policyDevTable(p devView) {
 	}
 }
 
-// policyDevUnjudged is the fold of the devices that cannot be judged: the ones a backup would tell
-// (a button for admins) and the ones only a live read tells (Run now).
+// policyDevUnjudged is the section of the devices that cannot be judged, below the list: the ones a backup
+// would tell (a button for admins), the ones only a live read tells (Run now) and the ones on safeboot or
+// minimal firmware, each with its reason.
 templ policyDevUnjudged(p devView) {
 	if len(p.Backup)+len(p.Live)+len(p.Firmware) > 0 {
-		<details class="fold" id="unjudged" open?={ p.Show == "unknown" }>
-			<summary>{ plural(len(p.Backup)+len(p.Live)+len(p.Firmware), "device") } cannot be judged<span class="meta">{ p.unjudgedMeta() }</span></summary>
+		@ui.CardOf(ui.CardData{Title: "Not judged", Sub: plural(len(p.Backup)+len(p.Live)+len(p.Firmware), "device") + " · " + p.unjudgedMeta(), Class: "pol-unj", ID: "unjudged", LabelledBy: "unjudged-h"}) {
 			if len(p.Firmware) > 0 {
 				<div class="pol-dev-fold">
 					<p class="pol-none">These run safeboot or minimal firmware, which does not know the rule settings, so they are not asked for them. They are checked again about once an hour and read as soon as they run regular firmware.</p>
-					<div class="chips">
+					<ul class="pol-unj-list">
 						for _, c := range p.Firmware {
-							@ui.TagOf(ui.TagData{Label: c.Name, Href: p.Base + "/devices/" + devStr(c.ID), Title: c.Why})
+							<li><a href={ templ.SafeURL(p.Base + "/devices/" + devStr(c.ID)) }>@ui.Soft(c.Name)</a><span class="pol-none">{ " " + c.Why }</span></li>
 						}
-					</div>
+					</ul>
 				</div>
 			}
 			if len(p.Backup) > 0 {
 				<div class="pol-dev-fold">
 					<p class="pol-none">A backup of these would tell their settings.</p>
-					<div class="chips">
+					<ul class="pol-unj-list">
 						for _, c := range p.Backup {
-							@ui.TagOf(ui.TagData{Label: c.Name, Href: p.Base + "/devices/" + devStr(c.ID)})
+							<li><a href={ templ.SafeURL(p.Base + "/devices/" + devStr(c.ID)) }>@ui.Soft(c.Name)</a></li>
 						}
-					</div>
+					</ul>
 					if p.CanBackup {
 						<form method="post" action={ templ.SafeURL(p.Base + "/devices/bulk/backup") } class="pol-inline">
 							<input type="hidden" name="csrf" value={ p.CSRF }/>
@@ -161,11 +157,11 @@ templ policyDevUnjudged(p devView) {
 			if len(p.Live) > 0 {
 				<div class="pol-dev-fold">
 					<p class="pol-none">Only a live read tells these: no backup holds the setting.</p>
-					<div class="chips">
+					<ul class="pol-unj-list">
 						for _, c := range p.Live {
-							@ui.TagOf(ui.TagData{Label: c.Name, Href: p.Base + "/devices/" + devStr(c.ID)})
+							<li><a href={ templ.SafeURL(p.Base + "/devices/" + devStr(c.ID)) }>@ui.Soft(c.Name)</a></li>
 						}
-					</div>
+					</ul>
 					<form method="post" action={ templ.SafeURL(p.Base + "/policy/live") } class="pol-inline">
 						<input type="hidden" name="csrf" value={ p.CSRF }/>
 						<input type="hidden" name="back" value="deviations"/>
@@ -173,8 +169,16 @@ templ policyDevUnjudged(p devView) {
 					</form>
 				</div>
 			}
-		</details>
+		}
 	}
+}
+
+// devCols is the column count of the deviations table: the box (admins), the rule, the values, the source.
+func devCols(p devView) string {
+	if p.CanFix {
+		return "4"
+	}
+	return "3"
 }
 
 func devHref(base, show, q string) string {

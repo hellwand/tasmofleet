@@ -153,9 +153,17 @@ func TestPolicyDeviationsFilters(t *testing.T) {
 	if strings.Contains(q, ">kitchen<") || !strings.Contains(q, ">attic<") {
 		t.Error("q narrows by device name")
 	}
+	// #1142: Not judged is a section below the list, no longer a view. An old link ?show=unknown is a value like any
+	// other that is not a view: the page shows All (no redirect, no shim).
 	unk := devPage(t, "admin", "?show=unknown", devReport())
-	if strings.Contains(unk, `id="deviations"`) || !regexp.MustCompile(`<details class="fold" id="unjudged" open`).MatchString(unk) {
-		t.Error("show=unknown opens the fold and hides the table")
+	if !strings.Contains(unk, `id="deviations"`) || !strings.Contains(unk, "Power after outage") || !strings.Contains(unk, "Local timezone") {
+		t.Error("show=unknown is not a view: the table of every deviation is drawn")
+	}
+	if !regexp.MustCompile(`<a class="chip" href="/tf/policy/deviations" aria-current="page"`).MatchString(unk) {
+		t.Error("show=unknown falls back to All: the All chip is the current one")
+	}
+	if strings.Contains(unk, `name="show"`) {
+		t.Error("show=unknown must not be carried on by the filter form")
 	}
 	if strings.Contains(devPage(t, "admin", "?show=<script>", devReport()), "<script>") {
 		t.Error("an unknown show value is ignored")
@@ -198,9 +206,11 @@ func TestPolicyDeviationsNamesFirmwareThatCannotBeJudged(t *testing.T) {
 	if !strings.Contains(fold, "run safeboot or minimal firmware") || !strings.Contains(fold, "checked again about once an hour") {
 		t.Errorf("the reason is missing:\n%s", fold)
 	}
-	for _, c := range []string{`title="runs safeboot firmware"`, `title="runs minimal firmware"`} {
-		if !strings.Contains(fold, c) {
-			t.Errorf("missing %s", c)
+	// the reason is words on the page: a phone has no hover for a title (#1073, #1142)
+	text := visibleText(fold)
+	for _, c := range []string{"pantry runs safeboot firmware", "cellar runs minimal firmware"} {
+		if !strings.Contains(text, c) {
+			t.Errorf("the reason is not visible text, missing %q in: %s", c, text)
 		}
 	}
 	if strings.Contains(fold, "Back up these") || strings.Contains(fold, "Run now") {
@@ -214,7 +224,11 @@ func TestPolicyDeviationsNamesFirmwareThatCannotBeJudged(t *testing.T) {
 func TestPolicyDeviationsUnjudgedNoteNamesFirmware(t *testing.T) {
 	note := func(rep PolicyReport) string {
 		body := devPage(t, "admin", "", rep)
-		return regexp.MustCompile(`<span class="meta">([^<]*)</span></summary>`).FindStringSubmatch(body[strings.Index(body, `id="unjudged"`):])[1]
+		m := regexp.MustCompile(`<p class="ucard-sub">([^<]*)</p>`).FindStringSubmatch(body[strings.Index(body, `id="unjudged"`):])
+		if m == nil {
+			t.Fatal("the Not judged section has no sub line")
+		}
+		return strings.TrimPrefix(m[1], "2 devices · ")
 	}
 	if got := note(devReport()); got != "no backup or recent reading" {
 		t.Errorf("plain fold: %q", got)
@@ -229,4 +243,77 @@ func TestPolicyDeviationsUnjudgedNoteNamesFirmware(t *testing.T) {
 	if got := note(rep); got != "no backup or recent reading, or safeboot or minimal firmware" {
 		t.Errorf("mixed: %q", got)
 	}
+}
+
+// Why (#1142, A5-026): "Not judged" was a chip with a count that switched the view to an empty table and opened a fold,
+// so the devices it counted were never where the chip took you. It is a section below the list now: the devices and
+// the reason each cannot be judged are on the page that lists the deviations, and the chips only filter the rows.
+func TestPolicyDeviationsNotJudgedIsASectionNotAChip(t *testing.T) {
+	body := devPage(t, "admin", "", devReport())
+	bar := between(body, `class="pol-dev-bar"`, "</form>")
+	if strings.Contains(bar, "Not judged") || strings.Contains(body, "show=unknown") {
+		t.Errorf("the chips filter the table: no Not judged chip, no show=unknown link:\n%s", bar)
+	}
+	i := strings.Index(body, `id="unjudged"`)
+	if i < 0 {
+		t.Fatal("no Not judged section")
+	}
+	if strings.Contains(between(body, `class="pol-page"`, `id="unjudged"`), "<details") {
+		t.Error("the section is open on the page, not a fold")
+	}
+	if tableAt := strings.Index(body, `id="deviations"`); tableAt < 0 || tableAt > i {
+		t.Error("the section sits below the list")
+	}
+	sec := visibleText(between(body, `id="unjudged"`, "</section>"))
+	for _, want := range []string{"Not judged", "2 devices", "pantry", "cellar", "A backup of these would tell their settings.", "Only a live read tells these"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the section lacks %q: %s", want, sec)
+		}
+	}
+}
+
+// Why (#907, #1142): a host name is one word to the browser, so at 375 px it was cut inside "readinglamp". ui.Soft gives
+// it break points at the dots and dashes only. "Device →" sits once on the group header: a row of the same device
+// repeated the link, and the long list of rows was a column of the same words.
+func TestPolicyDeviationsGroupHeaderBreaksNamesAtDotsAndLinksOnce(t *testing.T) {
+	rep := devReport()
+	rep.Devices[0].Name = "kitchen-lamp.example.internal"
+	body := devPage(t, "admin", "", rep)
+	if !strings.Contains(body, "kitchen-<wbr>lamp.<wbr>example.<wbr>internal") {
+		t.Errorf("the group header must hold the name with break points at its dashes and dots:\n%s", between(body, `class="pol-grp"`, "</tr>"))
+	}
+	groups := regexp.MustCompile(`(?s)<tr class="pol-grp">.*?</tr>`).FindAllString(body, -1)
+	if len(groups) != 2 {
+		t.Fatalf("two devices deviate, got %d group headers", len(groups))
+	}
+	for _, g := range groups {
+		if n := strings.Count(g, "Device →"); n != 1 {
+			t.Errorf("the group header links the device once, got %d: %s", n, g)
+		}
+		if !strings.Contains(g, `class="sr-only"`) {
+			t.Errorf("every link says whose device it opens, for a screen reader: %s", g)
+		}
+	}
+	if n := strings.Count(body, "Device →"); n != 2 {
+		t.Errorf("Device → once per group (2), not once per row: %d", n)
+	}
+}
+
+// Why (#1142, A5-028): Expected and Actual were two columns, and on a phone two labelled lines per row. One line says it
+// ("0, now 3"), the amber tint is no longer the only thing that marks the actual value, and no cell asks a title for
+// what the page must say.
+func TestPolicyDeviationsValueReadsOnOneLine(t *testing.T) {
+	body := devPage(t, "admin", "", devReport())
+	if strings.Contains(body, `data-label="Expected"`) || strings.Contains(body, `data-label="Actual"`) {
+		t.Error("Expected and Actual are one cell, not two labelled ones")
+	}
+	row := between(body, `value="1:r1"`, "</tr>")
+	if !strings.Contains(joinedText(row), "0, now 3") {
+		t.Errorf("the row reads Expected, now Actual on one line: %s", joinedText(row))
+	}
+}
+
+// joinedText is html as the words run together on screen: the tags go without a space, so "<b>0</b>, now" reads "0, now".
+func joinedText(html string) string {
+	return strings.Join(strings.Fields(tagRe.ReplaceAllString(html, "")), " ")
 }

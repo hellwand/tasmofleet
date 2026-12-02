@@ -65,7 +65,7 @@ func TestPolicyPagesDrawDeviceNamesInSans(t *testing.T) {
 	fold := page[at:]
 	noMonoName(t, "the not-judged folds of the deviations", fold, "pantry", "cellar")
 	// Expected and Actual are values, not names
-	if !strings.Contains(page, `<td data-label="Actual"`) || !strings.Contains(page, `class="mono pol-dev-v pol-dev-bad"`) {
+	if !strings.Contains(page, `class="mono pol-dev-v pol-dev-bad"`) || !strings.Contains(page, `<span class="mono pol-dev-v" title="0">0</span>`) {
 		t.Errorf("the Actual value of a deviation must stay mono")
 	}
 }

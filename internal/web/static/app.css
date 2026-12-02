@@ -15389,23 +15389,62 @@ details.fold.ud-setpw > summary:hover {
   width: 14rem;
   max-width: 100%;
 }
+/* Expected and Actual are one line, "0, now 3" (#1142). On a desktop each value is cut with an ellipsis and says
+   itself in its title; on a phone there is no hover, so the values wrap and stay readable (below). */
 .pol-dev-v {
-  display: block;
-  max-width: 24rem;
+  display: inline-block;
+  max-width: 16rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: bottom;
 }
 .pol-dev-bad {
   color: var(--color-warn-fg);
-}
-.pol-dev-mark {
-  margin-right: var(--sp-4);
 }
 tr.pol-grp td {
   background: var(--color-surface-2);
   font-size: var(--fs-small);
   color: var(--color-text-2);
+}
+/* the group header: the name (broken at its dots and dashes only), the family and address with the count, and the
+   one link to the device at the end of the line; on a phone the meta takes the line below the name (#1142) */
+.pol-grp-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-12);
+  min-width: 0;
+}
+.pol-grp-name {
+  font-weight: 600;
+  color: var(--color-text);
+  min-width: 0;
+}
+.pol-grp-open {
+  margin-left: auto;
+  white-space: nowrap;
+}
+/* the Not judged section: one device per item, its reason beside it */
+.pol-unj-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-16);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.pol-dev-fold .pol-unj-list {
+  flex: 1 1 100%;
+}
+/* the empty state has no margin of its own below it; the table card keeps its own */
+.uempty + .pol-unj {
+  margin-top: var(--sp-16);
+}
+.pol-unj-list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pol-dev-fold {
   display: flex;
@@ -15446,9 +15485,37 @@ tr.pol-grp td {
     background: var(--color-surface-2);
   }
   .pol-dev-v {
+    display: inline;
     max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  /* the row's value is one flex item, so ", now" stays in the line of its two values */
+  td.pol-dev-val .pol-dev-line {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .pol-grp-in {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    width: 100%;
+  }
+  .pol-grp-name {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .pol-grp-open {
+    grid-column: 2;
+    grid-row: 1;
+    margin-left: 0;
+  }
+  .pol-grp-meta {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .pol-unj-list {
+    flex-direction: column;
   }
 }
 /* policy history tab: day headers, folded quick saves, notes */
