@@ -48,3 +48,25 @@ func TestIndependentDevicesHolderNameAndIdempotentRelease(t *testing.T) {
 	}
 	rel2()
 }
+
+// Why (#1441): background work stays off a device a person waits for, so the waiter must be visible while it waits
+// and gone once it stops (done is idempotent, and two waiters count separately).
+func TestWaitingShowsUntilEveryWaiterIsDone(t *testing.T) {
+	l := New()
+	if l.Waiting(1) {
+		t.Fatal("nobody waits yet")
+	}
+	a, b := l.Wait(1), l.Wait(1)
+	if !l.Waiting(1) || l.Waiting(2) {
+		t.Fatal("device 1 only must show a waiter")
+	}
+	a()
+	a() // idempotent: must not cancel the other waiter
+	if !l.Waiting(1) {
+		t.Fatal("the second waiter is gone with the first")
+	}
+	b()
+	if l.Waiting(1) {
+		t.Fatal("still waiting after both are done")
+	}
+}

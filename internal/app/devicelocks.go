@@ -45,12 +45,16 @@ var activeStates = []model.JobState{
 // stored broker host and identity current (brokerhost.go), backgroundData its check before the data read and
 // backgroundProbe the check before an HTTP probe (both take the lock and give it back at once).
 // backgroundGrace is how long a person's operation waits for them instead of being refused.
-// Why: the read is not the person's competitor but a short background visit (about two seconds on a
-// responsive device; it is bounded by its own timeouts), and it started without their knowing. A refusal
-// "Another operation on this device is running (broker read)" asks them to retry something they did not
-// start, and a bulk run or an update loses that device (or all of them) for it. The reader takes the lock
-// again for its data check right after the read, so a person who waited must wait through that too. Every
-// other holder is an operation somebody chose, which can run for minutes: it still refuses at once.
+// Why: the read is not the person's competitor but a short background visit, and it started without their
+// knowing. Measured (#1441): the broker read takes about 2.0 s and the identity read about 3.0 s (the checks that
+// hear every reply wait a fixed identityWindow of 1.5 s), so a visit that held one lock across both kept the
+// device about 5.1 s (up to 7.0 s), longer than the grace, and a bulk command that arrived early in a visit was
+// refused. The reader therefore takes the lock separately for each read (readLocked), so each hold is one of
+// them, under the grace. A refusal "Another operation on this device is running (broker read)" asks them to retry
+// something they did not start, and a bulk run or an update loses that device (or all of them) for it. The lock is
+// free between the reads (the data check takes it again at once, a database query long), and a person who waits
+// polls every 25 ms: they get the device in the first gap. Every other holder is an operation somebody chose, which
+// can run for minutes: it still refuses at once.
 const (
 	backgroundRead  = "broker read"
 	backgroundData  = "data read"
@@ -58,6 +62,9 @@ const (
 )
 
 var backgroundGrace = 5 * time.Second
+
+// waitingHolder names what keeps the background work off a device: a person's operation that waits for it.
+const waitingHolder = "operation waiting"
 
 // backgroundHolder says whether holder is TasmoFleet's own background work on the device.
 func backgroundHolder(holder string) bool {
@@ -67,10 +74,18 @@ func backgroundHolder(holder string) bool {
 // acquire is TryAcquire for a person's operation: it waits up to backgroundGrace for the background
 // work to let go of the device, never for any other holder (and never with tryOnly).
 func (g deviceGuard) acquire(ctx context.Context, id model.DeviceID, owner string) (release func(), holder string, ok bool) {
+	if g.tryOnly && backgroundHolder(owner) && g.locks.Waiting(id) {
+		// A person waits for the device, which the background work held a moment ago (the reader lets go between its
+		// two reads, #1441): they poll every 25 ms and would never find the lock free for the instant the reader
+		// takes it again, so the reader stays off and asks again later.
+		return nil, waitingHolder, false
+	}
 	release, holder, ok = g.locks.TryAcquire(id, owner)
 	if ok || g.tryOnly || !backgroundHolder(holder) {
 		return release, holder, ok
 	}
+	done := g.locks.Wait(id)
+	defer done()
 	deadline := time.NewTimer(backgroundGrace)
 	defer deadline.Stop()
 	tick := time.NewTicker(25 * time.Millisecond)

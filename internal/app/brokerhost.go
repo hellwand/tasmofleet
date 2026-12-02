@@ -740,79 +740,113 @@ func (r *brokerHostReader) visit(ctx context.Context, d model.Device, what visit
 	return nil
 }
 
-// readLocked reads the broker and the identity of id under the device lock. refused: another device answers where
-// it was asked (the broker read's check, MQTT first since #839, found a MAC outside the stored set, or none, on the
-// topic or at the address; or the identity refresh found one at the address).
+// readLocked reads the broker and the identity of id, each under the device lock of its own: the lock is given back
+// between them, so no hold is longer than one of the two reads and a person's operation (which waits at most
+// backgroundGrace for the reader, #1441) finds a gap within about three seconds instead of five or more. Nothing
+// passes from the broker read to the identity read but the schedule: the identity read takes the device from the store
+// as it is then (Prober.RefreshFacts), and a write in the gap, a job, a typed firmware update only make the second
+// entry refuse (errBrokerBusy: the broker read is done and scheduled, the identity is asked again at the next tick).
+// refused: another device answers where it was asked (the broker read's check, MQTT first since #839, found a MAC
+// outside the stored set, or none, on the topic or at the address; or the identity refresh found one at the address).
 func (r *brokerHostReader) readLocked(ctx context.Context, id model.DeviceID, what visitWhat) (refused bool, err error) {
+	if what.broker {
+		if refused, err = r.readBrokerLocked(ctx, id); err != nil || refused {
+			return refused, err
+		}
+	}
+	if what.identity && r.readIdentity != nil {
+		return r.readIdentityLocked(ctx, id)
+	}
+	return false, nil
+}
+
+// enterRead takes the device lock for one read of the visit. A busy device is errBrokerBusy, any other refusal
+// errBrokerRetry.
+func (r *brokerHostReader) enterRead(ctx context.Context, id model.DeviceID) (func(), error) {
 	release, err := r.enter(ctx, id, backgroundRead)
 	if err != nil {
 		var busy devlock.BusyError
 		if errors.As(err, &busy) {
-			return false, errBrokerBusy
+			return nil, errBrokerBusy
 		}
 		r.log.Debug("broker host: device not available", "device", id, "err", err)
-		return false, errBrokerRetry
+		return nil, errBrokerRetry
+	}
+	return release, nil
+}
+
+// readBrokerLocked is the broker read of readLocked, under the device lock.
+func (r *brokerHostReader) readBrokerLocked(ctx context.Context, id model.DeviceID) (refused bool, err error) {
+	release, err := r.enterRead(ctx, id)
+	if err != nil {
+		return false, err
 	}
 	defer release()
-	if what.broker {
-		rctx, cancel := context.WithTimeout(ctx, brokerHostTimeout)
-		err := r.read(rctx, id)
-		cancel()
-		if err != nil {
-			switch {
-			case ctx.Err() != nil:
-			case notStoredDevice(err): // not this device: nothing was stored. An answer, not a failure (like a refused
-				// identity): nothing more is read in this visit, and it is asked again at the regular interval, also when a
-				// restart or a command asked for the read
-				r.next[id] = r.now().Add(brokerHostEvery)
-				var on anotherOnTopic
-				if errors.As(err, &on) {
-					// the check went over MQTT first (#839): another device listens on this device's topic, where its
-					// commands over MQTT went. Not a lease handed on, which the address case usually is: louder. The
-					// router holds the device off the topic now (#852); the topic is asked again soon, so the mark ends
-					// soon after the topic is fixed
-					r.next[id] = r.now().Add(brokerHostRetry)
-					r.log.Warn("broker host: "+topicTakenLog, "device", id, "topic", on.topic)
-				} else {
-					r.log.Debug("broker host: another device answers at the address", "device", id)
-				}
-				return true, nil
-			default:
+	rctx, cancel := context.WithTimeout(ctx, brokerHostTimeout)
+	err = r.read(rctx, id)
+	cancel()
+	if err != nil {
+		switch {
+		case ctx.Err() != nil:
+		case notStoredDevice(err): // not this device: nothing was stored. An answer, not a failure (like a refused
+			// identity): nothing more is read in this visit, and it is asked again at the regular interval, also when a
+			// restart or a command asked for the read
+			r.next[id] = r.now().Add(brokerHostEvery)
+			var on anotherOnTopic
+			if errors.As(err, &on) {
+				// the check went over MQTT first (#839): another device listens on this device's topic, where its
+				// commands over MQTT went. Not a lease handed on, which the address case usually is: louder. The
+				// router holds the device off the topic now (#852); the topic is asked again soon, so the mark ends
+				// soon after the topic is fixed
 				r.next[id] = r.now().Add(brokerHostRetry)
-				r.log.Debug("broker host: read failed", "device", id, "err", err)
+				r.log.Warn("broker host: "+topicTakenLog, "device", id, "topic", on.topic)
+			} else {
+				r.log.Debug("broker host: another device answers at the address", "device", id)
 			}
-			return false, errBrokerRetry
+			return true, nil
+		default:
+			r.next[id] = r.now().Add(brokerHostRetry)
+			r.log.Debug("broker host: read failed", "device", id, "err", err)
 		}
-		r.next[id] = r.now().Add(brokerHostEvery)
+		return false, errBrokerRetry
 	}
-	if what.identity && r.readIdentity != nil {
-		ictx, cancel := context.WithTimeout(ctx, identityTimeout)
-		err := r.readIdentity(ictx, id)
-		cancel()
-		var ref *RefreshRefusedError
-		if errors.As(err, &ref) {
-			refused = true
-			err = nil                                   // an answer, not a failure: another device answers at the address (logged and audited by the prober); asked again at the regular interval
-			r.dataNext[id] = r.now().Add(identityEvery) // and nothing is read for this device from that address until the identity matches again
-			why, brake := settings.FailOtherDevice, true
-			if ref.Reason == refusedUnverified {
-				why = settings.FailNoMAC // minimal firmware, the first step of an update (#1003): not another device
-				// the boot into the new firmware follows within a minute: the first such refusal in an hour does not
-				// brake it, a further one does (a device that stays on minimal firmware)
-				if until, ok := r.minimalFreeUntil[id]; !ok || !r.now().Before(until) {
-					r.minimalFreeUntil[id], brake = r.now().Add(restartRefreshEvery), false
-				}
-			}
-			if brake { // not the restart's read, yet the next restart's waits (#1003 follow-up)
-				r.restartRefusedNext[id] = r.now().Add(brokerHostRetry)
-			}
-			r.outcomes.fail(id, r.now(), r.dataNext[id], why)
-		}
-		if err == nil && !refused {
-			delete(r.versionAsked, id) // the stored identity is the device's now: a new version may ask again
-		}
-		r.finished(ctx, r.identityNext, retryKey{id, true}, identityEvery, err, "identity")
+	r.next[id] = r.now().Add(brokerHostEvery)
+	return false, nil
+}
+
+// readIdentityLocked is the identity read of readLocked, under the device lock.
+func (r *brokerHostReader) readIdentityLocked(ctx context.Context, id model.DeviceID) (refused bool, err error) {
+	release, err := r.enterRead(ctx, id)
+	if err != nil {
+		return false, err
 	}
+	defer release()
+	ictx, cancel := context.WithTimeout(ctx, identityTimeout)
+	err = r.readIdentity(ictx, id)
+	cancel()
+	var ref *RefreshRefusedError
+	if errors.As(err, &ref) {
+		refused = true
+		err = nil                                   // an answer, not a failure: another device answers at the address (logged and audited by the prober); asked again at the regular interval
+		r.dataNext[id] = r.now().Add(identityEvery) // and nothing is read for this device from that address until the identity matches again
+		why, brake := settings.FailOtherDevice, true
+		if ref.Reason == refusedUnverified {
+			why = settings.FailNoMAC // minimal firmware, the first step of an update (#1003): not another device
+			// the boot into the new firmware follows within a minute: the first such refusal in an hour does not
+			// brake it, a further one does (a device that stays on minimal firmware)
+			if until, ok := r.minimalFreeUntil[id]; !ok || !r.now().Before(until) {
+				r.minimalFreeUntil[id], brake = r.now().Add(restartRefreshEvery), false
+			}
+		}
+		if brake { // not the restart's read, yet the next restart's waits (#1003 follow-up)
+			r.restartRefusedNext[id] = r.now().Add(brokerHostRetry)
+		}
+		r.outcomes.fail(id, r.now(), r.dataNext[id], why)
+	}
+	if err == nil && !refused {
+		delete(r.versionAsked, id) // the stored identity is the device's now: a new version may ask again
+	}
+	r.finished(ctx, r.identityNext, retryKey{id, true}, identityEvery, err, "identity")
 	return refused, nil
 }
 
