@@ -80,12 +80,16 @@ func (g deviceGuard) acquire(ctx context.Context, id model.DeviceID, owner strin
 		// takes it again, so the reader stays off and asks again later.
 		return nil, waitingHolder, false
 	}
+	if !g.tryOnly {
+		// Registered before the first try, so the reader cannot take the lock again between a failed try and the
+		// registration (#1441).
+		done := g.locks.Wait(id)
+		defer done()
+	}
 	release, holder, ok = g.locks.TryAcquire(id, owner)
 	if ok || g.tryOnly || !backgroundHolder(holder) {
 		return release, holder, ok
 	}
-	done := g.locks.Wait(id)
-	defer done()
 	deadline := time.NewTimer(backgroundGrace)
 	defer deadline.Stop()
 	tick := time.NewTicker(25 * time.Millisecond)

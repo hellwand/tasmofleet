@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -149,4 +150,32 @@ func TestAPersonsOperationInTheGapBetweenTheReadsKeepsTheIdentityReadOut(t *test
 			t.Error("the identity read was scheduled although it did not run")
 		}
 	})
+}
+
+// Why (#1441): when a person takes the device in the gap between the two reads, the visit ends busy after the broker
+// read went out. The pending restart must then ask only for the rest (identity and data) at the next tick: with the
+// broker read kept in the entry, every tick under contention sent Status 6 again until the entry ran out.
+func TestOneBrokerReadPerRestartWhenAPersonTakesTheGap(t *testing.T) {
+	g := newBrokerRig(1)
+	g.r.next[1] = g.clock.Add(time.Hour) // the periodic read is not due: only the restart asks
+	identityReads := 0
+	g.r.readIdentity = func(context.Context, model.DeviceID) error { identityReads++; return nil }
+	read := g.r.read
+	g.r.read = func(ctx context.Context, id model.DeviceID) error {
+		err := read(ctx, id)
+		g.busy[id] = true // a person's operation arrives while the broker read runs and holds the device after it
+		return err
+	}
+	g.r.wantRestart(1)
+	g.advance(brokerHostSettle)
+	g.r.pass(t.Context())
+	if got := g.take(); !slices.Equal(got, []model.DeviceID{1}) || identityReads != 0 {
+		t.Fatalf("first pass: broker reads %v, identity reads %d; want one broker read and no identity read while the person has the device", got, identityReads)
+	}
+	g.busy[1] = false // the person is done
+	g.advance(time.Second)
+	g.r.pass(t.Context())
+	if got := g.take(); len(got) != 0 || identityReads != 1 {
+		t.Fatalf("second pass: broker reads %v, identity reads %d; want no second broker read and the identity read", got, identityReads)
+	}
 }

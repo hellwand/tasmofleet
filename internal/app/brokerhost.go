@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -480,6 +481,9 @@ func (r *brokerHostReader) pass(ctx context.Context) {
 				}
 			case errors.Is(err, errBrokerRefused): // read nothing for the device: no restart's read, the hour is not used up (#1003)
 				delete(r.pending, id)
+			case errors.Is(err, errBusyAfterBroker): // the broker read went out: only the identity and the data are left
+				w.broker = false
+				r.pending[id] = w
 			case errors.Is(err, errBrokerRetry): // not answering: not asked again at every tick
 				w.due = now.Add(brokerHostAskAgain)
 				r.pending[id] = w
@@ -702,6 +706,9 @@ const topicTakenLog = "another device answers on the device's MQTT topic; until 
 var (
 	errBrokerBusy  = errors.New("device busy")
 	errBrokerRetry = errors.New("read failed, try again")
+	// errBusyAfterBroker: the broker read ran and the device was taken before the identity read (#1441). It is a busy
+	// device (errors.Is errBrokerBusy), but not "nothing was sent".
+	errBusyAfterBroker = fmt.Errorf("%w after the broker read", errBrokerBusy)
 	// errBrokerRefused: the device could not be told to be the stored one (another device answers on the topic or at
 	// the address, or minimal firmware shows no MAC), so nothing was read for it (#1003). An answer, not a failure.
 	errBrokerRefused = errors.New("not the stored device")
@@ -742,10 +749,12 @@ func (r *brokerHostReader) visit(ctx context.Context, d model.Device, what visit
 
 // readLocked reads the broker and the identity of id, each under the device lock of its own: the lock is given back
 // between them, so no hold is longer than one of the two reads and a person's operation (which waits at most
-// backgroundGrace for the reader, #1441) finds a gap within about three seconds instead of five or more. Nothing
-// passes from the broker read to the identity read but the schedule: the identity read takes the device from the store
-// as it is then (Prober.RefreshFacts), and a write in the gap, a job, a typed firmware update only make the second
-// entry refuse (errBrokerBusy: the broker read is done and scheduled, the identity is asked again at the next tick).
+// backgroundGrace for the reader, #1441) can take the device in between. Nothing passes from the broker read to the
+// identity read but the schedule: the identity read takes the device from the store as it is then
+// (Prober.RefreshFacts). If the device is taken in the gap (a person who waits, a job, a typed firmware update) the
+// identity read does not run and the error is errBusyAfterBroker: the broker read was sent and scheduled (r.next), so
+// the caller must not ask for it again; only the identity is asked again, at the next tick. Any other error of the
+// second entry, or a busy first entry, means the broker read did not run.
 // refused: another device answers where it was asked (the broker read's check, MQTT first since #839, found a MAC
 // outside the stored set, or none, on the topic or at the address; or the identity refresh found one at the address).
 func (r *brokerHostReader) readLocked(ctx context.Context, id model.DeviceID, what visitWhat) (refused bool, err error) {
@@ -755,7 +764,11 @@ func (r *brokerHostReader) readLocked(ctx context.Context, id model.DeviceID, wh
 		}
 	}
 	if what.identity && r.readIdentity != nil {
-		return r.readIdentityLocked(ctx, id)
+		refused, err = r.readIdentityLocked(ctx, id)
+		if what.broker && errors.Is(err, errBrokerBusy) {
+			err = errBusyAfterBroker
+		}
+		return refused, err
 	}
 	return false, nil
 }
