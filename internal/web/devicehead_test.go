@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -49,12 +50,13 @@ func movedNoteOf(body string) (html, text string) {
 // moved looked as if nothing had been read: the person saw the old IP for an hour while the device answered over MQTT all
 // the time. The header says both and how old the reading is. The reading's time
 // is that of the network facts: the identity can be newer (minimal firmware reports no address).
+// Since #1404 the wording is the direction: the device reports X, TasmoFleet uses Y.
 func TestTheHeaderSaysWhenTheDeviceReportsAnotherAddress(t *testing.T) {
 	e, _ := movedEnv(t, func(d *model.Device) { d.Identity.DetectedAt = time.Now() })
 	for _, path := range []string{"/devices/1", "/devices/1/backups"} { // the header of every tab
 		_, body := e.do(t, "GET", path, "admin", nil)
 		_, text := movedNoteOf(body)
-		if want := "Reports 10.0.0.28 (read 5m ago). TasmoFleet uses 10.0.0.1."; text != want {
+		if want := movedSentence + " Change the address"; text != want {
 			t.Fatalf("%s: note %q, want %q\n%s", path, text, want, deviceHeaderOf(body))
 		}
 		at := e.inv.devs[1].Net.ReadAt
@@ -74,26 +76,51 @@ func TestTheHeaderSaysWhenTheDeviceReportsAnotherAddress(t *testing.T) {
 	}
 }
 
-// Why (#1333): nothing stored says whether the reading is older than the address. After a person corrected the address
-// the facts still hold the old IP until the next identity read that works, so a note that says TasmoFleet "still" uses
-// the address or offers to change it would call the correct value wrong and lead the person to undo it. It names both
-// and takes no side.
-func TestTheReportedAddressTakesNoSideAfterTheAddressWasCorrected(t *testing.T) {
+// editHref is the Edit form of device 1 under the test server's base path.
+const editHref = "/tf/devices/1/edit"
+
+// movedSentence is what the note says for the default movedEnv device.
+const movedSentence = "The device reports 10.0.0.28 (read 5m ago); TasmoFleet uses 10.0.0.1."
+
+// Why (#1404): the facts are stamped only when they were read at the stored address (UpdateDevice resets the stamp when the
+// address changes), so a reading that contradicts the address says that the address is the one that is out of date, not
+// that nobody can tell. The note then states the direction and offers the one way out, to an admin, who alone can edit.
+// An operator reads the same sentence and gets no link to a page they cannot open. A reading that is old stays a reading
+// with its age: rows changed before the reset existed keep their stamp, and the age is what keeps the note honest.
+func TestTheMovedNoteStatesTheDirectionAndOffersToChangeTheAddress(t *testing.T) {
+	for _, c := range []struct {
+		role string
+		link bool
+	}{{"admin", true}, {"operator", false}} {
+		e, _ := movedEnv(t, nil)
+		_, body := e.do(t, "GET", "/devices/1", c.role, nil)
+		html, text := movedNoteOf(body)
+		want := movedSentence
+		if c.link {
+			want += " Change the address"
+		}
+		if text != want {
+			t.Errorf("%s: note %q, want %q:\n%s", c.role, text, want, html)
+		}
+		if has := strings.Contains(html, `<a href="`+editHref+`">Change the address</a>`); has != c.link {
+			t.Errorf("%s: link to Edit present = %v, want %v:\n%s", c.role, has, c.link, html)
+		}
+	}
 	e, _ := movedEnv(t, func(d *model.Device) {
 		d.Address, d.Net.IP = "10.0.0.28", "10.0.0.1"
 		d.Net.ReadAt = time.Now().Add(-20*time.Hour - 10*time.Second)
 	})
 	_, body := e.do(t, "GET", "/devices/1", "admin", nil)
-	html, text := movedNoteOf(body)
-	if want := "Reports 10.0.0.1 (read 20h ago). TasmoFleet uses 10.0.0.28."; text != want || strings.Contains(html, "href=") {
-		t.Errorf("note %q, want %q without a link:\n%s", text, want, html)
+	if _, text := movedNoteOf(body); text != "The device reports 10.0.0.1 (read 20h ago); TasmoFleet uses 10.0.0.28. Change the address" {
+		t.Errorf("an old reading: note %q", text)
 	}
 }
 
-// Why (#1333): a waiting New address can be older than the stored address, so it must not turn the note into a way to undo
-// a correction: the note is the same plain text for every role. Nor does it look anything up: the header is built on every
+// Why (#1333, #1404): a waiting New address can be older than the stored address, so it must never become a way to undo a
+// correction. The one link of the note opens the plain Edit form: no reported address and no proposal in it, and the note
+// is the same for a device with a waiting proposal as without. Nor does it look anything up: the header is built on every
 // page and every live refresh, and reading the proposals lists the inventory, can resolve names and can delete rows.
-func TestTheReportedAddressIsPlainTextAndLooksNothingUp(t *testing.T) {
+func TestTheMovedNoteOffersNoProposalAsAWayToUndo(t *testing.T) {
 	for _, role := range []string{"admin", "operator"} {
 		move := discovery.Proposal{ID: 7, Kind: discovery.KindAddressChange, ExistingID: 1, Device: model.Device{Address: "10.0.0.28"}}
 		e, disc := movedEnv(t, nil)
@@ -104,14 +131,28 @@ func TestTheReportedAddressIsPlainTextAndLooksNothingUp(t *testing.T) {
 			_, body := e.do(t, "GET", path, role, nil)
 			same.do(t, "GET", path, role, nil)
 			html, text := movedNoteOf(body)
-			if want := "Reports 10.0.0.28 (read 5m ago). TasmoFleet uses 10.0.0.1."; text != want || strings.Contains(html, "href=") {
-				t.Errorf("%s as %s: note %q, want %q without a link:\n%s", path, role, text, want, html)
+			if !strings.HasPrefix(text, movedSentence) {
+				t.Errorf("%s as %s: note %q, want it to start with %q:\n%s", path, role, text, movedSentence, html)
+			}
+			for _, href := range hrefsOf(html) {
+				if href != editHref {
+					t.Errorf("%s as %s: the note links to %q, want only the plain Edit form", path, role, href)
+				}
 			}
 			if disc.reads != sameDisc.reads {
 				t.Errorf("%s as %s reads the proposals %d times for a device that moved and %d times for one that did not", path, role, disc.reads, sameDisc.reads)
 			}
 		}
 	}
+}
+
+// hrefsOf lists the targets of the links in html.
+func hrefsOf(html string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`href="([^"]*)"`).FindAllStringSubmatch(html, -1) {
+		out = append(out, m[1])
+	}
+	return out
 }
 
 // Why (#1333): a note that is wrong for good is worse than none. Only two addresses that can be compared, and that the
@@ -155,7 +196,7 @@ func TestTheHeaderSaysNothingWhereTheAddressesCannotBeCompared(t *testing.T) {
 			if _, text := movedNoteOf(body); (text != "") != c.note {
 				t.Errorf("note %q, want one: %v", text, c.note)
 			}
-			if _, text := movedNoteOf(body); strings.Contains(text, "Reports ::ffff:") {
+			if _, text := movedNoteOf(body); strings.Contains(text, "reports ::ffff:") {
 				t.Errorf("note %q shows the reported text, want the parsed address", text)
 			}
 		})

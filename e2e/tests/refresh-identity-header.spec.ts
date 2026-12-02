@@ -48,10 +48,12 @@ test("a refreshed name shows in the header, breadcrumb, title and list without a
   await expect(page.getByRole("link", { name: NEW, exact: true })).toBeVisible();
 });
 
-// #1333: a device that moved kept the address TasmoFleet uses in its header, so it looked as if nothing had been read. The
-// header names the address the device reports next to it, at phone width too. Right after an edit the reading is older than
-// the address, so the note takes no side and is plain text: nothing in it offers to undo the edit.
-test("the header says that the device reports another address and takes no side", async ({ page }) => {
+// #1333, #1404: a device that moved kept the address TasmoFleet uses in its header, and the header names the address the
+// device reports next to it. Right after an edit the reading belongs to the old address, so the header must not set it
+// against the new one (the note used to appear at once, with a reading made before the edit): the facts count as unknown
+// until they are read at the new address. The simulator does not answer at 127.0.0.2, so no read follows here. The note
+// itself (its direction, the link to Change the address) is checked by the unit tests of internal/web.
+test("an edited address makes the reported address unknown instead of a mismatch", async ({ page }) => {
   await page.setExtraHTTPHeaders({ "X-authentik-username": "adam", "X-authentik-groups": "adm" });
   await page.goto(app.url + "/devices");
   const href = await page.getByRole("link", { name: "plug-4m-http", exact: true }).getAttribute("href");
@@ -73,10 +75,9 @@ test("the header says that the device reports another address and takes no side"
     await page.setViewportSize({ width, height: 800 });
     for (const tab of ["", "/backups"]) {
       await page.goto(app.url + href + tab);
-      await expect(note).toContainText(/^\s*Reports 127\.0\.0\.1 \(read .+\)\. TasmoFleet uses 127\.0\.0\.2\./);
-      const wider = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      await expect(note.getByRole("link")).toHaveCount(0);
-      expect(wider, `${tab || "overview"} at ${width} px scrolls sideways`).toBeLessThanOrEqual(0);
+      await expect(page.locator(".devhd")).toHaveCount(1);
+      await expect(page.locator(".devhd")).toContainText("127.0.0.2");
+      await expect(note, `${tab || "overview"} at ${width} px names a reading made at the old address`).toHaveCount(0);
     }
   }
   await setAddress(used);

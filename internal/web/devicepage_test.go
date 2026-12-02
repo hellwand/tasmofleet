@@ -64,7 +64,6 @@ func TestDeviceOverviewShowsTheTilesFromRealData(t *testing.T) {
 	for _, want := range []string{
 		`<h2 id="dc-ident">Identity</h2>`, `<h2 id="dc-conn">Wi-Fi</h2>`, `<h2 id="dc-paths">Connection</h2>`, `<h2 id="dc-act">Activity</h2>`, `<h2 id="dc-relays">Relays</h2>`,
 		`<dd class="mono" data-visual-mask>kitchen-lamp</dd>`, // hostname from the snapshot
-		`<dd class="mono" data-visual-mask>10.0.0.254</dd>`,   // gateway
 		`<dd class="mono" data-visual-mask>lab-iot</dd>`, `<dd class="mono" data-visual-mask>6 (2.4 GHz)</dd>`,
 		`data-tile="power"`, `data-visual-mask>12 W</div>`, `data-visual-mask>0.02 kWh</div>`, `Yesterday 0.03 · Total 11.0`,
 		`data-visual-mask>-61 dBm</div>`, `78 % · lab-iot · ch 6`,
@@ -543,6 +542,27 @@ func TestDeviceOverviewFallsBackToTheSnapshotWhenNothingWasProbed(t *testing.T) 
 	_, body := e.do(t, "GET", "/devices/1", "admin", nil)
 	if !strings.Contains(body, `>kitchen-lamp</dd>`) || !strings.Contains(body, `>lab-iot</dd>`) {
 		t.Errorf("snapshot facts missing:\n%s", body)
+	}
+}
+
+// Why (#1404): a zero stamp also means "the address changed since", so a snapshot taken at the old
+// address must not put its IP or gateway under the new Address. Facts that do not depend on the
+// address (hostname, SSID) still fill in.
+func TestTheSnapshotFallbackNamesNoIPUnderAChangedAddress(t *testing.T) {
+	e := setup(t)
+	e.bk.list = []model.Backup{{ID: 9, DeviceID: 1, Kind: model.BackupSnapshot, TakenAt: time.Now()}}
+	e.bk.data = []byte(snapshotDoc) // taken at 10.0.0.1, gateway 10.0.0.254
+	d := e.inv.devs[1]
+	d.Address = "10.0.0.28" // changed since; Net.ReadAt is zero
+	e.inv.devs[1] = d
+	_, body := e.do(t, "GET", "/devices/1", "admin", nil)
+	for _, bad := range []string{"<dt>IP address</dt>", ">10.0.0.1</dd>", ">10.0.0.254</dd>"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the snapshot's old-address fact %q shows under the new address", bad)
+		}
+	}
+	if !strings.Contains(body, `>kitchen-lamp</dd>`) || !strings.Contains(body, `>lab-iot</dd>`) {
+		t.Errorf("address-independent snapshot facts are gone:\n%s", body)
 	}
 }
 

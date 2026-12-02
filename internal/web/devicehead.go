@@ -109,10 +109,14 @@ func movedIP(d model.Device) (string, bool) {
 	return ip.String(), true
 }
 
-// movedOf is the header's note, nil when the device reports no other address. The note takes no side and offers nothing to
-// click: nothing stored says whether the reading or the address is newer (a person may have corrected the address, and
-// nothing has read the device since), so a way to change the address could lead to undoing the correction. It is made from
-// what is stored and looks nothing up: the header is built on every page and every live refresh.
+// movedOf is the header's note, nil when the device reports no other address. A reading is stamped only when it was made
+// at the address that is stored now: UpdateDevice (and Replace) reset the stamp when the target changes, and the facts are
+// written only under a guard of address, port and MAC (#1404). So the note can say the direction (the device reports X,
+// TasmoFleet uses Y) and offer to change the address, which is the only way out. It offers nothing else: the link opens the
+// plain Edit form with no address in it, and no waiting New address is read, so a proposal that is older than the stored
+// address is never a way to undo a correction. Rows whose address changed before this reset keep their stamp until the next
+// read, which is why the age stays in the note. It is made from what is stored and looks nothing up: the header is built
+// on every page and every live refresh.
 func (h *handler) movedOf(d model.Device) *movedNote {
 	ip, ok := movedIP(d)
 	if !ok {

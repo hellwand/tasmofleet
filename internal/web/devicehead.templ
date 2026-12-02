@@ -109,10 +109,14 @@ templ deviceHead(t deviceTabs, attrs templ.Attributes) {
 			}
 		</div>
 		if m := t.Moved; m != nil {
-			// The address above is the one TasmoFleet uses; what the device reports differs (#1333). Neither is
-			// called the right one: the reading may be older than the address (movedOf).
+			// The address above is the one TasmoFleet uses; what the device reports differs (#1333). Every stored reading
+			// postdates the stored address (UpdateDevice resets the stamp when the address changes, #1404), so the note
+			// can say who disagrees with whom. The link opens the plain Edit form, without the reported address in it.
 			<p class="devcard-note devhd-moved" id="devhd-moved">
-				Reports <span class="mono" data-visual-mask>{ m.IP }</span> (read <time title={ stamp(m.At) } { ui.StampAttrs(m.At, ui.StampTitle)... }>{ m.Words }</time>). TasmoFleet uses <span class="mono" data-visual-mask>{ m.Stored }</span>.
+				The device reports <span class="mono" data-visual-mask>{ m.IP }</span> (read <time title={ stamp(m.At) } { ui.StampAttrs(m.At, ui.StampTitle)... }>{ m.Words }</time>); TasmoFleet uses <span class="mono" data-visual-mask>{ m.Stored }</span>.
+				if t.IsAdmin {
+					<a href={ templ.SafeURL(t.Base + devPath(t.ID, "/edit")) }>Change the address</a>
+				}
 			</p>
 		}
 		if lines := t.headReasons(); len(lines) > 0 {

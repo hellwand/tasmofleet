@@ -274,12 +274,17 @@ func (s *SQLite) CreateDevice(ctx context.Context, d model.Device) (model.Device
 // identity and the health summary are not touched: they have their own
 // writers (UpdateIdentity, SetLastSeen), and an inventory edit holding a
 // stale copy must not roll them back.
+//
+// The network facts are the exception that proves the rule (#1404): their values stay (hostname and SSID do not depend
+// on the address), but net_at, the stamp that says they were read at the stored address, is reset in the same statement
+// when the address or the port changes. Every later write of the facts (UpdateNet, UpdateProbe) is guarded by the
+// address, port and MAC, so a non-zero net_at always means "read at the address that is stored now".
 func (s *SQLite) UpdateDevice(ctx context.Context, d model.Device) error {
 	args, err := s.inventoryArgs(d)
 	if err != nil {
 		return err
 	}
-	args = append(args, d.MQTTHost, d.MQTTPort, toMS(s.now()), d.ID)
+	args = append(args, d.MQTTHost, d.MQTTPort, toMS(s.now()), d.Address, d.Port, d.ID)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -290,7 +295,8 @@ func (s *SQLite) UpdateDevice(ctx context.Context, d model.Device) error {
 		return notFound(err)
 	}
 	if err := affected(tx.ExecContext(ctx, `UPDATE devices SET name=?, address=?, port=?, mac=?, topic=?, full_topic=?, tags=?,
-		notes=?, http_user=?, http_password=?, ota_excluded=?, mqtt_capability=?, mqtt_host=?, mqtt_port=?, updated_at=? WHERE id=?`, args...)); err != nil {
+		notes=?, http_user=?, http_password=?, ota_excluded=?, mqtt_capability=?, mqtt_host=?, mqtt_port=?, updated_at=?,
+		net_at = CASE WHEN address<>? OR port<>? THEN 0 ELSE net_at END WHERE id=?`, args...)); err != nil {
 		return mapErr(err)
 	}
 	if newMAC := strings.ToLower(d.MAC); newMAC != oldMAC {

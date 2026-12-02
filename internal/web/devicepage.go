@@ -324,8 +324,9 @@ func (h *handler) snapFactsOf(ctx context.Context, list []model.Backup) snapFact
 	return snapFacts{}
 }
 
-// factsOf are the device's network facts: what a probe stored on it, field by field; the newest
-// backup snapshot only fills in a device that was never probed.
+// factsOf are the device's network facts: what a probe stored on it, field by field. Without a
+// stamp (never read, or the address changed since, #1404) the newest backup snapshot fills in,
+// but not its IP and gateway: a snapshot cannot be tied to the stored address any more.
 func (h *handler) factsOf(ctx context.Context, d model.Device) snapFacts {
 	f := snapFacts{Hostname: d.Net.Hostname, IP: d.Net.IP, Gateway: d.Net.Gateway, Subnet: d.Net.Subnet, DNS: d.Net.DNS, SSID: d.Net.SSID, BSSID: d.Net.BSSID, Channel: d.Net.Channel, Wired: d.Net.Wired}
 	if !d.Net.ReadAt.IsZero() {
@@ -336,7 +337,9 @@ func (h *handler) factsOf(ctx context.Context, d model.Device) snapFacts {
 		h.log.WarnContext(ctx, "device overview: backups", "err", err)
 		return f
 	}
-	return h.snapFactsOf(ctx, list)
+	sf := h.snapFactsOf(ctx, list)
+	sf.IP, sf.Gateway = "", "" // read at an address that may no longer be the stored one (#1404)
+	return sf
 }
 
 // macShown is the MAC of the interface the device is on: the Ethernet one for a wired board,
