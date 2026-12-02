@@ -249,24 +249,14 @@ func (p *Prober) probeOverMQTT(ctx context.Context, d model.Device, verify func(
 // read for full firmware. Minimal and safeboot firmware are named by their INFO1 since the last boot through the
 // router when the device is usable over MQTT, and by the main page at the address otherwise.
 func (p *Prober) probeAddress(ctx context.Context, d model.Device, verify func(probed) error) (probed, error) {
-	t := tasmota.TargetFor(d)
 	var out probed
 	in := fwselect.Inputs{}
 
 	no5 := false
-	raw5, err := p.Client.Command(ctx, tasmota.TargetFor(model.Device{ID: d.ID, Address: d.Address, Port: d.Port}), "Status 5")
-	switch {
-	case errors.Is(err, tasmota.ErrAuth) && t.HasCredentials():
-		raw5, err = p.cmd(ctx, t, "Status 5")
-	case err == nil || errors.Is(err, tasmota.ErrUnknownCommand):
-		// Answered without a password: the device needs none, so none is sent.
-		t = tasmota.TargetFor(model.Device{ID: d.ID, Address: d.Address, Port: d.Port})
-	}
+	net, t, err := p.status5(ctx, d, &out) // t: without credentials when the device answered without them
 	switch {
 	case err == nil:
-		if out.net, err = parseStatus5(raw5, &out); err != nil {
-			return out, err
-		}
+		out.net = net
 	case errors.Is(err, tasmota.ErrUnknownCommand):
 		no5 = true
 	default:
@@ -559,12 +549,46 @@ func (p *Prober) mqttSwitchedOff(ctx context.Context, t tasmota.Target) (bool, e
 	return strings.EqualFold(s.SetOption3, "OFF"), nil
 }
 
-func (p *Prober) status5(ctx context.Context, t tasmota.Target, out *probed) (model.NetFacts, error) {
-	raw, err := p.cmd(ctx, t, "Status 5")
-	if err != nil {
-		return model.NetFacts{}, fmt.Errorf("status 5: %w", err)
+// status5 asks d's Status 5, the answer an identity check compares the stored MAC with, in the order that keeps the
+// stored web credentials from a host that is not the device (#65, #1409, CLAUDE.md safety rule 4): without them first,
+// and with them only after a 401, so a host that answers without a password never receives them and a host that
+// demands one receives them in this one command, before its MAC is compared. transport.AskMAC asks a backup's and a
+// restore's MAC in the same order; the two must stay alike.
+//
+// For a device with stored credentials the ask without them is a plain address check, as in transport.AskMAC and
+// macVerifier: its target carries no device ID, so the router sends it straight to the address (no routing, no
+// failover) and its memory records nothing. With the ID, its 401 would be remembered as "the device refused its web
+// password" for a password that was never sent, and only an answer to the credentialed ask would clear that; one left
+// unanswered (a timeout, a caller that gave up) would leave the device looking as if it refused its password, which
+// refuses an update of a device without MQTT. The trade-off: an unreachable address seen by this ask is not recorded
+// either; the health poll records it. The credentialed ask after a 401 carries the ID and is pinned to HTTP unless the
+// caller pinned a transport: through the router a 401 is an HTTP failure it would fail over to MQTT on, and the check
+// would then be answered on the topic, not at the address the password is meant for. A device without stored
+// credentials is asked once, as the caller asks (routed or pinned): nothing can leak. The target returned is the one
+// for the reads that follow the check, with the device ID: without credentials when the device answered without them.
+// It is set also with tasmota.ErrUnknownCommand (minimal firmware answered).
+func (p *Prober) status5(ctx context.Context, d model.Device, out *probed) (model.NetFacts, tasmota.Target, error) {
+	next := tasmota.TargetFor(d)
+	var raw json.RawMessage
+	var err error
+	if !next.HasCredentials() {
+		raw, err = p.cmd(ctx, next, "Status 5")
+	} else {
+		raw, err = p.cmd(ctx, tasmota.TargetFor(model.Device{Address: d.Address, Port: d.Port}), "Status 5")
+		if errors.Is(err, tasmota.ErrAuth) {
+			if _, pinned := transport.PathFrom(ctx); !pinned {
+				ctx = transport.WithPath(ctx, transport.HTTP)
+			}
+			raw, err = p.cmd(ctx, next, "Status 5")
+		} else {
+			next = tasmota.TargetFor(model.Device{ID: d.ID, Address: d.Address, Port: d.Port})
+		}
 	}
-	return parseStatus5(raw, out)
+	if err != nil {
+		return model.NetFacts{}, next, fmt.Errorf("status 5: %w", err)
+	}
+	n, err := parseStatus5(raw, out)
+	return n, next, err
 }
 
 // parseStatus5 reads MAC, Ethernet MAC and hostname into out and returns the network facts
@@ -706,8 +730,17 @@ func (p *Prober) ReadNet(ctx context.Context, id model.DeviceID) error {
 	}
 	if !heard {
 		tctx, check := transport.WithTrace(ctx)
-		net, err = rp.status5(tctx, t, &out) // the check, and the read of the facts it vouches for
-		if err != nil {
+		if d.MAC == "" {
+			// Nothing to compare (first contact): the read stays routed, MQTT first (#839), with the stored
+			// credentials where the router goes to the address (docs/security/mqtt-transport.md, residual risk).
+			raw, err := rp.cmd(tctx, t, "Status 5")
+			if err != nil {
+				return fmt.Errorf("status 5: %w", err)
+			}
+			if net, err = parseStatus5(raw, &out); err != nil {
+				return err
+			}
+		} else if net, t, err = rp.status5(tctx, d, &out); err != nil { // the check, and the facts it vouches for (#1409)
 			return err
 		}
 		onTopic := slices.Equal(check.Answered(), []transport.Path{transport.MQTT})
@@ -949,8 +982,9 @@ func notStoredDevice(err error) bool {
 	return errors.Is(err, errAnotherDevice) || errors.Is(err, settings.ErrNoMAC)
 }
 
-// VerifyAddress says, with one Status 5, whether the device answering at the stored address is the stored
-// one, by the rule of ReadNet and the refresh (a MAC of the stored set). The background reads (#600) call
+// VerifyAddress says, with one Status 5 (two for a device that demands its web password: status5, #1409),
+// whether the device answering at the stored address is the stored one, by the rule of ReadNet and the
+// refresh (a MAC of the stored set). The background reads (#600) call
 // it before they read anything that is stored on, or shown for, the device: an address a DHCP lease handed
 // to another device must not fill this device's broker, Settings values, policy values or template reading.
 // A device stored without a MAC has nothing to compare (first contact). Silent: the refresh audits a refusal,
@@ -960,7 +994,7 @@ func (p *Prober) VerifyAddress(ctx context.Context, d model.Device) error {
 		return nil
 	}
 	var out probed
-	if _, err := p.status5(ctx, tasmota.TargetFor(d), &out); err != nil {
+	if _, _, err := p.status5(ctx, d, &out); err != nil {
 		if errors.Is(err, tasmota.ErrUnknownCommand) {
 			return settings.ErrNoMAC // minimal firmware reports no MAC: it cannot show it is the stored device
 		}

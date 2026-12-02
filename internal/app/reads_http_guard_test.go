@@ -72,6 +72,10 @@ var httpReadsAllowed = map[string]string{
 	// nothing (#804): one reply there vouches for nothing.
 	"internal/app/probe.go Prober.verifyAndPin: pinned to HTTP": "learnt nothing on the topic",
 	"internal/app/probe.go Prober.ReadNet: pinned to HTTP":      "learnt nothing on the topic",
+	// The check of a device with stored web credentials asks without them first, at the address (#1409); the ask with
+	// them after a 401 is pinned there: through the router it would fail over to the topic, where one reply vouches for
+	// nothing.
+	"internal/app/probe.go Prober.status5: pinned to HTTP": "The ask with them carries the device ID and is pinned to HTTP",
 	// The status snapshot of a backup, and the evidence read after a failed dump (#887), follow the transport of
 	// their dump (T14).
 	"internal/backup/service.go onDumpPath: pinned to HTTP":                   "follows the transport of its dump",
