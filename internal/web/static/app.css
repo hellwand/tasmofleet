@@ -14477,6 +14477,13 @@ a.pol-tpl {
   flex: 1 1 260px;
   border-right: var(--hair-w) solid var(--color-border);
 }
+.pol-hist-note {
+  margin: 0;
+  padding: var(--sp-10) var(--sp-16);
+  border-bottom: var(--hair-w) solid var(--color-border);
+  font: 400 var(--fs-small) var(--font-sans);
+  color: var(--color-text-2);
+}
 .pol-hv {
   display: flex;
   gap: var(--sp-10);

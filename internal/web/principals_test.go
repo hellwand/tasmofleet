@@ -153,6 +153,23 @@ func TestCandidatesResolveWhatThePageShows(t *testing.T) {
 	}
 }
 
+// Why (#1144): the import of the old configuration variable audits as "env-import" and reads System, like the
+// actor "system". A person who types System into the audit filter means both, and must not be asked which of two
+// identically written names is meant; an SSO user called "env-import" must not pass as the system either.
+func TestEnvImportReadsSystemAndSystemFilterFindsBoth(t *testing.T) {
+	pr := newPrincipalDir(&memPrincipals{})
+	if got := pr.Text("env-import"); got != "System" {
+		t.Errorf("Text(env-import) = %q", got)
+	}
+	got, amb := pr.Candidates("System")
+	if amb || !slices.Contains(got, "system") || !slices.Contains(got, "env-import") {
+		t.Errorf("Candidates(System) = %v ambiguous=%v, want system and env-import in one answer", got, amb)
+	}
+	if !reservedName("env-import", nil) {
+		t.Error("a display name env-import could pass as the system")
+	}
+}
+
 const otherSub = "aa11bb22cc33dd44ee55ff6677889900aa11bb22cc33dd44ee55ff6677889900"
 
 // Why (spoofing): two people can pick the same display name at the identity

@@ -17,6 +17,9 @@ templ policyHistoryPage(p policyHistoryView) {
 				<section class="pol-hist" id="history" aria-label="Versions and changes">
 					<div class="pol-hist-body">
 						<div class="pol-hist-list">
+						if p.Folds {
+							<p class="pol-hist-note">Saves within 2 minutes of each other are folded into one entry; expand to see each version.</p>
+						}
 							for _, d := range p.Days {
 								<div class="pol-hday">
 									if d.Today {
@@ -46,7 +49,7 @@ templ policyHistoryPage(p policyHistoryView) {
 		}
 		if p.Admin && p.Detail != nil && p.Detail.Revert != 0 {
 			@ui.Dialog(ui.DialogData{
-				ID: "dlg-revert", Title: "Revert the rules to version " + vstr(p.Detail.Revert) + "?",
+				ID: "dlg-revert", Title: "Revert rules to version " + vstr(p.Detail.Revert),
 				BodyStamp: ui.Stamped{Lead: "The rules get the state of ", At: p.Detail.RevertAt, Tail: ". This is saved as a new version; nothing is written to devices."},
 				Changes:   revertRows(p.Detail.RevertDiff), Action: p.Base + rulesPath + "/revert/" + vstr(p.Detail.Revert), CSRF: p.CSRF,
 				Verb: "Revert to v" + vstr(p.Detail.Revert),
@@ -128,6 +131,5 @@ templ histDetailCard(p policyHistoryView) {
 				</div>
 			}
 		}
-		<p class="pol-none">Saves within 2 minutes of each other are folded into one entry; expand to see each version.</p>
 	</div>
 }

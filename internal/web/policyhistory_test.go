@@ -1,12 +1,15 @@
 package web
 
 import (
+	"context"
 	"html"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hellwand/tasmofleet/internal/sysconfig"
 )
 
 // seedTimes sets the save time and actor of the stored versions, 1-based by version id. The
@@ -109,10 +112,10 @@ func TestPolicyHistoryRevertIsAdminOnlyAndListsWhatItChanges(t *testing.T) {
 	i := strings.Index(body, `id="dlg-revert"`)
 	dlg := html.UnescapeString(body[i:])
 	dlg = dlg[:strings.Index(dlg, "</dialog>")]
-	if !strings.Contains(dlg, `expected "1" -> "0"`) || !strings.Contains(dlg, "/policy/rules/revert/3") {
+	if !strings.Contains(dlg, "Expected value 1 → 0") || !strings.Contains(dlg, "/policy/rules/revert/3") {
 		t.Fatalf("revert dialog must list current (want 1) -> v3 (want 0):\n%s", dlg)
 	}
-	if !strings.Contains(html.UnescapeString(body[:i]), `expected "0" -> "1"`) {
+	if !strings.Contains(html.UnescapeString(body[:i]), "Expected value 0 → 1") {
 		t.Error("the card must show what v4 changed (v3 -> v4)")
 	}
 }
@@ -214,12 +217,12 @@ func TestPolicyHistoryPickInsideAFoldShowsOnlyThatVersion(t *testing.T) {
 	e, _ := historyEnv(t)
 	_, v2 := e.do(t, "GET", "/policy/history?v=2", "admin", nil)
 	card := html.UnescapeString(v2[strings.Index(v2, `id="diff"`):])
-	if !strings.Contains(card, "v1 → v2") || !strings.Contains(card, "Changed: ") || strings.Contains(card, "Added: ") {
+	if !strings.Contains(card, "v1 → v2") || !strings.Contains(card, "Expected value 0 → 1") || strings.Contains(card, "Expected value set to") {
 		t.Errorf("v2 changed the rule, it did not add it:\n%s", card)
 	}
 	_, v1 := e.do(t, "GET", "/policy/history?v=1", "admin", nil)
 	card = html.UnescapeString(v1[strings.Index(v1, `id="diff"`):])
-	if !strings.Contains(card, "Added: ") || !strings.Contains(card, "first version") {
+	if !strings.Contains(card, "Expected value set to 0") || !strings.Contains(card, "first version") {
 		t.Errorf("v1 added the rule:\n%s", card)
 	}
 }
@@ -271,5 +274,102 @@ func TestPolicyHistoryRunNowStaysOnTheTab(t *testing.T) {
 		if !strings.Contains(over, w) {
 			t.Errorf("overview tabs lack %q", w)
 		}
+	}
+}
+
+// importedHistoryEnv is a fresh environment whose first version came from the old configuration variable: the real
+// ImportLegacy writes the note and the actor the app uses ("env-import"), so a change of either in sysconfig or in
+// app shows up here instead of in a copy of the string.
+func importedHistoryEnv(t *testing.T) (*env, *rulesMem) {
+	t.Helper()
+	var svc *sysconfig.Rules
+	e, mem, _ := rulesEnvDeps(t, func(d *Deps) { svc = d.PolicyRules.(*sysconfig.Rules) })
+	raw := []byte(`[{"command":"TelePeriod","want":"60"}]`)
+	if _, err := svc.ImportLegacy(context.Background(), "env-import", raw, e.aud); err != nil {
+		t.Fatal(err)
+	}
+	return e, mem
+}
+
+// Why (#1144): the history is read by people who never saw the stored note or the actor name the code gives an
+// import. "POLICY_RULES" and "env-import" are internals; the page says where the version came from in words, and
+// the diff of an added rule says what it expects instead of echoing the machine text "Added: expected 60".
+func TestPolicyHistoryShowsNoInternalNames(t *testing.T) {
+	e, mem := importedHistoryEnv(t)
+	for _, p := range []string{"/policy/history", "/policy/history?v=1"} {
+		_, body := e.do(t, "GET", p, "admin", nil)
+		for _, bad := range []string{"POLICY_RULES", "env-import", "Added: ", "expected 60"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s shows %q", p, bad)
+			}
+		}
+		for _, want := range []string{"Imported from the configuration file", "Expected value set to 60"} {
+			if !strings.Contains(html.UnescapeString(body), want) {
+				t.Errorf("%s lacks %q", p, want)
+			}
+		}
+		if !regexp.MustCompile(`</time> · System<`).MatchString(body) {
+			t.Errorf("%s does not name the importing actor System", p)
+		}
+	}
+	// The rule's own page lists the version too, with the same words.
+	_, body := e.do(t, "GET", "/policy/rules/"+ruleIDs(t, mem)[0], "admin", nil)
+	if !strings.Contains(body, `id="rule-history"`) {
+		t.Fatal("the rule page has no history card")
+	}
+	if strings.Contains(body, "POLICY_RULES") || strings.Contains(body, "env-import") || !strings.Contains(body, "Imported from the configuration file") {
+		t.Error("the rule page's history does not say where the version came from in words")
+	}
+}
+
+// Why (#1144): a revert undoes everything between the current state and the target, not only the last save. The
+// dialog must list every change, in the words of the page, with a title that names the version the rules go back to.
+func TestPolicyHistoryRevertDialogListsEveryChangeInWords(t *testing.T) {
+	e, mem, _ := rulesEnv(t, "")
+	saveRule(t, e, nil)                                                                         // v1: Flash wear, expected 0
+	saveRule(t, e, url.Values{"version": {"1"}, "command": {"SetOption0"}, "name": {"Rule B"}}) // v2: Rule B added
+	ids := ruleIDs(t, mem)
+	saveRule(t, e, url.Values{"id": {ids[0]}, "version": {"2"}, "want": {"1"}}) // v3: Flash wear expects 1
+	if r, body := e.do(t, "POST", "/policy/rules/disable", "admin", url.Values{"csrf": {"tok"}, "version": {"3"}, "id": {ids[1]}}); r.StatusCode != 303 {
+		t.Fatalf("disable: %d\n%s", r.StatusCode, body) // v4: Rule B switched off
+	}
+	// Picking v3 offers the revert to v2; the current version is v4, so the revert undoes the changes of v3 AND v4.
+	_, body := e.do(t, "GET", "/policy/history?v=3", "admin", nil)
+	i := strings.Index(body, `id="dlg-revert"`)
+	if i < 0 {
+		t.Fatal("no revert dialog")
+	}
+	dlg := html.UnescapeString(body[i:])
+	dlg = dlg[:strings.Index(dlg, "</dialog>")]
+	if !strings.Contains(dlg, "Revert rules to version 2") {
+		t.Errorf("the dialog is not titled with the target version:\n%s", dlg)
+	}
+	for _, want := range []string{"Expected value 1 → 0", "Enabled"} {
+		if !strings.Contains(dlg, want) {
+			t.Errorf("the revert undoes two versions of changes, the dialog lacks %q:\n%s", want, dlg)
+		}
+	}
+	for _, bad := range []string{"->", `"1"`, `"0"`, "Changed: "} {
+		if strings.Contains(dlg, bad) {
+			t.Errorf("the dialog still uses the machine text %q:\n%s", bad, dlg)
+		}
+	}
+}
+
+// Why (#1144): the sentence about folded saves explains the list, so it sits at the top of the list, not at the
+// foot of the card of the picked version; with nothing folded it would explain nothing, so it is not shown.
+func TestPolicyHistoryFoldNoteSitsAboveTheListOnlyWhenSomethingFolds(t *testing.T) {
+	e, mem := historyEnv(t)
+	_, body := e.do(t, "GET", "/policy/history", "admin", nil)
+	note := strings.Index(body, "Saves within 2 minutes")
+	if note < 0 || note > strings.Index(body, `class="pol-hday"`) || note > strings.Index(body, `id="diff"`) {
+		t.Errorf("the fold note is not above the list (at %d)", note)
+	}
+	for i := range mem.vs { // a day apart: nothing folds
+		mem.vs[i].At = time.Now().Add(-time.Duration(len(mem.vs)-i) * 24 * time.Hour)
+	}
+	_, body = e.do(t, "GET", "/policy/history", "admin", nil)
+	if strings.Contains(body, "Saves within 2 minutes") {
+		t.Error("the fold note is shown although nothing is folded")
 	}
 }

@@ -537,18 +537,6 @@ func scopeChipText(c chip) string {
 	return c.Value
 }
 
-// changeText is one difference between two versions: what happened to the rule, and how.
-func changeText(c sysconfig.RuleChange) string {
-	kind := map[string]string{"added": "Added", "removed": "Removed", "changed": "Changed"}[c.Kind]
-	if kind == "" {
-		kind = c.Kind
-	}
-	if c.Detail != "" {
-		return kind + ": " + c.Detail
-	}
-	return kind
-}
-
 // revertRows are the differences as the revert dialog lists them.
 func revertRows(d []sysconfig.RuleChange) []ui.KVRow {
 	out := make([]ui.KVRow, 0, len(d))

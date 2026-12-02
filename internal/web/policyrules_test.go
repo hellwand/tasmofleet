@@ -345,7 +345,7 @@ func TestPolicyRulesCreateEditDeleteRevert(t *testing.T) {
 		t.Fatalf("edit: versions=%d", len(mem.vs))
 	}
 	// The History tab shows what a version changed, for viewers too.
-	if r, body := e.do(t, "GET", "/policy/history?v=2", "operator", nil); r.StatusCode != 200 || !strings.Contains(body, "v1 → v2") || !strings.Contains(body, "Changed: ") {
+	if r, body := e.do(t, "GET", "/policy/history?v=2", "operator", nil); r.StatusCode != 200 || !strings.Contains(body, "v1 → v2") || !strings.Contains(body, "Expected value 0 → 1") {
 		t.Fatalf("diff: %d", r.StatusCode)
 	}
 	if r, _ := e.do(t, "POST", "/policy/rules/revert/1", "admin", url.Values{"csrf": {"tok"}}); r.StatusCode != 303 || len(mem.vs) != 3 || mem.vs[2].RevertOf != 1 || (*live)[0].Want != "0" {

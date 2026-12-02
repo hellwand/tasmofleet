@@ -22,6 +22,7 @@ var longToken = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
 // under. They are not people and get a badge of their own.
 var systemActors = map[string]string{
 	"system": "System", "cli": "CLI", "discovery": "Discovery", "mqtt": "MQTT", "scheduler": "Scheduler", "retention": "Retention",
+	"env-import": "System", // the actor of the import of the old configuration variable (app/settings.go)
 }
 
 // principalDir turns the stable subject that audit rows, jobs and backups
@@ -277,7 +278,18 @@ func (d *principalDir) Candidates(q string) (subjects []string, ambiguous bool) 
 		out = append(out, s)
 	}
 	sort.Strings(out)
-	return out, len(out) > 1
+	return out, len(out) > 1 && !sameSystemActor(out)
+}
+
+// sameSystemActor reports whether every subject is a system actor and all of them are written alike ("system" and
+// "env-import" both read System): the name is then one actor to a person, not a choice to make.
+func sameSystemActor(subjects []string) bool {
+	for _, s := range subjects {
+		if systemActors[s] == "" || systemActors[s] != systemActors[subjects[0]] {
+			return false
+		}
+	}
+	return true
 }
 
 // SubjectsNamed returns the stored subjects whose display name contains q

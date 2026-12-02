@@ -63,9 +63,7 @@ test("history: quick saves fold, the summary names the rule, revert lands on the
     await expect(page).toHaveURL(/\/policy\?ok=saved&rule=r[a-z0-9]+$/);
   }
   // another rule, so the first rule's own history has something to leave out (v5)
-  await page.goto(app.url + "/policy/rules/new");
-  await page.locator("#any-command").fill("LedState");
-  await page.getByRole("button", { name: "Continue" }).first().click();
+  await page.goto(app.url + "/policy/rules/new?command=LedState"); // the draft rule page, as seed.ts opens it
   await page.locator("input[name='want']").fill("3");
   await page.getByRole("button", { name: "Save rule" }).click();
   await expect(page).toHaveURL(/\/policy\?ok=saved&rule=r[a-z0-9]+$/);
@@ -83,6 +81,8 @@ test("history: quick saves fold, the summary names the rule, revert lands on the
   await expect(fold.locator("a.pol-hv").first()).toBeHidden();
   await fold.locator("summary").click();
   await expect(fold.locator("a.pol-hv")).toHaveCount(4);
+  // the sentence about folded saves sits at the top of the list
+  await expect(list.locator(".pol-hist-list > .pol-hist-note")).toContainText("Saves within 2 minutes");
   await shot(page, "history-folded");
 
   // the right card says what the newest version changed
@@ -100,6 +100,7 @@ test("history: quick saves fold, the summary names the rule, revert lands on the
 
   // revert to the version before the newest: a new version, back on the tab with the flash
   await page.getByRole("button", { name: "Revert to v4…" }).click();
+  await expect(page.locator("dialog[open] h2")).toHaveText("Revert rules to version 4");
   await shot(page, "history-revert-dialog");
   await page.locator("dialog[open]").getByRole("button", { name: "Revert to v4" }).click();
   await expect(page).toHaveURL(/\/policy\/history\?ok=reverted$/);

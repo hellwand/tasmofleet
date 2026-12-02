@@ -77,6 +77,7 @@ type policyHistoryView struct {
 	CSRF   string
 	Admin  bool
 	Days   []histDay
+	Folds  bool // some entry of the page folds quick saves: the note under the list explains it
 	Detail *histDetail
 	Older  string // href of the older page, "" when none
 	Newest string // href back to the newest page, "" on the first page
@@ -190,6 +191,9 @@ func (h *handler) historyRender(w http.ResponseWriter, r *http.Request, live boo
 			pick = pg.Entries[0].Versions[0].ID
 		}
 		p.Days = h.histDays(pg, pick, st.VersionID, cursor, v.Base)
+		for _, e := range pg.Entries {
+			p.Folds = p.Folds || e.Folded
+		}
 		if p.Detail, err = h.histDetail(ctx, pg, pick, st.VersionID); err != nil {
 			h.fail(w, r, err)
 			return
@@ -241,7 +245,7 @@ func shorten(s string) (short, full string) {
 func versionWhat(v store.PolicyRuleVersion) string {
 	switch {
 	case v.Note != "":
-		return v.Note
+		return noteText(v.Note)
 	case v.RevertOf > 0:
 		return "Reverted to v" + vstr(v.RevertOf)
 	}
@@ -264,7 +268,7 @@ func (h *handler) histDays(pg sysconfig.HistoryPage, pick, current int64, cursor
 			he.To = last.At
 			he.SameTime = first.At.Truncate(time.Minute).Equal(last.At.Truncate(time.Minute))
 		} else {
-			he.Note, he.NoteFull = shorten(first.Note)
+			he.Note, he.NoteFull = shorten(noteText(first.Note))
 		}
 		if he.Summary == "" {
 			he.Summary = versionWhat(first)
@@ -362,7 +366,7 @@ func (h *handler) ruleHistoryRows(ctx context.Context, id, name string, current 
 	var rows []ruleHistRow
 	for _, e := range sysconfig.RuleHistory(vs, id, name) {
 		ver := e.Versions[0]
-		note, full := shorten(ver.Note)
+		note, full := shorten(noteText(ver.Note))
 		rows = append(rows, ruleHistRow{ID: ver.ID, Summary: e.Summary, Note: note, NoteFull: full, By: h.pr.Text(ver.Actor), At: ver.At, Current: ver.ID == current})
 	}
 	return rows

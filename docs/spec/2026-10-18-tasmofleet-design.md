@@ -2728,6 +2728,11 @@ entry (a revert, an import and the current version never fold; nothing is stored
 in the server's zone, and each entry carries a summary from the diff against the version before it
 (rules matched by id, or by name for versions stored without ids). `sysconfig.Rules.History` pages
 it with a `before` cursor; `sysconfig.RuleHistory` lists the versions that touched one rule.
+The page speaks in words, made at display time in `internal/web` (#1144): the stored note of an import and the
+actor `env-import` read "Imported from the configuration file" and "System", and the diff text that sysconfig
+stores in the audit log (`RuleChange.Detail`: Go-quoted values and `->`) becomes sentences such as "Expected value
+60 → 300" or "Disabled" (`changeText`; a text it cannot read is shown as stored). Nothing stored changes. The
+revert dialog is titled "Revert rules to version N" and lists every change from the current rules to that version.
 
 Validation errors at start name the key and stop the process. Settings saved on the page use the
 same validators; a stored value that stops validating is skipped with a log line and shown on the page.
