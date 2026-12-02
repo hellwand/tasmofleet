@@ -429,3 +429,105 @@ test("an operator sees the rule read-only and cannot open New rule", async ({
     ).status(),
   ).toBe(403);
 });
+
+// Why (#1241): the rule page lists a rule's deviating devices but could not fix them; the fix flow was on the
+// Deviating tab only. The Deviate view of a saved, enabled rule now has a box per device that was read live (an
+// Advisory rule's boxes start unticked), Select all, and one "Make compliant…" button that opens the same plan as the
+// tab. Cancel on the plan returns to the rule page. The boxes belong to the stored rule: while the form differs from it
+// they are gone, and they come back when the form is the stored rule again.
+test("the Deviate view makes the rule's deviating devices compliant and Cancel returns to the rule page (#1241)", async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(app.url + "/policy/rules/new?command=TelePeriod");
+  await page.locator("input[name='want']").fill("301");
+  await page.locator(".useg label", { hasText: "Advisory" }).click();
+  await page.getByRole("button", { name: "Save rule" }).click();
+  await expect(page).toHaveURL(/\/policy\?ok=saved&rule=r[a-z0-9]{2,15}$/);
+  const id = savedRuleID(page.url());
+  const rulePath = new URL("/policy/rules/" + id, app.url).pathname;
+
+  // read the fleet live, then open the Deviate view the way a person with JavaScript does: the chip swaps the card
+  await page.goto(app.url + "/policy/rules/" + id);
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByText("Live check finished")).toBeVisible({
+    timeout: 60_000,
+  });
+  const chip = (label: RegExp) =>
+    page.locator("#rule-devices .dv-chips .chip", { hasText: label });
+  await chip(/^Deviate/).click();
+  await expect(chip(/^Deviate/)).toHaveAttribute("aria-current", /.+/);
+  const pick = page.locator("#dev-pick");
+  await expect(pick).toBeVisible();
+  const boxes = pick.locator("input[name=pick]");
+  const n = await boxes.count();
+  expect(n).toBeGreaterThan(0);
+  await expect(pick.locator("input[name=pick]:checked")).toHaveCount(0); // Advisory: nothing ticked
+  const button = page.getByRole("button", { name: /Make compliant…/ });
+  await expect(button).toHaveText(`Make compliant… (0 selected)`);
+  await expect(pick.locator("input[name=from]")).toHaveValue("rule");
+  await expect(pick.locator("input[name=rule]")).toHaveValue(id);
+
+  await page.locator("input[data-pick-all]").check();
+  await expect(button).toHaveText(`Make compliant… (${n} selected)`);
+  await shot(page, "rule-deviate-make-compliant");
+  await page.locator("input[data-pick-all]").uncheck();
+  await expect(button).toHaveText("Make compliant… (0 selected)");
+
+  // the boxes are the stored rule's: while the form differs from it the Deviate view lists the devices without
+  // boxes, and with the form as stored they are there again
+  const want = page.locator("input[name='want']");
+  await want.fill("302");
+  await expect(chip(/^In scope/)).toHaveAttribute("aria-current", /.+/); // the form's own preview answered
+  await chip(/^Deviate/).click();
+  await expect(chip(/^Deviate/)).toHaveAttribute("aria-current", /.+/);
+  await expect(page.locator("#rule-devices table tbody tr").first()).toBeVisible();
+  await expect(page.locator("#dev-pick")).toHaveCount(0);
+  await want.fill("301");
+  await expect(chip(/^In scope/)).toHaveAttribute("aria-current", /.+/);
+  await chip(/^Deviate/).click();
+  await expect(page.locator("#dev-pick")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Make compliant…/ })).toHaveText(
+    "Make compliant… (0 selected)",
+  );
+
+  // one ticked row: the plan is the one command for that device, and Cancel is the rule page
+  await page.locator("#dev-pick input[name=pick]").first().check();
+  await expect(page.getByRole("button", { name: /Make compliant…/ })).toHaveText(
+    "Make compliant… (1 selected)",
+  );
+  await page.getByRole("button", { name: /Make compliant…/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(
+    "compliant",
+  );
+  await expect(page.locator(".pol-fix-cmd .mono")).toHaveText([
+    "TelePeriod 301",
+  ]);
+  await expect(page.getByRole("link", { name: "Cancel" })).toHaveAttribute(
+    "href",
+    rulePath,
+  );
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(app.url + "/policy/rules/" + id);
+
+  // without JavaScript the chip is a plain link: the server draws the boxes too
+  await page.goto(app.url + "/policy/rules/" + id + "?show=deviate");
+  await expect(page.locator("#dev-pick input[name=pick]")).toHaveCount(n);
+
+  // operators get no boxes, the In scope view has none
+  await page.setExtraHTTPHeaders(operator);
+  await page.goto(app.url + "/policy/rules/" + id + "?show=deviate");
+  await expect(page.locator("input[name=pick]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Make compliant…/ })).toHaveCount(0);
+  await page.setExtraHTTPHeaders(admin);
+  await page.goto(app.url + "/policy/rules/" + id);
+  await expect(page.locator("input[name=pick]")).toHaveCount(0);
+
+  // a phone: the button sits under the filters and the boxes stay in reach
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(app.url + "/policy/rules/" + id + "?show=deviate");
+  await expect(page.getByRole("button", { name: /Make compliant…/ })).toBeVisible();
+  await expect(page.locator("#dev-pick input[name=pick]").first()).toBeVisible();
+  await shot(page, "rule-deviate-make-compliant-phone-check");
+});

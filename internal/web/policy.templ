@@ -485,6 +485,10 @@ templ fixPreviewPage(base, csrf string, p fixPage) {
 				if p.FromDevice {
 					<input type="hidden" name="from" value="device"/>
 				}
+				if p.FromRule {
+					<input type="hidden" name="from" value="rule"/>
+					<input type="hidden" name="rule" value={ p.RuleID }/>
+				}
 				for _, f := range p.Fields {
 					<input type="hidden" name={ f.Key } value={ f.Value }/>
 				}

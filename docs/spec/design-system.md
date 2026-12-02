@@ -759,6 +759,11 @@ same ring until the page arrives.
   primary and "Cancel remaining" is a danger link; once it has finished "Back to policy" is primary. The page stays on
   the Activity entry of the menu (#1000: a job lives where the trail points), not on Policy; in Simple mode the way back
   is "Back to activity" as before.
+  The Deviate view of a saved, enabled rule's page offers the same flow to admins (#1241): a box per device that was
+  read live (Required rule ticked, Advisory rule unticked; a device known only from a backup has none), a Select all box
+  and one "Make compliant… (N selected)" button beside the filter chips that posts the picks to the same plan. The card
+  must show the rule as stored, so an edited form, a draft, a disabled rule and the other views have no boxes. Cancel on
+  that plan returns to the rule page (marker `from=rule` with the rule's id, accepted only for a rule of the report).
 - **Theme.** `ui.Shell` renders `<html data-theme-auto>` unless the user chose Light or Dark (stored
   per user, D11). Dark tokens apply only under `:root[data-theme="dark"]` or, without JavaScript,
   under `prefers-color-scheme: dark` while `data-theme-auto` is present, so "Auto" follows the system

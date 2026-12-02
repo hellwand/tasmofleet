@@ -59,6 +59,10 @@ type ruleDevRow struct {
 	Have   string
 	Source ui.Stamped
 	Kind   policy.OutcomeKind
+	// Pair names a deviating device for Make compliant ("<device>:<rule id>"), Pickable says it gets a box: the
+	// value was read live (fixPickable, the one rule the Deviating tab uses too). Both only on a Deviate row.
+	Pair     string
+	Pickable bool
 }
 
 // ruleStat is what the rule does to the fleet: the counts of the four tiles and the rows.
@@ -137,6 +141,7 @@ func (h *handler) ruleStatOf(rep PolicyReport, rules []policy.Rule, pos int) rul
 			row.Have, row.Source = o.Have, valueSource(src, haveSrc, now)
 		case policy.OutcomeDeviate:
 			row.Have, row.Source = o.Have, valueSource(src, haveSrc, now)
+			row.Pair, row.Pickable = fixPair{o.DeviceID, rules[pos].ID}.String(), fixPickable(rep, o.DeviceID, rules[pos])
 		case policy.OutcomeUnknown:
 			switch note := notJudgedNote(rules[pos].Command, byID[o.DeviceID]); {
 			case policy.FirmwareNote(byID[o.DeviceID]) != "":
@@ -239,10 +244,39 @@ type ruleDevicesView struct {
 	NAll      int          // rows without a filter
 	Disabled  bool
 	NoDevices bool
+	// Required: the rule is Required (its Deviate rows start ticked); Advisory rows start unticked (#1241).
+	Required bool
+	// CanFix: the card may offer Make compliant: an admin, the service exists, and the card shows the saved,
+	// enabled rule as it is stored (ruleFixable). CSRF is the token of the form that posts the picks.
+	CanFix bool
+	CSRF   string
+}
+
+// picks is how many rows of the card get a box.
+func (v ruleDevicesView) picks() int {
+	n := 0
+	for _, r := range v.Rows {
+		if r.Pickable {
+			n++
+		}
+	}
+	return n
+}
+
+// offersFix says whether the card carries the Make compliant form: only in the Deviate view, and only when at
+// least one shown row can be picked (a button that can never do anything is not drawn).
+func (v ruleDevicesView) offersFix() bool { return v.CanFix && v.Show == "deviate" && v.picks() > 0 }
+
+// ticked is how many boxes start ticked: all of a Required rule's, none of an Advisory rule's.
+func (v ruleDevicesView) ticked() int {
+	if v.Required {
+		return v.picks()
+	}
+	return 0
 }
 
 func newRuleDevices(base, id string, edit bool, spec sysconfig.RuleSpec, st ruleStat, show string, all bool) ruleDevicesView {
-	v := ruleDevicesView{Base: base, ID: id, Draft: id == "new", Edit: edit, Show: show, All: all, Stat: st, Disabled: spec.Disabled, NoDevices: st.OK && st.Devices == 0}
+	v := ruleDevicesView{Base: base, ID: id, Draft: id == "new", Edit: edit, Show: show, All: all, Stat: st, Disabled: spec.Disabled, NoDevices: st.OK && st.Devices == 0, Required: spec.Severity != policy.SeverityInfo}
 	v.NAll = st.InScope()
 	for _, r := range st.Rows {
 		switch {
@@ -257,6 +291,14 @@ func newRuleDevices(base, id string, edit bool, spec sysconfig.RuleSpec, st rule
 		v.Rows = v.Rows[:ruleRows]
 	}
 	return v
+}
+
+// ruleFixable says whether the devices card of a saved rule may offer Make compliant (#1241). The fix flow plans from
+// the saved, enabled rules, so the card must show exactly that: an admin (the service needs the role itself, not the
+// route), the service wired, a rule that is stored (not a draft) and switched on. unchanged is the caller's proof
+// that the card shows the rule as saved: no refused draft on the page, the preview's form equal to the stored rule.
+func (h *handler) ruleFixable(v view, spec sysconfig.RuleSpec, unchanged bool) bool {
+	return v.IsAdmin && h.d.PolicyFix != nil && !spec.Disabled && unchanged
 }
 
 // showParams reads ?show= (all, deviate, unknown) and ?all=1 of the devices card.
@@ -403,6 +445,7 @@ func (h *handler) rulePageRender(w http.ResponseWriter, r *http.Request, status 
 	p.Line = ruleLine(spec, draft, src.Version)
 	p.Scope = newScopeSummary(spec, stat)
 	p.Devices = newRuleDevices(v.Base, o.ID, canEdit, spec, stat, show, all)
+	p.Devices.CanFix, p.Devices.CSRF = h.ruleFixable(v, spec, o.Draft == nil), v.CSRF
 	if canEdit {
 		e, err := h.editorFields(r, spec)
 		if err != nil {
@@ -604,14 +647,21 @@ func (h *handler) ruleDevicesPreview(w http.ResponseWriter, r *http.Request, d r
 	if spec.Command == "" {
 		name = "New rule"
 	}
+	pv := h.view(r, name, "policy", nil)
 	head := ruleHead{Name: name, Required: spec.Severity != policy.SeverityInfo, Draft: d.ID == "new", Disabled: spec.Disabled, Base: httpBase(r),
 		WantWarn: wantWarning(spec.Command, spec.Want),
-		Crumbs:   trailOf(h.view(r, name, "policy", nil), "policy", ui.Crumb{Label: name})} // the swap replaces the whole trail
+		Crumbs:   trailOf(pv, "policy", ui.Crumb{Label: name})} // the swap replaces the whole trail
 	if d.Origin == "command" {
 		head.Source = ui.Stamped{Lead: "A new rule for " + spec.Command + ". Nothing is saved until you press Save rule."}
 	}
+	// The boxes stay when the form is the rule as stored (the Deviate chip is a swap of this card): the fix flow
+	// plans from the stored rules, so a form that differs from them gets none.
+	devs := newRuleDevices(httpBase(r), d.ID, true, spec, stat, show, all)
+	if list, _, placed := place(st.Specs, d.ID, spec); placed {
+		devs.CanFix, devs.CSRF = h.ruleFixable(pv, spec, sysconfig.SameRules(st.Specs, list)), pv.CSRF
+	}
 	h.component(w, r, http.StatusOK, rulePreviewAnswer(
-		ruleDevicesCard(newRuleDevices(httpBase(r), d.ID, true, spec, stat, show, all)),
+		ruleDevicesCard(devs),
 		ruleTiles(stat, spec), ruleLine(spec, d.ID == "new", st.VersionID), newScopeSummary(spec, stat), head))
 }
 

@@ -420,6 +420,53 @@ templ ruleDevChip(v ruleDevicesView, show, label string, n int) {
 	}
 }
 
+// ruleDevChips are the three filters of the devices card.
+templ ruleDevChips(v ruleDevicesView) {
+	<div class="dv-chips">
+		@ruleDevChip(v, "", "In scope", v.NAll)
+		@ruleDevChip(v, "deviate", "Deviate", v.Stat.Deviate)
+		@ruleDevChip(v, "unknown", "Not judged", v.Stat.Unknown)
+	</div>
+}
+
+// ruleDevTable is the rows of the devices card. With Make compliant on offer (v.offersFix) a box column comes first:
+// a box on every row that was read live, ticked for a Required rule and not for an Advisory one, and an empty cell on
+// the other rows (as on the Deviating tab).
+templ ruleDevTable(v ruleDevicesView) {
+	<table class="dense">
+		<thead>
+			<tr>
+				if v.offersFix() {
+					<th class="sel"><input type="checkbox" data-pick-all hidden aria-label="Select all"/></th>
+				}
+				<th>Device</th><th>Actual</th><th>Source</th>
+			</tr>
+		</thead>
+		<tbody>
+			for _, r := range v.Rows {
+				<tr>
+					if v.offersFix() {
+						<td class="sel" data-label="Select">
+							if r.Pickable {
+								<label class="hit"><input type="checkbox" name="pick" value={ r.Pair } checked?={ v.Required } aria-label={ "Select " + r.Name }/></label>
+							}
+						</td>
+					}
+					<td class="p1" data-label="Device"><a href={ templ.SafeURL(v.Base + "/devices/" + devStr(r.ID)) }>{ r.Name }</a></td>
+					<td data-label="Actual">
+						if r.Have != "" {
+							<span class="mono">@ui.Soft(r.Have)</span>
+						} else {
+							<span aria-label="no value">–</span>
+						}
+					</td>
+					<td data-label="Source">@ui.StampedText(r.Source)</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
 // ruleDevicesCard is the Devices card: what the rule says about each device it judges (also the
 // htmx answer of /policy/rules/preview).
 templ ruleDevicesCard(v ruleDevicesView) {
@@ -449,34 +496,29 @@ templ ruleDevicesCard(v ruleDevicesView) {
 				if v.Disabled {
 					<p class="devcard-note">This rule is disabled. The numbers show what it would judge if it were enabled.</p>
 				}
-				<div class="dv-chips">
-					@ruleDevChip(v, "", "In scope", v.NAll)
-					@ruleDevChip(v, "deviate", "Deviate", v.Stat.Deviate)
-					@ruleDevChip(v, "unknown", "Not judged", v.Stat.Unknown)
-				</div>
+				if v.offersFix() {
+					// Make compliant (#1241): the same fix flow as the Deviating tab, started from this rule. The button
+					// sits with the chips and posts the form of the table below (form="dev-pick").
+					<div class="rule-dev-bar">
+						@ruleDevChips(v)
+						@ui.Button(ui.Btn{Kind: "primary", Type: "submit", Form: "dev-pick"}) {
+							<span data-pick-label>{ "Make compliant… (" + itoa(v.ticked()) + " selected)" }</span>
+						}
+					</div>
+				} else {
+					@ruleDevChips(v)
+				}
 				if len(v.Rows) == 0 {
 					<p class="devcard-note">No device in this view.</p>
+				} else if v.offersFix() {
+					<form id="dev-pick" method="post" action={ templ.SafeURL(v.Base + "/policy/fix") }>
+						<input type="hidden" name="csrf" value={ v.CSRF }/>
+						<input type="hidden" name="from" value="rule"/>
+						<input type="hidden" name="rule" value={ v.ID }/>
+						@ruleDevTable(v)
+					</form>
 				} else {
-					<table class="dense">
-						<thead>
-							<tr><th>Device</th><th>Actual</th><th>Source</th></tr>
-						</thead>
-						<tbody>
-							for _, r := range v.Rows {
-								<tr>
-									<td class="p1" data-label="Device"><a href={ templ.SafeURL(v.Base + "/devices/" + devStr(r.ID)) }>{ r.Name }</a></td>
-									<td data-label="Actual">
-										if r.Have != "" {
-											<span class="mono">@ui.Soft(r.Have)</span>
-										} else {
-											<span aria-label="no value">–</span>
-										}
-									</td>
-									<td data-label="Source">@ui.StampedText(r.Source)</td>
-								</tr>
-							}
-						</tbody>
-					</table>
+					@ruleDevTable(v)
 				}
 				if !v.All && v.Shown > len(v.Rows) {
 					if v.Draft {

@@ -116,6 +116,26 @@ type fixRow struct {
 // marker can never carry a URL.
 const fixFromDevice = "device"
 
+// fixFromRule is the "from" marker of a plan picked on a rule page. It comes with the rule's id in "rule"; the
+// server accepts only the id of a rule of the report and writes back that rule's own id, never the posted text.
+const fixFromRule = "rule"
+
+// fromRule reads the rule page's marker of a by-pick plan: the plan was opened from a rule page when the form says so;
+// the rule it goes back to is the report's rule with the posted id, if there is one.
+func (p *fixPage) fromRule(r *http.Request, rep PolicyReport, sel fixSel) {
+	if !sel.ByPick || r.PostForm.Get("from") != fixFromRule {
+		return
+	}
+	p.FromRule = true
+	id := r.PostForm.Get("rule")
+	for _, rule := range rep.Rules {
+		if rule.ID != "" && rule.ID == id {
+			p.RuleID = rule.ID
+			return
+		}
+	}
+}
+
 // hintNoRequired is the Hint of a device that deviates from Advisory rules only.
 const hintNoRequired = "No Required rule deviates. Tick an Advisory deviation below to include it."
 
@@ -134,6 +154,11 @@ type fixPage struct {
 	// FromDevice: opened from a device page (its tile posted the marker); Cancel goes back to the
 	// device when the plan holds exactly that one.
 	FromDevice bool
+	// FromRule: opened from a rule page (its Deviate view posted the marker from=rule and the rule's id). RuleID is
+	// the id of that rule when it is one of the report's rules, "" otherwise (the rule is gone or the id was forged).
+	// Cancel goes back to the rule page when RuleID is set.
+	FromRule bool
+	RuleID   string
 	// Fields are what the apply form posts back (besides csrf and digest): the devices, or the
 	// picks of a by-pick plan, and the picked Advisory deviations.
 	Fields []ui.KVRow
@@ -160,6 +185,14 @@ type fixPair struct {
 }
 
 func (p fixPair) String() string { return strconv.FormatInt(int64(p.Dev), 10) + ":" + p.Rule }
+
+// fixPickable says whether a deviation of rule on device dev gets a box: its value was read live (a backup
+// is not a reason to write to a device) and the rule has an id to name the pair by. The Deviating devices tab and the
+// rule page both ask this one question, so the two entry points into Make compliant cannot offer different rows.
+func fixPickable(rep PolicyReport, dev model.DeviceID, rule policy.Rule) bool {
+	src, ok := rep.Provenance[dev][strings.ToLower(rule.Command)]
+	return ok && src.Kind == "live" && rule.ID != ""
+}
 
 // fixSel is which deviations the admin asked to fix. Devices come from "only", "all" or "device"
 // (every Required deviation of those devices) or from "pick" alone (exactly the picked
@@ -436,6 +469,7 @@ func (h *handler) policyFixPreview(w http.ResponseWriter, r *http.Request) {
 	sel := fixSelection(r, rep)
 	p := fixPageOf(h.fixRows(r.Context(), rep, sel), sel.ByPick)
 	p.FromDevice = r.PostForm.Get("from") == fixFromDevice
+	p.fromRule(r, rep, sel)
 	h.fixRender(w, r, http.StatusOK, p)
 }
 
@@ -451,6 +485,7 @@ func (h *handler) policyFixApply(w http.ResponseWriter, r *http.Request) {
 	rows := h.fixRows(r.Context(), rep, sel)
 	p := fixPageOf(rows, sel.ByPick)
 	p.FromDevice = r.PostForm.Get("from") == fixFromDevice
+	p.fromRule(r, rep, sel)
 	if p.Digest != r.PostForm.Get("digest") {
 		p.Stale = true
 		h.fixRender(w, r, http.StatusConflict, p)
@@ -519,12 +554,16 @@ func (h *handler) refusalText(r *http.Request, skipped []ota.Refusal) string {
 }
 
 // back is where Cancel goes (a path below the base): the opening device when the device page
-// started the plan and exactly that device is on it, the Deviating devices tab for a plan picked
-// there, the policy page otherwise.
+// started the plan and exactly that device is on it, the rule page for a plan picked there, the
+// Deviating devices tab for a plan picked on the tab, the policy page otherwise.
 func (p fixPage) back() string {
 	switch {
 	case p.FromDevice && !p.ByPick && len(p.Rows) == 1:
 		return "/devices/" + strconv.FormatInt(int64(p.Rows[0].Device.ID), 10)
+	case p.RuleID != "":
+		return rulesPath + "/" + p.RuleID // only ever the id of a rule of the report (fromRule)
+	case p.FromRule:
+		return policyPath // the marker named a rule that is gone: not the tab it did not come from
 	case p.ByPick:
 		return policyPath + "/deviations"
 	}

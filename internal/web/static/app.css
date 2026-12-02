@@ -15357,6 +15357,17 @@ details.fold.ud-setpw > summary:hover {
 .pol-dev-bar .dv-chips {
   flex: 1 1 auto;
 }
+/* the rule page's devices card with Make compliant (#1241): the filters and the button on one line, the button below
+   the filters on a phone */
+.rule-dev-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-12);
+}
+.rule-dev-bar .dv-chips {
+  flex: 1 1 auto;
+}
 .pol-dev-q input {
   width: 14rem;
   max-width: 100%;
@@ -15445,7 +15456,8 @@ tr.pol-grp td {
   .pol-dev-q input {
     width: 100%;
   }
-  .pol-dev-bar .btn-primary {
+  .pol-dev-bar .btn-primary,
+  .rule-dev-bar .btn-primary {
     width: 100%;
   }
   #deviations td.p1 .bdg {

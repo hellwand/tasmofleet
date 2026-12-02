@@ -259,11 +259,15 @@
     });
     planSync();
   }
-  // Deviating devices: the boxes of Make compliant. The button counts the ticked rows, "Select all"
-  // (shown only with this file) ticks every box, and the filter field narrows the groups as you type.
-  // Without this file the button posts what is ticked and the filter is a plain GET (?q=).
-  var pickForm = document.getElementById("dev-pick");
-  if (pickForm) {
+  // Make compliant boxes: on the Deviating devices tab and on a rule's Deviate view (#1241). The button counts the
+  // ticked rows, "Select all" (shown only with this file) ticks every box, and on the tab the filter field narrows
+  // the groups as you type. Without this file the button posts what is ticked and the filter is a plain GET (?q=).
+  // The rule page swaps its devices card (htmx), so each new form is set up when it arrives, once.
+  function initPick(pickForm) {
+    if (!pickForm || pickForm.hasAttribute("data-pick-ready")) {
+      return;
+    }
+    pickForm.setAttribute("data-pick-ready", "");
     var pickBoxes = function () {
       return Array.prototype.slice.call(
         pickForm.querySelectorAll('input[type="checkbox"][name="pick"]'),
@@ -304,6 +308,14 @@
       });
     }
   }
+  initPick(document.getElementById("dev-pick"));
+  // htmx:load fires on the root of every swapped-in fragment: a card re-drawn by the rule page's preview.
+  document.body.addEventListener("htmx:load", function (e) {
+    var t = e.target;
+    if (t instanceof Element) {
+      initPick(t.id === "dev-pick" ? t : t.querySelector("#dev-pick"));
+    }
+  });
   var list = document.querySelector("[data-rule-list]");
   if (!list) {
     return;

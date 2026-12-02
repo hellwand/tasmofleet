@@ -776,3 +776,49 @@ func TestPolicyFixRowExplainsTheSettingOutsideTheLabel(t *testing.T) {
 		t.Error("the docs link opens in a new tab without an opener")
 	}
 }
+
+// Why (#1241): Cancel on a plan that was started from a rule page goes back to that rule page, so the person who
+// picked devices there does not land on a tab they never used. The way back is a path built by the server from the id
+// of a rule that exists in the report; a posted value (an absolute URL, a path, another case, a rule that is gone)
+// is never echoed or followed, so the marker cannot become an open redirect.
+func TestPolicyFixCancelReturnsToTheRulePage(t *testing.T) {
+	e := fixEnv(t, &fakeFix{}, nil)
+	for name, tc := range map[string]struct {
+		form url.Values
+		want string
+	}{
+		"from the rule page":       {url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"r1"}}, "/tf/policy/rules/r1"},
+		"another rule of the set":  {url.Values{"pick": {"1:r2"}, "from": {"rule"}, "rule": {"r2"}}, "/tf/policy/rules/r2"},
+		"a rule that is gone":      {url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"r999"}}, "/tf/policy"},
+		"an absolute URL":          {url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"https://evil.example/"}}, "/tf/policy"},
+		"a path":                   {url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"../devices/1"}}, "/tf/policy"},
+		"another case":             {url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"R1"}}, "/tf/policy"},
+		"an empty id":              {url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {""}}, "/tf/policy"},
+		"no id":                    {url.Values{"pick": {"1:r1"}, "from": {"rule"}}, "/tf/policy"},
+		"an id without the marker": {url.Values{"pick": {"1:r1"}, "rule": {"r1"}}, "/tf/policy/deviations"},
+		"a plan that is not picks": {url.Values{"only": {"1"}, "from": {"rule"}, "rule": {"r1"}}, "/tf/policy"},
+		"the wrong marker":         {url.Values{"pick": {"1:r1"}, "from": {"Rule"}, "rule": {"r1"}}, "/tf/policy/deviations"},
+	} {
+		body := previewFor(t, e, tc.form)
+		m := cancelRe.FindStringSubmatch(body)
+		if m == nil || m[1] != tc.want {
+			t.Errorf("%s: Cancel goes to %v, want %s", name, m, tc.want)
+		}
+		if strings.Contains(body, "evil.example") || strings.Contains(body, "../devices") || strings.Contains(body, `value="R1"`) {
+			t.Errorf("%s: a posted value is echoed:\n%s", name, body)
+		}
+	}
+
+	// the apply form carries the marker (built from the report's rule, not the posted text), so the stale page keeps the way back
+	body := previewFor(t, e, url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"r1"}})
+	if !strings.Contains(body, `name="from" value="rule"`) || !strings.Contains(body, `name="rule" value="r1"`) {
+		t.Errorf("the apply form keeps the marker:\n%s", body)
+	}
+	r, out := e.do(t, "POST", "/policy/fix/apply", "admin", url.Values{"csrf": {"tok"}, "digest": {"deadbeef"}, "pick": {"1:r1"}, "from": {"rule"}, "rule": {"r1"}})
+	if m := cancelRe.FindStringSubmatch(out); r.StatusCode != 409 || m == nil || m[1] != "/tf/policy/rules/r1" {
+		t.Errorf("the stale page keeps the way back: %d %v", r.StatusCode, m)
+	}
+	if body = previewFor(t, e, url.Values{"pick": {"1:r1"}, "from": {"rule"}, "rule": {"https://evil.example/"}}); strings.Contains(body, `name="rule" value="https`) {
+		t.Error("a forged id is not written back")
+	}
+}

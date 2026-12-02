@@ -134,7 +134,7 @@ func (h *handler) devFill(p *devView, rep PolicyReport) {
 			row := devRow{
 				Pair: fixPair{o.DeviceID, rule.ID}.String(), Rule: ruleTitle(rule), Required: isReq,
 				Expected: rule.Want, Actual: o.Have, Source: valueSource(src, haveSrc, now),
-				Pickable: haveSrc && src.Kind == "live" && rule.ID != "",
+				Pickable: fixPickable(rep, o.DeviceID, rule),
 			}
 			if haveSrc && src.Kind != "live" {
 				row.NotLiveNote = "only known from a backup, not read live"

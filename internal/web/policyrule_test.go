@@ -37,6 +37,9 @@ type rulePolicy struct {
 	cooldown map[model.DeviceID]time.Time
 	judged   []policy.Outcome
 	backed   map[model.DeviceID]bool // devices with a stored backup of any kind, as the app reports it (#1240)
+	// repRules makes Report (not live) answer with the full report of these rules, the one /policy/fix and the
+	// Deviating tab plan from; unset, Report is empty as it was.
+	repRules []policy.Rule
 }
 
 func (p *rulePolicy) devices() []model.Device {
@@ -66,6 +69,12 @@ func (p *rulePolicy) Report(_ context.Context, _ string, live bool) (PolicyRepor
 		p.live++
 	}
 	rep := PolicyReport{LiveThrottled: live && p.limited}
+	if !live && p.repRules != nil {
+		// The report Make compliant plans from: the saved rules, judged like the real service does (#1241).
+		devs := p.devices()
+		rep = PolicyReport{Rules: p.repRules, Devices: devs, Values: p.values, Provenance: p.prov, HasBackup: p.backed,
+			Outcomes: policy.Outcomes(p.repRules, devs, p.values), Findings: policy.Check(p.repRules, devs, p.values)}
+	}
 	if live && p.cooldown != nil {
 		rep.Devices, rep.Outcomes, rep.Cooldown = p.devices(), p.judged, p.cooldown
 	}
@@ -987,5 +996,202 @@ func TestRuleSourceNamesWhyADeviceIsNotJudged(t *testing.T) {
 	e.health[2] = model.Health{DeviceID: 2, State: model.HealthOnline}
 	if row := rows()["attic"]; !strings.Contains(row, "not in backup") || strings.Contains(row, "offline") {
 		t.Errorf("online again: the cell says only the backup reason:\n%s", row)
+	}
+}
+
+// fixRuleEnv saves the rule "SaveData = 0" at the given level through the rule page's own form and returns a fleet
+// in which kitchen deviates (read live just now), attic deviates too but is known from a backup only, and shed has no
+// value. The policy service answers Make compliant's report for the saved rule, as the real one does.
+func fixRuleEnv(t *testing.T, severity string) (e *env, id string, fix *fakeFix) {
+	t.Helper()
+	rp := fixFleet()
+	fix = &fakeFix{}
+	e, mem, _ := rulesEnvDeps(t, func(d *Deps) { d.Policy = rp; d.PolicyFix = fix })
+	id = ruleSeed(t, e, mem, url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}, "severity": {severity}})
+	rp.repRules = []policy.Rule{{ID: id, Command: "SaveData", Want: "0", Severity: severity}}
+	return e, id, fix
+}
+
+// fixFleet is the fleet of fixRuleEnv: kitchen deviates (read live), attic deviates (backup only), shed has no value.
+func fixFleet() *rulePolicy {
+	now := time.Now()
+	return &rulePolicy{
+		values: map[model.DeviceID]map[string]string{1: {"savedata": "1"}, 2: {"savedata": "1"}},
+		prov: map[model.DeviceID]map[string]ValueSource{
+			1: {"savedata": {Kind: "live", At: now.Add(-2 * time.Minute)}},
+			2: {"savedata": {Kind: "backup", At: now.Add(-48 * time.Hour)}},
+		},
+	}
+}
+
+// pickBox finds the Make compliant box of one pair on the rule page.
+func pickBox(body, pair string) string {
+	return regexp.MustCompile(`<input type="checkbox"[^>]*name="pick" value="` + regexp.QuoteMeta(pair) + `"[^>]*>`).FindString(body)
+}
+
+// Why (#1241): the rule page is where a person looks at one rule's deviations; the fix flow lived only on the Deviating
+// tab, which covers every rule at once and is easy to miss. An Advisory rule is a hint, so its rows start unticked
+// (nothing is written unless the person ticks it), a Required rule's rows start ticked, and a device that was not read
+// live has no box: the plan would never write a value that may be stale.
+func TestRuleDeviateViewOffersMakeCompliant(t *testing.T) {
+	for _, tc := range []struct {
+		severity string
+		checked  bool
+		count    string
+	}{{"info", false, "(0 selected)"}, {"warn", true, "(1 selected)"}} {
+		e, id, _ := fixRuleEnv(t, tc.severity)
+		r, body := e.do(t, "GET", "/policy/rules/"+id+"?show=deviate", "admin", nil)
+		if r.StatusCode != 200 {
+			t.Fatalf("%s: status %d", tc.severity, r.StatusCode)
+		}
+		devs := section(t, body, "dc-devs")
+		if !strings.Contains(devs, `id="dev-pick"`) || !strings.Contains(devs, `action="/tf/policy/fix"`) {
+			t.Fatalf("%s: the Deviate view posts the picks to /policy/fix:\n%s", tc.severity, devs)
+		}
+		for _, w := range []string{`name="csrf"`, `name="from" value="rule"`, `name="rule" value="` + id + `"`, "data-pick-all", "Make compliant", tc.count} {
+			if !strings.Contains(devs, w) {
+				t.Errorf("%s: the card lacks %q:\n%s", tc.severity, w, devs)
+			}
+		}
+		box := pickBox(devs, "1:"+id)
+		if box == "" || strings.Contains(box, "checked") != tc.checked {
+			t.Errorf("%s: kitchen's box = %q, ticked want %v", tc.severity, box, tc.checked)
+		}
+		if pickBox(devs, "2:"+id) != "" {
+			t.Errorf("%s: attic is known from a backup only, it gets no box:\n%s", tc.severity, devs)
+		}
+		if !strings.Contains(devs, "attic") {
+			t.Errorf("%s: attic still deviates and stays listed", tc.severity)
+		}
+	}
+}
+
+// Why (#1241): the boxes are a write path, so they exist only where the plan can be built from what the page shows:
+// an admin, a saved and enabled rule, the Deviate view, and the card showing the rule as saved. A card that shows a
+// changed or unsaved draft, a disabled rule or another view would offer to fix devices against a rule the fix flow
+// does not know (it plans from the saved, enabled rules). A rule whose deviating devices were all read from a backup
+// gets no form at all: a button that can never do anything is worse than none.
+func TestRulePageOffersNoBoxesWhereThePlanCannotBeBuilt(t *testing.T) {
+	e, id, _ := fixRuleEnv(t, "info")
+	same := ruleForm(url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}, "severity": {"info"}})
+	same.Set("id", id)
+	changed := ruleForm(url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}, "severity": {"warn"}}) // saved: Advisory
+	changed.Set("id", id)
+	off := ruleForm(url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}, "severity": {"info"}, "state": {"disabled"}})
+	off.Set("id", id)
+	refused := ruleForm(url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}, "severity": {"info"}, "change_note": {strings.Repeat("x", 201)}, "version": {"1"}})
+	refused.Set("id", id)
+	fresh := ruleForm(url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}, "severity": {"info"}})
+	fresh.Set("id", "new")
+	// a draft of its own: with the saved rule on the same command it would be covered by that rule and judge nothing
+	eNew, _, _ := rulesEnvDeps(t, func(d *Deps) { d.Policy = fixFleet(); d.PolicyFix = &fakeFix{} })
+
+	// the unchanged form is the saved rule: the JavaScript chip click (a swap of the card) keeps the boxes
+	_, body := e.do(t, "POST", "/policy/rules/preview?show=deviate", "admin", same, "HX-Request", "true")
+	if pickBox(body, "1:"+id) == "" || !strings.Contains(body, `id="dev-pick"`) {
+		t.Errorf("a preview of the form as saved keeps the boxes:\n%s", body)
+	}
+
+	for name, tc := range map[string]struct {
+		env                *env
+		method, path, role string
+		form               url.Values
+		hx                 bool
+	}{
+		"an operator":                   {e, "GET", "/policy/rules/" + id + "?show=deviate", "operator", nil, false},
+		"the In scope view":             {e, "GET", "/policy/rules/" + id, "admin", nil, false},
+		"a preview of a changed form":   {e, "POST", "/policy/rules/preview?show=deviate", "admin", changed, true},
+		"a preview with the rule off":   {e, "POST", "/policy/rules/preview?show=deviate", "admin", off, true},
+		"a changed form redrawn no JS":  {e, "POST", "/policy/rules/preview?show=deviate", "admin", changed, false},
+		"a refused save":                {e, "POST", "/policy/rules/save?show=deviate", "admin", refused, false},
+		"a preview of a new rule":       {eNew, "POST", "/policy/rules/preview?show=deviate", "admin", fresh, true},
+		"a new rule redrawn without JS": {eNew, "POST", "/policy/rules/preview?show=deviate", "admin", fresh, false},
+	} {
+		hdr := []string{}
+		if tc.hx {
+			hdr = []string{"HX-Request", "true"}
+		}
+		_, body := tc.env.do(t, tc.method, tc.path, tc.role, tc.form, hdr...)
+		if !strings.Contains(body, "kitchen") {
+			t.Errorf("%s: the card should list the deviating kitchen, or the check proves nothing:\n%s", name, body)
+		}
+		if strings.Contains(body, `id="dev-pick"`) || strings.Contains(body, `name="pick"`) || strings.Contains(body, "data-pick-label") {
+			t.Errorf("%s: no boxes expected:\n%s", name, body)
+		}
+	}
+	// the In scope and Not judged views of an admin on the saved rule list rows but offer no boxes
+	_, body = e.do(t, "GET", "/policy/rules/"+id+"?show=unknown", "admin", nil)
+	if strings.Contains(body, `name="pick"`) {
+		t.Errorf("the Not judged view has no boxes:\n%s", body)
+	}
+
+	// a disabled rule: the fix flow plans from enabled rules only
+	if r, out := e.do(t, "POST", "/policy/rules/disable", "admin", url.Values{"csrf": {"tok"}, "version": {"1"}, "id": {id}, "back": {"rule"}}); r.StatusCode != 303 {
+		t.Fatalf("disable: %d\n%s", r.StatusCode, out)
+	}
+	_, body = e.do(t, "GET", "/policy/rules/"+id+"?show=deviate", "admin", nil)
+	if strings.Contains(body, `id="dev-pick"`) || strings.Contains(body, `name="pick"`) {
+		t.Errorf("a disabled rule has no boxes:\n%s", body)
+	}
+
+	// nothing read live: no form, not an empty one
+	now := time.Now()
+	rp := &rulePolicy{
+		values: map[model.DeviceID]map[string]string{2: {"savedata": "1"}},
+		prov:   map[model.DeviceID]map[string]ValueSource{2: {"savedata": {Kind: "backup", At: now.Add(-48 * time.Hour)}}},
+	}
+	e2, mem2, _ := rulesEnvDeps(t, func(d *Deps) { d.Policy = rp; d.PolicyFix = &fakeFix{} })
+	id2 := ruleSeed(t, e2, mem2, url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}})
+	_, body = e2.do(t, "GET", "/policy/rules/"+id2+"?show=deviate", "admin", nil)
+	if !strings.Contains(body, "attic") || strings.Contains(body, `id="dev-pick"`) || strings.Contains(body, "data-pick-label") {
+		t.Errorf("only a backup knows the deviation: the device is listed, with no form and no button:\n%s", section(t, body, "dc-devs"))
+	}
+
+	// the fix service is the switch: without it the flow does not exist
+	e3, mem3, _ := rulesEnvDeps(t, func(d *Deps) { d.Policy = defaultRP() })
+	id3 := ruleSeed(t, e3, mem3, url.Values{"family": {}, "tag": {}, "tags_extra": {""}, "except": {}})
+	_, body = e3.do(t, "GET", "/policy/rules/"+id3+"?show=deviate", "admin", nil)
+	if strings.Contains(body, `id="dev-pick"`) || strings.Contains(body, "data-pick-label") {
+		t.Errorf("without the fix service there is no Make compliant:\n%s", body)
+	}
+}
+
+var pickValRe = regexp.MustCompile(`name="pick" value="([^"]+)"`)
+
+// Why (#1241): the rule page is a second way into the one fix flow, not a second fix flow. What it posts must plan
+// exactly what the same rows on the Deviating tab plan (same commands, same digest), or the two entry points could
+// drift into writing different things for the same click.
+func TestRulePagePicksBuildTheDeviatingTabPlan(t *testing.T) {
+	e, id, fix := fixRuleEnv(t, "warn")
+	_, rulePage := e.do(t, "GET", "/policy/rules/"+id+"?show=deviate", "admin", nil)
+	_, tab := e.do(t, "GET", "/policy/deviations", "admin", nil)
+	fromRule, fromTab := pickValRe.FindStringSubmatch(section(t, rulePage, "dc-devs")), pickValRe.FindStringSubmatch(tab)
+	if fromRule == nil {
+		t.Fatalf("the rule page carries no pick:\n%s", section(t, rulePage, "dc-devs"))
+	}
+	if fromTab == nil || fromRule[1] != fromTab[1] {
+		t.Fatalf("the rule page and the tab name the same deviation: %v vs %v", fromRule, fromTab)
+	}
+	plan := func(form url.Values) (digest string) {
+		form.Set("csrf", "tok")
+		r, body := e.do(t, "POST", "/policy/fix", "admin", form)
+		if r.StatusCode != 200 || !strings.Contains(body, cmdHTML("SaveData 0")) {
+			t.Fatalf("plan: %d\n%s", r.StatusCode, body)
+		}
+		return digestRe.FindStringSubmatch(body)[1]
+	}
+	if a, b := plan(url.Values{"pick": {fromRule[1]}, "from": {"rule"}, "rule": {id}}), plan(url.Values{"pick": {fromTab[1]}}); a != b {
+		t.Errorf("the plans differ: %s vs %s", a, b)
+	}
+	// and it applies as the same transaction
+	m := digestRe.FindStringSubmatch(func() string {
+		_, b := e.do(t, "POST", "/policy/fix", "admin", url.Values{"csrf": {"tok"}, "pick": {fromRule[1]}, "from": {"rule"}, "rule": {id}})
+		return b
+	}())
+	if r, out := e.do(t, "POST", "/policy/fix/apply", "admin", url.Values{"csrf": {"tok"}, "digest": {m[1]}, "pick": {fromRule[1]}, "from": {"rule"}, "rule": {id}}); r.StatusCode != 303 {
+		t.Fatalf("apply: %d\n%s", r.StatusCode, out)
+	}
+	if len(fix.reqs) != 1 || fix.reqs[0].DeviceID != 1 || strings.Join(fix.reqs[0].Commands, "|") != "SaveData 0" {
+		t.Errorf("submitted %+v", fix.reqs)
 	}
 }
