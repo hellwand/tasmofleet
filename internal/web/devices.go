@@ -366,6 +366,10 @@ type deviceTabs struct {
 	// The reason per action, "" = usable. Without a transport service they all equal Reason; with
 	// one, the path TasmoFleet would take decides (deviceconn.go).
 	SettingsWhy, ConsoleWhy, BackupWhy, RestoreWhy, UpdateWhy string
+	// Limited is the firmware variant the device runs now when that is the safeboot image or the minimal firmware
+	// (handler.limitedOf), "" otherwise (#1328). Nothing stores it: it is derived on every request, so it ends when the
+	// device reports a regular build again.
+	Limited string
 	// BackupShort is BackupWhy in a few plain words (transport.Reason.Short) for the one-line note beside Back up; ""
 	// when BackupWhy has no shorter wording.
 	BackupShort string

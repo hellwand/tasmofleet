@@ -648,3 +648,26 @@ export async function seedRunningTransaction(app: App, ids: Map<string, string>,
     db.close();
   }
 }
+
+/**
+ * switchBootPartition sends a simulated ESP32 with the safeboot layout into safeboot ("fct") or back into its app ("ota")
+ * the way the device's own upload page does (GET /u4, api form), and waits until the device answers again. Test-only: it
+ * speaks to the simulator, not through TasmoFleet, which never sends it on its own outside an update job.
+ */
+export async function switchBootPartition(addr: string, to: "fct" | "ota"): Promise<void> {
+  const r = await fetch(`http://${addr}/u4?u4=${to}&api=`);
+  expect(r.status).toBe(200);
+  await expect
+    .poll(
+      async () => {
+        try {
+          const page = await (await fetch(`http://${addr}/`)).text();
+          return page.includes("MINIMAL firmware") === (to === "fct"); // the root page of the safeboot image (RootPage)
+        } catch {
+          return false; // restarting
+        }
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+}

@@ -25,6 +25,62 @@ const (
 	connTestWhyLead = "Test not possible: "
 )
 
+// Limited firmware (#1328): the safeboot image (ESP32) and the minimal firmware (ESP8266) answer almost no command
+// (docs/research/tasmota-minimal-and-ota.md). Both leave out rules, timers and sensors; the relays keep their
+// PowerOnState but take no switch command, so the banner never says they are inactive.
+const (
+	limitedBadgeSafeboot = "Safeboot"
+	limitedBadgeMinimal  = "Minimal firmware"
+	limitedBannerID      = "dev-limited"
+	// limitedRelaysWhy is the reason of the relay switches on either variant (after relaysWhyLead).
+	limitedRelaysWhy = "this firmware does not take switch commands from TasmoFleet"
+	// limitedUpdateLabel is the banner's button to the update wizard (only with Updates on).
+	limitedUpdateLabel = "Update firmware"
+	// consoleSafebootHint and consoleMinimalHint are the Console's line under the tabs.
+	consoleSafebootHint = "Safeboot knows only a few commands."
+	consoleMinimalHint  = "Minimal firmware knows only a few commands."
+)
+
+// limitedReason is why the relay switches are off on limited firmware, "" on a regular one.
+func limitedReason(variant string) string {
+	if variant == "" {
+		return ""
+	}
+	return limitedRelaysWhy
+}
+
+// limitedName is the variant as a noun phrase: "safeboot firmware", "minimal firmware".
+func limitedName(variant string) string { return variant + " firmware" }
+
+// limitedBannerTitle and limitedBannerText are the overview's banner of a device on limited firmware. A plain restart
+// starts safeboot again; a firmware upload or an update leaves it (docs/research/tasmota-minimal-and-ota.md); minimal is
+// the first step of a two-step update, and finishing the update brings the normal firmware back.
+func limitedBannerTitle(variant string) string {
+	if variant == "minimal" {
+		return "This device runs its minimal firmware."
+	}
+	return "This device runs its safeboot firmware."
+}
+
+func limitedBannerText(variant string) string {
+	const dead = "Rules, timers and sensors do not run, and the device takes almost no commands. "
+	if variant == "minimal" {
+		return "It is the first step of a two-step update; finishing the update brings the normal firmware back. " + dead
+	}
+	return dead + "A plain restart starts safeboot again; a firmware upload or an update brings the normal firmware back."
+}
+
+// consoleLimitedHint is the Console's line for a device on limited firmware, "" for any other.
+func consoleLimitedHint(variant string) string {
+	switch variant {
+	case "safeboot":
+		return consoleSafebootHint
+	case "minimal":
+		return consoleMinimalHint
+	}
+	return ""
+}
+
 // The Connection card (the paths) and its two folds. The summaries name what is inside.
 const (
 	connectionTitle = "Connection"

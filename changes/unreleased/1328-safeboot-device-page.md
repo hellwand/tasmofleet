@@ -1,0 +1,6 @@
+---
+section: Fixed
+user: A device that runs its safeboot or minimal firmware is now said so on its page, and what cannot work there is greyed out.
+---
+
+The device page of a device on the safeboot image (ESP32) or the minimal firmware (ESP8266) shows a "Safeboot" or "Minimal firmware" badge and an Overview banner that says how the device leaves that firmware (a plain restart starts safeboot again; a firmware upload or an update leaves it) and links the update wizard. Back up, Settings and Changes are disabled with the reason "Not available while the device runs safeboot firmware", the relay switches and the Policy tile say why they are off, and the Console says that safeboot knows only a few commands; Restart, the Console and Replace device stay. The Settings page and its save no longer read or write such a device when opened directly (they answer that the device runs limited firmware), so "The settings could not be read" is gone. Everything comes back by itself once TasmoFleet has seen regular firmware from the device again. Settings from the latest backup, a badge and filter in the device list and a "Restart into normal firmware" action are tracked in a follow-up issue (#1328, thanks @Noschvie)

@@ -48,6 +48,9 @@ templ deviceHead(t deviceTabs, attrs templ.Attributes) {
 			<div class="devhd-name">
 				<h1>{ t.Name }</h1>
 				@ui.StatusBadge(t.stateBadge())
+				if b := t.limitedBadge(); b != "" {
+					@ui.Badge(ui.ToneWarn, b)
+				}
 			</div>
 			<div class="devhd-meta">
 				<span data-visual-mask>{ t.Address }</span>
@@ -262,6 +265,9 @@ templ liveRegion(l liveView) {
 		hx-trigger={ "sse:devstate-" + devID(l.ID) + " throttle:2s, sse:devjob-" + devID(l.ID) + " throttle:2s, sse:power-" + devID(l.ID) + " throttle:10s, sse:uptime-" + devID(l.ID) + " throttle:10s, sse:resync" }
 		hx-swap="outerHTML"
 	>
+		if l.Limited != "" {
+			@ui.Banner(l.limitedBanner())
+		}
 		if l.ReadsOff != "" {
 			// the reason as the page writes it (the "(SetOption128 0)" kept on one line): live.js puts it into the Identity card's line
 			<template data-ident-why>@keepTogether(l.ReadsOff)</template>

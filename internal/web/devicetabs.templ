@@ -14,6 +14,9 @@ import (
 // above the console; everything else is sent at once and answered in the console.
 templ consolePage(data consoleData, c ui.ConsoleData, csrf string) {
 	@deviceHeader(data.Tabs)
+	if hint := consoleLimitedHint(data.Tabs.Limited); hint != "" {
+		<p class="devcard-note" id="console-limited">{ hint }</p>
+	}
 	if data.Confirm {
 		@ui.CardOf(ui.CardData{Title: "Confirm", Class: "devconfirm", LabelledBy: "confirm-h"}) {
 			<div role="status">

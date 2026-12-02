@@ -446,3 +446,32 @@ func TestMinimalSeenAtIsTheTimeOfAPollThatFoundMinimal(t *testing.T) {
 		t.Errorf("regular: %v, want zero", got)
 	}
 }
+
+// Why (#1328): the device page must say what the device runs NOW, and the stored variant of a device in the inventory
+// stays regular while it sits in safeboot (an identity read from limited firmware is never stored, #558). The page
+// reads that through web.Deps.FirmwareVariant; a wiring that left it nil would make the page fall back to the stored
+// variant and show nothing, and no test of the page would notice. The result is a lookup only: the device it was asked
+// about is not changed, so update and fwselect keep seeing the stored identity.
+func TestWebDepsGiveTheFirmwareTheDeviceRunsNow(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	a := &runtime{svc: &Services{}, log: slog.New(slog.DiscardHandler), fw: newFirmwareState(nil)}
+	stored := model.Device{ID: 7, Identity: model.Identity{Variant: "tasmota", DetectedAt: t0}}
+	lookup := a.webDeps(nil, nil).FirmwareVariant
+	if lookup == nil {
+		t.Fatal("the web deps carry no firmware lookup")
+	}
+	if got := lookup(stored); got != "tasmota" {
+		t.Errorf("nothing seen: %q, want the stored variant", got)
+	}
+	a.fw.set(7, "safeboot", t0.Add(time.Minute))
+	if got := lookup(stored); got != "safeboot" {
+		t.Errorf("after an INFO1 from the safeboot image: %q, want safeboot", got)
+	}
+	if stored.Identity.Variant != "tasmota" {
+		t.Error("the lookup changed the device it was asked about")
+	}
+	a.fw.set(7, "", t0.Add(2*time.Minute)) // an INFO1 of a regular build
+	if got := lookup(stored); got != "tasmota" {
+		t.Errorf("after an INFO1 of a regular build: %q, want tasmota again", got)
+	}
+}

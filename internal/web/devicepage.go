@@ -53,8 +53,13 @@ type liveView struct {
 	// it), "" otherwise. The live refresh swaps the Identity card only when what it shows changed (#1003), not for
 	// this, so live.js follows this (#659).
 	ReadsOff string
-	Tiles    []tile
-	Box      *relayBox // nil: the device has no relays
+	// Limited is the variant ("safeboot" or "minimal") of a device on limited firmware: the banner at the top of the
+	// region says so (#1328). The region is swapped on every live refresh, so the banner goes when the device runs a
+	// regular build again. "" while an operation holds the device: the Updating banner explains the silence then.
+	// UpdateHref is the banner's link to the update wizard, "" when Updates are off.
+	Limited, UpdateHref string
+	Tiles               []tile
+	Box                 *relayBox // nil: the device has no relays
 	// Sensors replaces the relay box on a device without relays
 	Sensors *sensorBox
 	// ActSig is devActivity.Sig of the same answer: the next refresh sends it back.
@@ -267,7 +272,10 @@ type policyCard struct {
 	Rules      int
 	Deviations []deviation
 	Unknown    int // rules whose value could not be read
-	CanFix     bool
+	// Limited is why no rule was read from a device on safeboot or minimal firmware ("runs safeboot firmware"), "" for
+	// any other (#1328).
+	Limited string
+	CanFix  bool
 }
 
 type deviation struct{ Rule, Have, Want string }
@@ -595,4 +603,14 @@ func (h *handler) deviceProbe(w http.ResponseWriter, r *http.Request) {
 	if err := templ.Join(parts...).Render(r.Context(), w); err != nil {
 		h.log.WarnContext(r.Context(), "probe: render", "err", err)
 	}
+}
+
+// limitedBanner is the overview's banner of a device on limited firmware (#1328): what it means and, with Updates on, the
+// way out.
+func (l liveView) limitedBanner() ui.BannerData {
+	b := ui.BannerData{Tone: ui.ToneWarn, ID: limitedBannerID, Title: limitedBannerTitle(l.Limited), Text: limitedBannerText(l.Limited)}
+	if l.UpdateHref != "" {
+		b.Action = &ui.Btn{Label: limitedUpdateLabel, Href: l.UpdateHref}
+	}
+	return b
 }

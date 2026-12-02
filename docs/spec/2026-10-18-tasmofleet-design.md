@@ -303,6 +303,22 @@ data directory (TasmoAdmin lesson A4).
   `GET /`: footer `Tasmota 16.0.0 (release-minimal) by Theo Arends`, `<html lang="..">`,
   and the heading `MINIMAL firmware<br>please upgrade` (`RootPage`). On ESP32 the
   safeboot partition shows a "Safeboot" page with the same command table.
+- **The device page on limited firmware** (#1328): the page asks `Deps.FirmwareVariant`, the app's own answer to "what does
+  this device run now" (the in-memory overlay of an INFO1 or a health poll that names safeboot or minimal, newest evidence
+  wins; the same one backups, the policy and the network read follow). The stored `Identity.Variant` is not enough: an
+  identity read from limited firmware is never stored (#558), so it stays regular for a device already in the inventory.
+  The answer is only read by the page (`policy.LimitedFirmware`), never written back into the device, so update and
+  firmware selection still see the stored identity. Nothing is persisted: the marks end when the app has seen a regular
+  build again. The header carries a warn badge ("Safeboot", "Minimal firmware"); the version is left as stored (it was
+  read from the normal firmware). The Overview has a banner: a plain restart starts safeboot again, a firmware
+  upload or an update leaves it; minimal is the first step of a two-step update that brings the normal firmware back. Neither says the relays
+  are inactive (they keep their PowerOnState), but the relay switches are disabled because this firmware takes no switch
+  command from TasmoFleet. The Policy tile says why no rule was read. Back up, Settings and Changes are disabled with
+  "Not available while the device runs safeboot firmware" (or "minimal"); Restart, the Console (which says that safeboot
+  knows only a few commands), Backups and Replace device stay: Replace never contacts the old device and uses its newest
+  backup. A greyed tab is only a hint: the Settings page, its live form and its save refuse with 409 before any read or
+  write, and the Changes comparison refuses in the backup service. A reason that is already there (offline, held, never
+  answered, API off) names the real cause and wins.
 - **Minimal detection rule** (#686): a device runs minimal (or ESP32 safeboot) only if
   `Status 2` answers `{"Command":"Unknown"}` **and** one of these names the image, in this order:
   (1) the INFO1 the device sent since its last boot, read through the router for a stored device

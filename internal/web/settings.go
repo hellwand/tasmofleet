@@ -406,6 +406,9 @@ func (h *handler) settingsTabPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.refuseLimited(w, r, d, "Settings not available", "Nothing was read.") {
+		return
+	}
 	snap, known := h.d.Settings.Last(d.ID)
 	if !known {
 		h.renderSettings(w, r, http.StatusOK, settingsPage{Device: d, Loading: true})
@@ -423,6 +426,9 @@ func (h *handler) settingsTabPage(w http.ResponseWriter, r *http.Request) {
 func (h *handler) settingsForm(w http.ResponseWriter, r *http.Request) {
 	d, ok := h.device(w, r)
 	if !ok {
+		return
+	}
+	if h.refuseLimited(w, r, d, "Settings not available", "Nothing was read.") {
 		return
 	}
 	cur, err := h.d.Settings.Read(r.Context(), d.ID)
@@ -463,6 +469,10 @@ const (
 func (h *handler) settingsApply(w http.ResponseWriter, r *http.Request) {
 	d, ok := h.device(w, r)
 	if !ok {
+		return
+	}
+	// before the form is parsed and before the rerender below reads the device: no change reaches limited firmware
+	if h.refuseLimited(w, r, d, "Settings not written", "Nothing was written.") {
 		return
 	}
 	limitBody(w, r)

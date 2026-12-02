@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/netip"
@@ -59,6 +60,7 @@ func (h *handler) headWith(v view, d model.Device, hl model.Health, running *mod
 		t.APIOff = reachOf(d, hl, shownHTTP(f.HTTP, hl), h.d.Clock.Now()).APIOff
 	}
 	t.applyPaths(p, pathsOK)
+	t.limitTo(h.limitedOf(d))
 	// The notice follows the device's backup path, not whether Back up is pressable right now: a running job disables
 	// the button, but the warning must stay (and the header must not change height) until the broker has an ACL.
 	if pathsOK && p.Backup == transport.MQTT && h.brokerACLOpen() {
@@ -144,14 +146,14 @@ func (t deviceTabs) headTabs() []ui.Tab {
 	p := func(rest string) string { return t.Base + devPath(t.ID, rest) }
 	tabs := []ui.Tab{{Label: "Overview", Href: p(""), Current: t.Active == "overview"}}
 	if t.Settings {
-		tabs = append(tabs, ui.Tab{Label: "Settings", Href: p("/settings"), Current: t.Active == "settings", Reason: t.SettingsWhy})
+		tabs = append(tabs, ui.Tab{Label: "Settings", Href: p("/settings"), Current: t.Active == "settings", Reason: cmp.Or(t.SettingsWhy, t.limitedWhy())})
 	}
 	if t.Console {
 		tabs = append(tabs, ui.Tab{Label: "Console", Href: p("/console"), Current: t.Active == "console", Reason: t.ConsoleWhy})
 	}
 	tabs = append(tabs, ui.Tab{Label: "Backups", Href: p("/backups"), Current: t.Active == "backups"})
 	if t.Drift {
-		tabs = append(tabs, ui.Tab{Label: "Changes", Href: p("/drift"), Current: t.Active == "drift"})
+		tabs = append(tabs, ui.Tab{Label: "Changes", Href: p("/drift"), Current: t.Active == "drift", Reason: t.limitedWhy()})
 	}
 	if t.CanReplace {
 		tabs = append(tabs, ui.Tab{Label: "Replace device", Href: p("/replace"), Current: t.Active == "replace"})
@@ -178,6 +180,17 @@ func (t deviceTabs) stateBadge() ui.StatusBadgeData {
 		return ui.StatusBadgeData{State: "updating", Tone: ui.ToneAccent, Label: "Updating"}
 	}
 	return statusBadgeOf(t.Health, "")
+}
+
+// limitedBadge is the header's warn badge beside the status of a device on limited firmware (#1328), "" for any other.
+func (t deviceTabs) limitedBadge() string {
+	switch t.Limited {
+	case "safeboot":
+		return limitedBadgeSafeboot
+	case "minimal":
+		return limitedBadgeMinimal
+	}
+	return ""
 }
 
 // offline says whether the header shows the offline banner.

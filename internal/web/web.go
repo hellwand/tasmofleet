@@ -234,6 +234,14 @@ type Deps struct {
 	ScheduledBackup func() BackupRunInfo
 	// BackupFleet serves the Devices, Backups page (#409); nil hides what needs it.
 	BackupFleet BackupFleet
+	// FirmwareVariant, if set, is the firmware variant the device runs now: the stored Identity.Variant, or what the live
+	// evidence the app keeps in memory says when that is newer (an INFO1 from the safeboot image, the health poll that
+	// finds minimal firmware; app/fwstate.go). The stored variant alone is no good for a device already in the inventory:
+	// an identity read from limited firmware is never stored (#558). The device page uses it to say that a device runs
+	// safeboot or minimal firmware and to grey out what cannot work there (#1328). The result is a hint for what the
+	// page shows and refuses; it is never put back into the device, so nothing that selects firmware reads it. Nil: the
+	// stored variant.
+	FirmwareVariant func(model.Device) string
 	// RefreshFailure, if set, says why the last background refresh of a device's data failed and when the next try is due
 	// (#818); false once a refresh worked, or when none failed. The Settings tab shows it beside the age of the values.
 	RefreshFailure func(model.DeviceID) (RefreshFailure, bool)

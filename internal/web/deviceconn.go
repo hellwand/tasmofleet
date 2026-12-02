@@ -11,6 +11,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/cmdpolicy"
 	"github.com/hellwand/tasmofleet/internal/fwselect"
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/policy"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
 	"github.com/hellwand/tasmofleet/internal/transport"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
@@ -329,6 +330,55 @@ func (t *deviceTabs) applyPaths(p transport.Paths, ok bool) {
 			t.BackupShort = "" // the one sentence for the cause stands, not the router's
 		}
 	}
+}
+
+// limitedOf is the firmware variant the device runs now when that is the safeboot image or the minimal firmware, ""
+// for any other (#1328). The page cannot take d.Identity.Variant for it: the stored one stays regular for a device
+// already in the inventory, because an identity read from limited firmware is never stored (#558). Deps.FirmwareVariant
+// is the app's own answer (what an INFO1 or the health poll showed, newest wins) and is what backups, the policy and
+// the network read already follow. Its result is only ever read here, never put back into d: the stored identity is
+// what update and fwselect go by.
+func (h *handler) limitedOf(d model.Device) string {
+	v := d.Identity.Variant
+	if h.d.FirmwareVariant != nil {
+		v = h.d.FirmwareVariant(d)
+	}
+	if policy.LimitedFirmware(v) {
+		return v
+	}
+	return ""
+}
+
+// limitTo marks the tabs of a device that runs the safeboot image or the minimal firmware (#1328) and gives Back up
+// its reason. A reason that is already there (offline, held, never answered, API off) names the real cause and stays.
+// Settings and Changes take limitedWhy in headTabs, not through SettingsWhy: the Connection card reads SettingsWhy as
+// the way the Console changes things, and the Console stays usable on this firmware (Restart, OtaUrl, Upgrade).
+func (t *deviceTabs) limitTo(variant string) {
+	t.Limited = variant
+	if variant != "" && t.BackupWhy == "" {
+		t.BackupWhy, t.BackupShort = t.limitedWhy(), "" // the one sentence stands, not the router's
+	}
+}
+
+// limitedWhy is the reason of an action that cannot work on limited firmware, "" on a regular one.
+func (t deviceTabs) limitedWhy() string {
+	if t.Limited == "" {
+		return ""
+	}
+	return "Not available while the device runs " + limitedName(t.Limited)
+}
+
+// refuseLimited answers a page or action that reads or writes the device's settings when the device runs limited
+// firmware: the message page with the reason, status 409, before anything is read, parsed or sent (the same shape as
+// refuseAPIOff). It reports whether it refused. The greyed tab is only a hint; a bookmark or a crafted request still
+// reaches the URL.
+func (h *handler) refuseLimited(w http.ResponseWriter, r *http.Request, d model.Device, title, nothing string) bool {
+	variant := h.limitedOf(d)
+	if variant == "" {
+		return false
+	}
+	h.message(w, r, http.StatusConflict, h.deviceMessageView(r, d, title, "The device runs "+limitedName(variant)+", which cannot read or change settings. "+nothing))
+	return true
 }
 
 // updateBtnWhy is why the header's "Update to" is disabled. Only the device's state gates it: the

@@ -275,7 +275,7 @@ func (h *handler) drift(w http.ResponseWriter, r *http.Request) {
 	}
 	show := func(status int) {
 		p.Tabs = h.tabsOf(r, v, d, "drift")
-		p.CanBackup = p.Tabs.Reason == ""
+		p.CanBackup = p.Tabs.Reason == "" && p.Tabs.Limited == "" // a device on limited firmware cannot be backed up (#1328)
 		h.headPage(w, r, status, "drift", v, d, driftPage(p))
 	}
 	list, err := h.d.Backups.List(r.Context(), d.ID)

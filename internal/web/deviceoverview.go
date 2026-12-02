@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -320,6 +321,8 @@ func policyTile(c *policyCard, off bool) *tile {
 			tl.Sub += " (+" + strconv.Itoa(n) + " more)"
 		}
 		tl.Fix = c.CanFix
+	case c.Limited != "" && c.Unknown >= c.Rules:
+		tl.Tone, tl.Sub = ui.ToneNeutral, c.Limited // nothing is sent to a device on limited firmware, so no rule can be read
 	case c.Unknown > 0:
 		tl.Tone, tl.Sub = ui.ToneNeutral, plural(c.Unknown, "rule")+" not read yet"
 	case off:
@@ -606,22 +609,31 @@ func (h *handler) overviewOf(r *http.Request, v view, d model.Device, just *rela
 	in := overviewIn{Dev: d, Health: hl, Tele: tele, Facts: facts, HTTP: shown, Now: h.d.Clock.Now()}
 	if !v.Simple { // Simple mode (#1051): no Policy tile, so no policy read either
 		in.Policy = h.policyOf(r, v, d.ID)
+		if in.Policy != nil && p.Tabs.Limited != "" {
+			in.Policy.Limited = "runs " + limitedName(p.Tabs.Limited)
+		}
 	}
 	brokerRow, otherBroker := h.otherBrokerRow(d, hl, tf.HTTP.State == transport.HTTPOK, in.Now)
 	in.OtherBroker = otherBroker
 	off := p.Tabs.offline() // an update silences the device on purpose: that is not "offline"
 	never := neverAnswered(d, hl)
 	p.Live = liveView{ActSig: p.Activity.Sig, ID: d.ID, Base: v.Base, CSRF: v.CSRF, Off: off, Tiles: tilesOf(in)}
+	if p.Updating == nil {
+		p.Live.Limited = p.Tabs.Limited
+		if v.Features.Updates && p.Tabs.Limited != "" {
+			p.Live.UpdateHref = v.Base + "/updates/new?id=" + strconv.FormatInt(int64(d.ID), 10)
+		}
+	}
 	// The relay and sensor boxes show what the device reported: until its first answer there is nothing to show (#1082).
 	if !never {
-		p.Live.Box = relayBoxOf(hl, tele, d.RelayNames, h.d.DeviceCmd != nil && !off && p.Updating == nil && p.Tabs.writesAPIOff() == "")
+		p.Live.Box = relayBoxOf(hl, tele, d.RelayNames, h.d.DeviceCmd != nil && !off && p.Updating == nil && p.Tabs.writesAPIOff() == "" && p.Tabs.Limited == "")
 		if p.Live.Box == nil {
 			p.Live.Sensors = sensorBoxOf(in)
 		}
 	}
 	p.Live.ReadsOff = p.Tabs.readsAPIOff()
 	if p.Live.Box != nil {
-		p.Live.Box.Why = p.Tabs.writesAPIOff()
+		p.Live.Box.Why = cmp.Or(p.Tabs.writesAPIOff(), limitedReason(p.Tabs.Limited))
 	}
 	if res, boots, ok := h.stabilityOf(ctx, d.ID, hl); ok {
 		in.Stab = &res
