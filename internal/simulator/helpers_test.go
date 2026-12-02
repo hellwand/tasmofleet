@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -94,6 +95,12 @@ func cmWith(d Device, cmnd string, timeout time.Duration, extra url.Values) (bod
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	return string(b), resp.StatusCode, err
+}
+
+// refererOf is the Referer the device's SetOption128 0 check accepts: its IP, then "/" (no port).
+func refererOf(d Device) string {
+	host, _, _ := net.SplitHostPort(d.Addr())
+	return "http://" + host + "/"
 }
 
 func cm(t *testing.T, d Device, cmnd string) string {

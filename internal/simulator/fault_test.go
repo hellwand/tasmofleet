@@ -391,10 +391,12 @@ func TestWebPasswordBasicAuth(t *testing.T) {
 }
 
 // Why: Tasmota's default SetOption128 0 refuses every /cm, /dl, /up, /u1 and /u2
-// request whose Referer does not start with the device's hostname or IP right
-// after "http://" (issue #45, #63). The refusal is silent: no status line, the
-// connection just closes. The simulator must reproduce exactly that, or the
-// client's Referer fix and its refusal detection cannot be tested.
+// request whose Referer does not carry the device's hostname or IP followed by
+// "/" right after "http://" (issue #45, #63; the "/" since GHSA-v6w4-vfv4-g4jr,
+// #1456). The refusal is silent: no status line, the connection just closes.
+// The simulator must reproduce exactly that, or the client's Referer and its
+// refusal detection cannot be tested: under the old, looser rule a Referer with
+// a domain or a port after the name passed here and fails on a real device.
 func TestRefererCheckRefusesSilentlyUnlessRefererNamesTheDevice(t *testing.T) {
 	t.Parallel()
 	f := newTestFleet(t, "", Extra{})
@@ -418,10 +420,15 @@ func TestRefererCheckRefusesSilentlyUnlessRefererNamesTheDevice(t *testing.T) {
 		ok        bool
 	}{
 		{"no referer", "", false},
-		{"IP form", "http://" + d.Addr() + "/", true},
+		{"IP form", "http://" + host + "/", true},
 		{"hostname form, upper case", "HTTP://PLUG/", true},
+		{"hostname form, lower case", "http://plug/", true},
 		{"foreign name", "http://other.example/", false},
 		{"IP not right after the scheme", "http://x." + host + "/", false},
+		// #1456: the stricter rule wants the "/" right after the name or IP.
+		{"hostname with a domain", "http://plug.home.internal/", false},
+		{"IP with a port", "http://" + d.Addr() + "/", false},
+		{"longer IP that starts with the device's", "http://" + host + "0/", false}, // the GHSA-v6w4-vfv4-g4jr bypass
 	} {
 		code, err := get("/cm?cmnd=Status%202", tc.ref)
 		if tc.ok && (err != nil || code != 200) {
@@ -431,7 +438,7 @@ func TestRefererCheckRefusesSilentlyUnlessRefererNamesTheDevice(t *testing.T) {
 			t.Errorf("%s: want a connection closed without a reply (EOF), got %d %v", tc.name, code, err)
 		}
 	}
-	if got := d.Commands(); len(got) != 2 {
+	if got := d.Commands(); len(got) != 3 {
 		t.Errorf("a refused request must not execute or be recorded; commands = %v", got)
 	}
 	// The main page asks only for the web password, not for a Referer.
@@ -455,7 +462,7 @@ func TestHTTPAPIOffLeavesEveryPrivilegedPathUnanswered(t *testing.T) {
 	d.AddFault(Fault{Kind: FaultHTTPAPIOff})
 	get := func(path string) (int, error) {
 		req, _ := http.NewRequest(http.MethodGet, "http://"+d.Addr()+path, nil)
-		req.Header.Set("Referer", "http://"+d.Addr()+"/")
+		req.Header.Set("Referer", refererOf(d))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return 0, err

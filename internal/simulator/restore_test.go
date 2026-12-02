@@ -233,7 +233,7 @@ func refPost(d Device, referer bool, filename string, data []byte) error {
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	if referer {
-		req.Header.Set("Referer", "http://"+d.Addr()+"/")
+		req.Header.Set("Referer", refererOf(d))
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -255,7 +255,7 @@ func TestRefusedPostLeavesTheSettingsTypeArmed(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+d.Addr()+p, nil)
-		req.Header.Set("Referer", "http://"+d.Addr()+"/")
+		req.Header.Set("Referer", refererOf(d))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatalf("GET %s: %v", p, err)

@@ -476,7 +476,7 @@ func (c *httpClient) ufsRequest(rctx context.Context, t Target, query url.Values
 		}
 		req.SetBasicAuth(user, t.pass)
 	}
-	setReferer(req, t)
+	c.setReferer(req, t)
 	return c.hc.Do(req)
 }
 

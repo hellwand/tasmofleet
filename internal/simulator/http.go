@@ -225,8 +225,11 @@ func refererGuarded(path string) bool {
 	return false
 }
 
-// refererOK is HttpCheckPriviledgedAccess's rule: the upper-cased Referer has
-// the hostname or the IP of the device at index 7, right after "http://".
+// refererOK is HttpCheckPriviledgedAccess's rule since GHSA-v6w4-vfv4-g4jr
+// (arendst/Tasmota 1cb7ebcafb, #1456): the first place where the hostname or
+// the IP of the device, each followed by "/", occurs in the upper-cased Referer
+// is index 7, right after "http://". A longer name, a domain or a port after the
+// hostname or IP no longer passes.
 func (d *simDevice) refererOK(r *http.Request) bool {
 	ref := strings.ToUpper(r.Header.Get("Referer"))
 	if ref == "" {
@@ -235,7 +238,7 @@ func (d *simDevice) refererOK(r *http.Request) bool {
 	d.mu.Lock()
 	hostname := d.get("hostname") // the current one: the Hostname command changes it
 	d.mu.Unlock()
-	return strings.Index(ref, strings.ToUpper(hostname)) == 7 || strings.Index(ref, strings.ToUpper(d.host)) == 7
+	return strings.Index(ref, strings.ToUpper(hostname)+"/") == 7 || strings.Index(ref, strings.ToUpper(d.host)+"/") == 7
 }
 
 func (d *simDevice) record(cmd string) {

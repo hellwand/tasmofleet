@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -35,9 +36,106 @@ func TestClientSendsARefererThatSatisfiesSetOption128Zero(t *testing.T) {
 	}
 }
 
-// refusedTarget reaches the simulated device by a name that is neither its
-// hostname nor its IP ("localhost" vs. "plug" / 127.0.0.1), as through NAT or
-// a DNS alias. The Referer then cannot match and the device stays silent.
+// Why (#1456): since GHSA-v6w4-vfv4-g4jr Tasmota accepts a request only when its hostname or IP is followed by "/"
+// right after "http://". Devices on another port than 80 (the simulator always is) would be refused with the port in
+// the Referer, and every write over HTTP, the backup download and the firmware upload would fail as "HTTP API off".
+func TestRefererNamesTheDeviceIPWithoutThePort(t *testing.T) {
+	c, tg := uploadSim(t, simulator.DeviceSpec{RefererCheck: true})
+	if tg.port == 80 {
+		t.Fatal("the simulator must listen on another port than 80 for this test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cl := newClient(Options{})
+	if _, err := cl.Command(ctx, tg, "Status 2"); err != nil {
+		t.Fatalf("Command: %v", err)
+	}
+	if _, err := cl.DownloadConfig(ctx, tg); err != nil {
+		t.Fatalf("DownloadConfig: %v", err)
+	}
+	if err := upload(uploader(t, Options{}), tg, simImage(t, "tasmota32.bin", "16.1.0")); err != nil {
+		t.Fatalf("UploadFirmware: %v", err)
+	}
+	waitBoots(t, c, 1)
+}
+
+// Why (#1456): devices are often stored by a DNS name with a domain (plug.home.internal for the Tasmota hostname
+// plug). The firmware compares the Referer with its own hostname and IP, so the Referer must name the IP the name
+// resolves to, not the stored name: otherwise the next Tasmota release refuses the whole fleet.
+func TestRefererOfADeviceStoredByNameIsItsIP(t *testing.T) {
+	_, sim := uploadSim(t, simulator.DeviceSpec{RefererCheck: true})
+	tg := TargetFor(model.Device{ID: 7, Address: "localhost", Port: sim.port}) // resolves to the device's 127.0.0.1
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := newClient(Options{}).Command(ctx, tg, "Status 2"); err != nil {
+		t.Fatalf("Command to a device stored by name: %v", err)
+	}
+}
+
+// Why (#1456, GHSA-v6w4-vfv4-g4jr): the device accepts only "http://<its hostname or IP>/". The header names the IPv4
+// address a stored name resolves to (the address the device has, and what it compares), never the port, never a
+// user or password, and falls back to the stored host when no IPv4 address is known.
+func TestRefererHeader(t *testing.T) {
+	const pass = "s3cret-pass"
+	answer := func(ips ...string) lookupFunc {
+		return func(context.Context, string, string) ([]netip.Addr, error) {
+			var out []netip.Addr
+			for _, ip := range ips {
+				out = append(out, netip.MustParseAddr(ip))
+			}
+			return out, nil
+		}
+	}
+	noLookup := func(t *testing.T) lookupFunc {
+		return func(context.Context, string, string) ([]netip.Addr, error) {
+			t.Error("an IP address must not be looked up")
+			return nil, nil
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		dev    model.Device
+		lookup func(*testing.T) lookupFunc
+		want   string
+	}{
+		{"name with a domain", model.Device{Address: "plug.home.internal"},
+			func(*testing.T) lookupFunc { return answer("fd00::5", "10.0.0.5") }, "http://10.0.0.5/"},
+		{"name with a domain on another port", model.Device{Address: "plug.home.internal", Port: 8080},
+			func(*testing.T) lookupFunc { return answer("10.0.0.5") }, "http://10.0.0.5/"},
+		{"IPv4 in IPv6 form", model.Device{Address: "plug.home.internal"},
+			func(*testing.T) lookupFunc { return answer("::ffff:10.0.0.6") }, "http://10.0.0.6/"},
+		{"IP address on another port", model.Device{Address: "10.0.0.5", Port: 8080}, noLookup, "http://10.0.0.5/"},
+		{"IP address with credentials", model.Device{Address: "10.0.0.5", HTTPUser: "admin", HTTPPassword: pass}, noLookup, "http://10.0.0.5/"},
+		{"IPv6 address stays well-formed", model.Device{Address: "fd00::5", Port: 8080}, noLookup, "http://[fd00::5]/"},
+		{"lookup fails", model.Device{Address: "plug.home.internal", Port: 8080},
+			func(*testing.T) lookupFunc {
+				return func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("no such host") }
+			}, "http://plug.home.internal/"},
+		{"no IPv4 address", model.Device{Address: "plug", HTTPPassword: pass},
+			func(*testing.T) lookupFunc { return answer() }, "http://plug/"},
+	} {
+		got := refererFor(context.Background(), TargetFor(tc.dev), tc.lookup(t))
+		if got != tc.want {
+			t.Errorf("%s: Referer %q, want %q", tc.name, got, tc.want)
+		}
+		if strings.Contains(got, pass) || strings.Contains(got, "@") || strings.Contains(got, ":8080") {
+			t.Errorf("%s: the Referer carries a port or credentials: %q", tc.name, got)
+		}
+	}
+}
+
+// natClient resolves every name to 192.0.2.1, an address that is not the device's own: the device is reached
+// through NAT or a proxy, as some homes do. The Referer then cannot match and the device stays silent.
+func natClient(o Options) *httpClient {
+	c := newClient(o).(*httpClient) //nolint:forcetypeassert // the production client
+	c.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+	}
+	return c
+}
+
+// refusedTarget reaches the simulated device by a name ("localhost") that natClient resolves to an address other
+// than the device's own IP, as through NAT. The Referer then cannot match and the device stays silent.
 func refusedTarget(t *testing.T, password string) Target {
 	t.Helper()
 	_, tg := uploadSim(t, simulator.DeviceSpec{RefererCheck: true, Password: password})
@@ -52,7 +150,7 @@ func TestClientNamesTheRefererRefusal(t *testing.T) {
 	tg := refusedTarget(t, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_, err := newClient(Options{}).Command(ctx, tg, "Status 2")
+	_, err := natClient(Options{}).Command(ctx, tg, "Status 2")
 	if !errors.Is(err, ErrHTTPAPIRefused) || !errors.Is(err, ErrUnreachable) {
 		t.Fatalf("Command: want ErrHTTPAPIRefused wrapping ErrUnreachable, got %v", err)
 	}
@@ -99,11 +197,11 @@ func TestUpgradeNoReplyKeepsThePlainError(t *testing.T) {
 	tg := refusedTarget(t, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_, err := newClient(Options{}).Command(ctx, tg, "Upgrade 1")
+	_, err := natClient(Options{}).Command(ctx, tg, "Upgrade 1")
 	if err == nil || errors.Is(err, ErrHTTPAPIRefused) || !errors.Is(err, ErrUnreachable) {
 		t.Errorf("want plain ErrUnreachable, got %v", err)
 	}
-	err = upload(uploader(t, Options{}), tg, simImage(t, "tasmota32.bin", "16.1.0"))
+	err = upload(natClient(Options{}), tg, simImage(t, "tasmota32.bin", "16.1.0"))
 	if err == nil || errors.Is(err, ErrHTTPAPIRefused) || !errors.Is(err, ErrUnreachable) {
 		t.Errorf("upload: want plain ErrUnreachable, got %v", err)
 	}

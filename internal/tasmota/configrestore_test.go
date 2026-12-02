@@ -173,7 +173,7 @@ func postU2Raw(t *testing.T, tg Target, referer bool, data []byte) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+tg.hostPort()+"/u2?fsz="+strconv.Itoa(len(data)), &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	if referer {
-		req.Header.Set("Referer", "http://"+tg.display()+"/")
+		req.Header.Set("Referer", "http://"+tg.host+"/") // the device's IP, no port (#1456)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -189,7 +189,7 @@ func getRaw(t *testing.T, tg Target, p string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+tg.hostPort()+p, nil)
-	req.Header.Set("Referer", "http://"+tg.display()+"/")
+	req.Header.Set("Referer", "http://"+tg.host+"/") // the device's IP, no port (#1456)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", p, err)

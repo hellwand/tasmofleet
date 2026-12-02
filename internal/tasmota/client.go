@@ -82,11 +82,15 @@ func NotSent(err error) bool {
 func (e *deviceError) Error() string { return e.kind.Error() + ": " + e.msg }
 func (e *deviceError) Unwrap() error { return e.kind }
 
+// lookupFunc resolves a name to IP addresses, like net.Resolver.LookupNetIP.
+type lookupFunc func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
 type httpClient struct {
 	o      Options
 	hc     *http.Client
 	global chan struct{}
 	log    *slog.Logger
+	lookup lookupFunc // names the device's IP in the Referer (refererFor)
 
 	mu    sync.Mutex
 	locks map[string]chan struct{} // host:port -> 1-slot semaphore
@@ -134,6 +138,7 @@ func NewHTTPClient(o Options) Client {
 		o:      o,
 		global: make(chan struct{}, o.MaxConcurrent),
 		log:    log,
+		lookup: net.DefaultResolver.LookupNetIP,
 		locks:  map[string]chan struct{}{},
 		hc: &http.Client{
 			Transport:     tr,
@@ -281,7 +286,7 @@ func (c *httpClient) getLocked(ctx context.Context, t Target, path, rawQuery str
 		}
 		req.SetBasicAuth(user, t.pass)
 	}
-	setReferer(req, t)
+	c.setReferer(req, t)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		if path == "/cm" {
@@ -317,12 +322,37 @@ func cmndOf(rawQuery string) string {
 }
 
 // setReferer sends the Referer that Tasmota's default (SetOption128 0) demands
-// of every /cm, /dl, /up and /u2 request: the device's hostname or IP right
-// after "http://". The target address is the one the request goes to, so it
-// matches whenever the device is addressed by its IP or its own hostname. It
-// is a CSRF guard for browsers; a non-browser client may set it.
-func setReferer(req *http.Request, t Target) {
-	req.Header.Set("Referer", "http://"+t.display()+"/")
+// of every /cm, /dl, /up, /u2, /rs, /ufsd and /ufsu request (refererFor). It
+// is a CSRF guard for browsers; a non-browser client may set it. The lookup
+// runs on the request's context, so it counts against the request timeout.
+func (c *httpClient) setReferer(req *http.Request, t Target) {
+	req.Header.Set("Referer", refererFor(req.Context(), t, c.lookup))
+}
+
+// refererFor is "http://<IP>/": Tasmota accepts a request only when its
+// hostname or IP, followed by "/", comes right after "http://" (since
+// GHSA-v6w4-vfv4-g4jr, #1456; before, a longer name or a port after it
+// passed too). A stored IP address is used as it is; a stored name is replaced
+// by the first IPv4 address it resolves to, the address the request goes to
+// and the one the device compares with its own (a name with a domain, such as
+// plug.home.internal for the hostname plug, would not match). Without an IPv4
+// address the stored host is sent. Never a port and never credentials. A device
+// behind NAT or a proxy is reached at an address that is not its own, and it
+// refuses (ErrHTTPAPIRefused).
+func refererFor(ctx context.Context, t Target, lookup lookupFunc) string {
+	host := t.host
+	if _, err := netip.ParseAddr(host); err != nil {
+		ips, err := lookup(ctx, "ip4", host)
+		if err == nil {
+			for _, ip := range ips {
+				if ip = ip.Unmap(); ip.Is4() {
+					host = ip.String()
+					break
+				}
+			}
+		}
+	}
+	return "http://" + netaddr.Display(host, 0, "http") + "/"
 }
 
 // mapCommandNoReply is mapErr for a /cm command that got no answer. EOF before

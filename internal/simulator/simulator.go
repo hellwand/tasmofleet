@@ -103,8 +103,9 @@ type DeviceSpec struct {
 	// do not restart the device.
 	Settings map[string]string
 	// RefererCheck models SetOption128 0, Tasmota's default: /cm, /dl, /up,
-	// /u1 and /u2 answer only requests whose Referer starts, right after
-	// "http://", with the device's hostname or its IP. Any other request is
+	// /u1 and /u2 answer only requests whose Referer has, right after
+	// "http://", the device's hostname or its IP followed by "/" (the "/" since
+	// GHSA-v6w4-vfv4-g4jr, #1456; refererOK). Any other request is
 	// refused the way the real web server does it: the handler sends nothing
 	// and the connection closes without a single byte (the device log reads
 	// "HTTP: Referer '' denied. Use 'SO128 1' ..."). The zero value is
