@@ -295,6 +295,8 @@ func trailScenes() []trailScene {
 		{"gpio templates", func(t *testing.T) *env { return gtEnv(t, gtFixture()) }, func(t *testing.T, e *env) []trailPage {
 			return []trailPage{
 				{method: "GET", path: "/devices/templates", none: true},
+				// the answer of Read again is a page below the entry: it must not repeat the entry as a third step
+				{method: "POST", path: "/devices/templates/read", form: url.Values{"csrf": {"tok"}}, none: true},
 				{method: "POST", path: "/devices/templates/preview", form: gtPreviewForm("chosen"), want: "Devices / Templates / Apply"},
 			}
 		}},

@@ -193,7 +193,9 @@ func (h *handler) gtRefs(r *http.Request, base templates.Overview) (templates.Re
 // reads the devices. The page's own request gets the page body only, to swap into the page.
 func (h *handler) gtRender(w http.ResponseWriter, r *http.Request, refresh bool) {
 	ctx := r.Context()
-	v := h.view(r, "GPIO templates", "templates", nil)
+	// The title is the menu entry's name, so the answer of Read again (a POST below the page) draws no doubled
+	// trail "Devices / Templates / GPIO templates"; the h1 says what the page holds.
+	v := h.view(r, "Templates", "templates", nil)
 	// The first pass uses the most common reference everywhere; it also tells which group a ?ref belongs to.
 	base, err := h.d.Templates.Overview(ctx, nil, refresh)
 	if err != nil {

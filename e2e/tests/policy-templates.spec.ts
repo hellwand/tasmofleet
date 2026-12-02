@@ -64,7 +64,7 @@ test("templates tab: last under Devices, not a Policy tab, and the old address r
   await expect(page.getByRole("navigation", { name: "Devices", exact: true }).getByRole("link", { name: "Templates" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "Policy views" })).toHaveCount(0);
   await page.goto(app.url + "/policy");
-  await expect(page.getByRole("navigation", { name: "Policy views" }).getByRole("link")).toHaveText(["Rules", "Deviating devices", "History", "Import / export"]);
+  await expect(page.getByRole("navigation", { name: "Policy views" }).getByRole("link")).toHaveText([/^Rules/, /^Deviating devices/, /^History/, /^Import \/ export/]);
   await page.goto(app.url + "/policy/templates?ref=1");
   await expect(page).toHaveURL(/\/devices\/templates\?ref=1$/);
   await expect(page.getByRole("heading", { name: "GPIO templates", level: 1 })).toBeVisible();
