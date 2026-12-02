@@ -20,6 +20,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/mqttbus"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
+	"github.com/hellwand/tasmofleet/internal/transport"
 )
 
 // Defaults, see spec "Health model".
@@ -1092,8 +1093,22 @@ type probeResult struct {
 
 // probe sends "Status 11" and, if the device answers Unknown (minimal
 // firmware), the bare "Upgrade" probe. Never "Status 0".
+//
+// The poll asks without the stored web user and password first and sends them only after the host at the address
+// answered 401 (#1438, the order of #1409): a host that took over the address and asks for no password never gets
+// one, and its answer is all the poll measures. The bare Upgrade goes the way Status 11 got its answer.
 func (s *Service) probe(ctx context.Context, dev model.Device) (probeResult, error) {
 	t := tasmota.TargetFor(dev)
+	if t.HasCredentials() {
+		bare := tasmota.TargetFor(model.Device{ID: dev.ID, Address: dev.Address, Port: dev.Port})
+		if res, err := s.probeAt(transport.WithoutCredentials(ctx), bare); !errors.Is(err, tasmota.ErrAuth) {
+			return res, err
+		}
+	}
+	return s.probeAt(ctx, t)
+}
+
+func (s *Service) probeAt(ctx context.Context, t tasmota.Target) (probeResult, error) {
 	raw, err := s.d.Client.Command(ctx, t, "Status 11")
 	if err == nil {
 		var env struct {

@@ -402,8 +402,9 @@ func TestMakeCompliantNeverResendsAChunkThatTimedOutOverMQTT(t *testing.T) {
 	if got := backlogs(g.mq.commands()); !slices.Equal(got, want) {
 		t.Errorf("published %v, want the first chunk and the timed-out one once", got)
 	}
-	if got := g.http.commands(); !slices.Equal(got, []string{"Backlog SaveData 0"}) {
-		t.Errorf("HTTP got %v after a published chunk timed out, want only the save", got)
+	// The save over HTTP follows the MAC check of a write over HTTP (#1395).
+	if got := g.http.commands(); !slices.Equal(got, []string{"Status 5", "Backlog SaveData 0"}) {
+		t.Errorf("HTTP got %v after a published chunk timed out, want only the MAC check and the save", got)
 	}
 	if n := g.deviceBacklogs(second); n != 1 {
 		t.Errorf("the timed-out chunk reached the device %d times, want once", n)

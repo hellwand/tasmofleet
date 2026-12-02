@@ -65,7 +65,7 @@ func newSimRigWith(t *testing.T, settings map[string]string, faults ...simulator
 	t.Cleanup(ch.Close)
 	host, port := splitAddr(t, dev.Addr())
 	mem := NewMemory(DefaultFailFor, time.Now)
-	devs := &fakeDevices{d: model.Device{ID: 7, Address: host, Port: port, Topic: dev.Topic(), MQTT: model.MQTTOurs}}
+	devs := &fakeDevices{d: model.Device{ID: 7, Address: host, Port: port, Topic: dev.Topic(), MQTT: model.MQTTOurs, MAC: ctl.MAC()}}
 	f := &facts{mem: mem, groupKnown: true}
 	cl := tasmota.NewHTTPClient(tasmota.Options{AllowedNetworks: loopback()})
 	r := NewRouter(Options{HTTP: cl, Devices: devs, Facts: f, Memory: mem})
@@ -161,8 +161,9 @@ func TestSimStatus0GoesNowhereOnAnMQTTOnlyDevice(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(got) != 1 || tr.Via() != "http" || !strings.Contains(string(raw), "StatusFWR") {
-				t.Fatalf("err=%v via=%s, the device received %v, reply %.80s: want Status 0 once over HTTP", err, tr.Via(), got, raw)
+			// Status 0 is not a read: the MAC check of a write over HTTP asks Status 5 first (#1395).
+			if err != nil || len(got) != 2 || got[0] != "Status 5" || got[1] != "Status 0" || tr.Via() != "http" || !strings.Contains(string(raw), "StatusFWR") {
+				t.Fatalf("err=%v via=%s, the device received %v, reply %.80s: want the MAC check, then Status 0 once over HTTP", err, tr.Via(), got, raw)
 			}
 		})
 	}

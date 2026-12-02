@@ -37,26 +37,29 @@ func TestTheToggleAsksTheWriteRuleTheSendFollows(t *testing.T) {
 		name  string
 		setup func(g *rig)
 		want  Path
+		// sent is the route the send takes when it is not want: a write over HTTP to a device whose record cannot be
+		// read is refused before anything leaves, since its MAC cannot be checked (#1395).
+		sent string
 	}{
-		{"HTTP unknown, usable on the broker", func(*rig) {}, MQTT},
-		{"HTTP answers", func(g *rig) { g.f.httpOK = true }, MQTT},
-		{"HTTP failing by the cheap state", func(g *rig) { g.mem.Fail(7, HTTPFailUnreachable) }, MQTT},
+		{"HTTP unknown, usable on the broker", func(*rig) {}, MQTT, ""},
+		{"HTTP answers", func(g *rig) { g.f.httpOK = true }, MQTT, ""},
+		{"HTTP failing by the cheap state", func(g *rig) { g.mem.Fail(7, HTTPFailUnreachable) }, MQTT, ""},
 		// The cheap state says "try HTTP" (a health poll newer than the failure) while the facts still say failing:
 		// Command goes HTTP first here; before #1053 the toggle's own copy of the rule published.
-		{"HTTP failing by the facts only", func(g *rig) { g.mem.Fail(7, HTTPFailUnreachable); g.f.healthNewer = true }, HTTP},
-		{"HTTP failing, the GroupTopic unread", func(g *rig) { g.mem.Fail(7, HTTPFailUnreachable); g.f.groupKnown = false }, HTTP},
-		{"MQTT just went unanswered", func(g *rig) { g.r.unanswered.Fail(7, HTTPFailUnreachable) }, HTTP},
-		{"the MQTT connection was just changed", func(g *rig) { g.r.connChanged.Fail(7, HTTPFailUnreachable) }, HTTP},
-		{"another device answered on the topic", func(g *rig) { g.r.TopicTaken().Mark(7, "plug") }, HTTP},
-		{"the GroupTopic unread", func(g *rig) { g.f.groupKnown = false }, HTTP},
-		{"not on our broker", func(g *rig) { g.devs.d.MQTT = model.MQTTOtherBroker }, HTTP},
-		{"on our broker without a topic", func(g *rig) { g.devs.d.Topic = "" }, HTTP},
-		{"the bus is down", func(g *rig) { g.mq.down = true }, HTTP},
-		{"the snapshot cannot be read", func(g *rig) { g.onDevices(unreadableDevices{}) }, HTTP},
+		{"HTTP failing by the facts only", func(g *rig) { g.mem.Fail(7, HTTPFailUnreachable); g.f.healthNewer = true }, HTTP, ""},
+		{"HTTP failing, the GroupTopic unread", func(g *rig) { g.mem.Fail(7, HTTPFailUnreachable); g.f.groupKnown = false }, HTTP, ""},
+		{"MQTT just went unanswered", func(g *rig) { g.r.unanswered.Fail(7, HTTPFailUnreachable) }, HTTP, ""},
+		{"the MQTT connection was just changed", func(g *rig) { g.r.connChanged.Fail(7, HTTPFailUnreachable) }, HTTP, ""},
+		{"another device answered on the topic", func(g *rig) { g.r.TopicTaken().Mark(7, "plug") }, HTTP, ""},
+		{"the GroupTopic unread", func(g *rig) { g.f.groupKnown = false }, HTTP, ""},
+		{"not on our broker", func(g *rig) { g.devs.d.MQTT = model.MQTTOtherBroker }, HTTP, ""},
+		{"on our broker without a topic", func(g *rig) { g.devs.d.Topic = "" }, HTTP, ""},
+		{"the bus is down", func(g *rig) { g.mq.down = true }, HTTP, ""},
+		{"the snapshot cannot be read", func(g *rig) { g.onDevices(unreadableDevices{}) }, HTTP, "none"},
 		{"the snapshot cannot be read, HTTP failing", func(g *rig) {
 			g.onDevices(unreadableDevices{})
 			g.mem.Fail(7, HTTPFailUnreachable)
-		}, HTTP},
+		}, HTTP, "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newRig(t)
@@ -69,8 +72,12 @@ func TestTheToggleAsksTheWriteRuleTheSendFollows(t *testing.T) {
 			}
 			ctx, tr := WithTrace(t.Context())
 			_, _ = g.r.Command(ctx, g.target(), cmd) //nolint:errcheck // only the route matters here
-			if tr.Via() != map[Path]string{HTTP: "http", MQTT: "mqtt"}[tc.want] {
-				t.Fatalf("the send went %s, the toggle was told %s", tr.Via(), tc.want)
+			want := map[Path]string{HTTP: "http", MQTT: "mqtt"}[tc.want]
+			if tc.sent != "" {
+				want = tc.sent
+			}
+			if tr.Via() != want {
+				t.Fatalf("the send went %s, want %s; the toggle was told %s", tr.Via(), want, tc.want)
 			}
 		})
 	}

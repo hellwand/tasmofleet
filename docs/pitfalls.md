@@ -293,6 +293,23 @@ means nothing stops you: you have to know it. The full working rules are in
   `TestADropBeforeTheFirstReplyMakesDoAllAnError`, `TestADropWhileTheWindowListensFailsTheWindowAtItsEnd` (claim T19 of
   `docs/security/mqtt-transport.md`).
 
+### A write over HTTP went to whatever host held the stored address (#1395, #1438)
+
+- **Happened:** the router sent every write it routed over HTTP straight to the stored address. A host that had
+  taken the address over (a DHCP lease handed on) received Settings values, console commands and Make compliant
+  chunks, an MQTT password among them, and the device's web password with each. The health poll and the router's
+  `Status 11` sent that password to the address too, before anything showed who was there.
+- **Rule:** before a write leaves over HTTP the host at the address shows one of the stored MACs in `Status 5`, asked
+  without the web credentials first and with them only after a 401; a question that only measures HTTP asks in the
+  same order. Compare MACs normalised on both sides (`transport.NormMAC`): `model.Device.HasMAC` compares the stored
+  colon notation and never matches the normalised answer of `AskMAC`. An exemption is a context mark set in one
+  wrapper (`transport.WithOTAEngine` in `internal/app/writersforget.go`), never a list of callers. A router test
+  whose fake HTTP client answers every command alike must answer the MAC question as the stored device (the
+  router's `fakeHTTP` does), or it tests the refusal instead of the route.
+- **Enforced:** claim T25 of `docs/security/mqtt-transport.md` and its tests (`internal/transport/writecheck_test.go`,
+  `internal/app/httpwrite_mac_test.go`, `internal/web/httpwrite_mac_test.go`), `internal/health/creds_test.go`;
+  otherwise convention.
+
 ## Tests
 
 ### A test that depended on the time of day (#340)

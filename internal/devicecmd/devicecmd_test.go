@@ -703,7 +703,10 @@ type countingHTTP struct {
 	n *atomic.Int32
 }
 
-func (h countingHTTP) Command(context.Context, tasmota.Target, string) (json.RawMessage, error) {
+func (h countingHTTP) Command(_ context.Context, _ tasmota.Target, c string) (json.RawMessage, error) {
+	if raw, ok := macAnswer(c); ok {
+		return raw, nil
+	}
 	h.n.Add(1)
 	return json.RawMessage(`{"MqttUser":"bob"}`), nil
 }
@@ -731,7 +734,23 @@ func TestRunBareMqttUserGoesOverMQTTAndIsMasked(t *testing.T) {
 type routerDevices struct{ devices }
 
 func (d routerDevices) GetDevice(ctx context.Context, id model.DeviceID) (model.Device, error) {
-	return d.Get(ctx, id)
+	dev, err := d.Get(ctx, id)
+	if err == nil && dev.MAC == "" {
+		dev.MAC = routerMAC // stored as the prober stores every device it adds: with its MAC
+	}
+	return dev, err
+}
+
+// routerMAC is the stored MAC of a device the router reads through routerDevices. Before a write over HTTP the router
+// asks the host at the address for its MAC (#1395); the fake HTTP clients answer that question as the stored device
+// (macAnswer) and leave it out of their counts, since these tests are about the route, not the check.
+const routerMAC = "a4:cf:12:00:00:07"
+
+func macAnswer(c string) (json.RawMessage, bool) {
+	if c != "Status 5" {
+		return nil, false
+	}
+	return json.RawMessage(`{"StatusNET":{"Mac":"` + routerMAC + `"}}`), true
 }
 
 // answerPower makes the scripted bus answer a Power command the way Tasmota does.
@@ -827,7 +846,10 @@ type powerHTTPCount struct {
 	n *atomic.Int32
 }
 
-func (h powerHTTPCount) Command(context.Context, tasmota.Target, string) (json.RawMessage, error) {
+func (h powerHTTPCount) Command(_ context.Context, _ tasmota.Target, c string) (json.RawMessage, error) {
+	if raw, ok := macAnswer(c); ok {
+		return raw, nil
+	}
 	h.n.Add(1)
 	return json.RawMessage(`{"POWER":"ON"}`), nil
 }

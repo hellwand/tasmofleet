@@ -23,12 +23,29 @@ type fakeHTTP struct {
 	reply string
 	dump  []byte // DownloadConfig answers it
 	dl    int    // DownloadConfig calls
+	creds []bool // per call: the target carried web credentials
+	// macAsks counts the MAC checks before a write over HTTP (#1395), which calls leaves out.
+	macAsks int
 }
 
-func (h *fakeHTTP) Command(_ context.Context, _ tasmota.Target, c string) (json.RawMessage, error) {
+// fakeMAC is the MAC of every device a fakeDevices holds unless the test stores one (or a list): the prober stores the
+// MAC of every device it adds, and the write check over HTTP (#1395) compares the answer with it.
+const fakeMAC = "aa:bb:cc:00:00:07"
+
+// macCheck reports the identity question the router asks before a write over HTTP (askMAC, #1395).
+func macCheck(ctx context.Context) bool { v, _ := ctx.Value(keyMACCheck).(bool); return v }
+
+func (h *fakeHTTP) Command(ctx context.Context, t tasmota.Target, c string) (json.RawMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if macCheck(ctx) {
+		// The host at the address is the stored device: the tests of the routing rules are not about the MAC check
+		// (writecheck_test.go is), so its question is answered and left out of calls, and err meets the write itself.
+		h.macAsks++
+		return json.RawMessage(`{"StatusNET":{"Mac":"` + strings.ToUpper(fakeMAC) + `"}}`), nil
+	}
 	h.calls = append(h.calls, c)
+	h.creds = append(h.creds, t.HasCredentials())
 	if h.err != nil {
 		return nil, h.err
 	}
@@ -91,7 +108,11 @@ type fakeDevices struct {
 func (f *fakeDevices) GetDevice(context.Context, model.DeviceID) (model.Device, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.d, nil
+	d := f.d
+	if d.MAC == "" && len(d.MACs) == 0 {
+		d.MAC = fakeMAC
+	}
+	return d, nil
 }
 
 // facts builds the Facts of a healthy MQTT device from the snapshot; HTTP state comes from the memory.

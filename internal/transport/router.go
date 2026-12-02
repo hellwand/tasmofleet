@@ -197,6 +197,9 @@ const (
 	keyConsent
 	keyRoute
 	keyRestarting
+	keyOTAEngine // WithOTAEngine (writecheck.go)
+	keyNoCreds   // WithoutCredentials (writecheck.go)
+	keyMACCheck  // askMAC's question (writecheck.go)
 )
 
 // WithPath pins the transport of every call made with ctx (D5): a job that chose its path (OTA,
@@ -723,10 +726,10 @@ func (r *Router) markConnChanged(id model.DeviceID) {
 // httpAnswers asks the device one harmless question over HTTP (Status 11, the health poll's) and reports whether it
 // answered: the proof that HTTP is usable right now, which an answer on record is not. It goes through the observer,
 // so the memory learns what HTTP showed, but not through httpCommand: it carries nothing of the write, and the trace
-// (the audit's "via") names only the transport that carried the change.
+// (the audit's "via") names only the transport that carried the change. It asks without the stored credentials first
+// and with them only after a 401 (askBare, #1438): a host at the address that needs no password never sees them.
 func (r *Router) httpAnswers(ctx context.Context, t tasmota.Target) bool {
-	_, err := r.http.Command(ctx, t, "Status 11")
-	return err == nil
+	return r.askBare(ctx, t, "Status 11") == nil
 }
 
 // MQTTCannotMatch reports reads whose replies the command channel does not match (State answers with
@@ -803,6 +806,14 @@ func (r *Router) decide(ctx context.Context, id model.DeviceID) (model.Device, F
 func (r *Router) httpCommand(ctx context.Context, t tasmota.Target, cmnd string) (json.RawMessage, error) {
 	if err := offRoute(ctx, HTTP); err != nil {
 		return nil, err // announced over MQTT (#826): also MQTT's "published nothing" never moves it to HTTP
+	}
+	if classifyCommand(cmnd).write {
+		// The host at the address must prove it is the device before a write leaves over HTTP (#1395). The question
+		// carries nothing of the write, so the trace notes the write as not sent when it is refused or not asked.
+		if err := r.proveHTTPWrite(ctx, t, cmnd); err != nil {
+			noteTrace(ctx, None)
+			return nil, err
+		}
 	}
 	raw, err := r.http.Command(ctx, t, cmnd)
 	if tasmota.NotSent(err) {

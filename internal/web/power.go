@@ -107,7 +107,10 @@ func powerErrorText(err error) (int, string) {
 
 // deviceErrorText maps device client errors to a status and a sentence.
 func deviceErrorText(err error) (int, string) {
+	var refused *transport.WriteRefusedError // the router's sentence: the host at the address is not shown to be the device (#1395)
 	switch {
+	case errors.As(err, &refused):
+		return http.StatusConflict, refused.UserReason() + "."
 	case errors.Is(err, devlock.ErrBusy):
 		return http.StatusConflict, "Another operation on this device is running (" + busyHolder(err) + "). Try again when it has finished."
 	case errors.Is(err, store.ErrNotFound):

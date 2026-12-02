@@ -115,6 +115,9 @@ func (o *observer) see(ctx context.Context, t tasmota.Target, err error) {
 	kind, failing, answered := failKind(err)
 	// A poll a restarting device leaves unanswered says nothing about its HTTP API (#854); any other failure does.
 	explained := restarting(ctx) && kind == HTTPFailUnreachable
+	// A 401 to a question sent without the stored credentials on purpose (WithoutCredentials) says nothing about the
+	// stored password: the question that carries it follows, and its outcome is recorded (#1438).
+	explained = explained || credentialFree(ctx, t) && kind == HTTPFailAuth
 	switch {
 	case failing && !explained:
 		o.mem.Fail(id, kind)

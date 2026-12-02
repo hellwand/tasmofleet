@@ -503,7 +503,10 @@ func (m *Manager) Save(ctx context.Context, actor string, id model.DeviceID, sav
 func trimInvalid(err error) string { return strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ") }
 
 func errorText(err error) string {
+	var refused *transport.WriteRefusedError // the router's sentence: the host at the address is not shown to be the device (#1395)
 	switch {
+	case errors.As(err, &refused):
+		return refused.Error()
 	case errors.Is(err, transport.ErrCutOff):
 		return "not sent: the device is reached over MQTT only and this change can cut TasmoFleet off from it; use the console, which asks to confirm"
 	case errors.Is(err, tasmota.ErrUnknownCommand):

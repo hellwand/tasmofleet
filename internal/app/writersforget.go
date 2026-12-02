@@ -40,10 +40,28 @@ type forgetOtaAPI struct {
 	written func(model.DeviceID)
 }
 
+// Every call of the engine's device access carries the engine's mark (transport.WithOTAEngine): over HTTP its writes
+// go without the router's MAC check (#1395). The engine checks the device itself, fwselect.Guard runs right before
+// its OtaUrl and Upgrade 1 (safety rule 1), and during the ESP8266 two-step update the device runs minimal firmware,
+// which cannot report its MAC while the inventory still names the full one: the check would stop the update half way
+// (OtaUrl, Upgrade 1, and the bare Upgrade of the probes, which the router counts as a write). Only these wrappers set
+// the mark.
 func (f forgetOtaAPI) SetOtaURL(ctx context.Context, d model.Device, url string) error {
-	err := f.DeviceAPI.SetOtaURL(ctx, d, url)
+	err := f.DeviceAPI.SetOtaURL(transport.WithOTAEngine(ctx), d, url)
 	f.written(d.ID)
 	return err
+}
+
+func (f forgetOtaAPI) Upgrade(ctx context.Context, d model.Device) (string, error) {
+	return f.DeviceAPI.Upgrade(transport.WithOTAEngine(ctx), d)
+}
+
+func (f forgetOtaAPI) ProbeIdentity(ctx context.Context, d model.Device, jobFamily model.ChipFamily) (model.Identity, string, int64, error) {
+	return f.DeviceAPI.ProbeIdentity(transport.WithOTAEngine(ctx), d, jobFamily)
+}
+
+func (f forgetOtaAPI) Probe(ctx context.Context, d model.Device, jobFamily model.ChipFamily) (model.Identity, int64, error) {
+	return f.DeviceAPI.Probe(transport.WithOTAEngine(ctx), d, jobFamily)
 }
 
 // forgetTemplateApplier reports the Template command of a GPIO template job.

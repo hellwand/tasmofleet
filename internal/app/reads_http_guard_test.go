@@ -43,8 +43,8 @@ var httpWays = []struct {
 // that it belongs to.
 var httpReadsAllowed = map[string]string{
 	// The health poll and probe measure HTTP (the page's and the console's probe and the cut-off proof ask them too).
-	"internal/app/app.go runtime.healthDeps: raw client of the services":  "the health poll",
-	"internal/health/service.go Service.probe: the tracker's HTTP client": "the health poll",
+	"internal/app/app.go runtime.healthDeps: raw client of the services":    "the health poll",
+	"internal/health/service.go Service.probeAt: the tracker's HTTP client": "the health poll",
 	// The identity probe at the address (a device's first probe, and Refresh identity, the background identity refresh,
 	// discovery's follow-up and the firmware recheck of a device MQTT cannot serve, #682) and its helpers. The helpers read with the client of the prober they are called
 	// on: the background reads (ReadNet, ReadBroker, the checks of VerifyRead and verifyAndPin) copy the prober with the

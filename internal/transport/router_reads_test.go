@@ -251,8 +251,9 @@ func TestStatus0IsNeverPublishedByTheRouter(t *testing.T) {
 	if _, err := g.r.Command(ctx, g.target(), "Status 0"); err != nil || tr.Via() != "http" {
 		t.Fatalf("err=%v via=%s, want one send over HTTP and nothing published", err, tr.Via())
 	}
-	if got := g.dev.Commands()[before:]; len(got) != 1 {
-		t.Fatalf("the device received %v, want the one Status 0 over HTTP", got)
+	// Status 0 is not a read, so the MAC check of a write over HTTP asks Status 5 first (#1395).
+	if got := g.dev.Commands()[before:]; len(got) != 2 || got[0] != "Status 5" || got[1] != "Status 0" {
+		t.Fatalf("the device received %v, want the MAC check and then the one Status 0 over HTTP", got)
 	}
 }
 

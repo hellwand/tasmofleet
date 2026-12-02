@@ -38,10 +38,16 @@ func (g *dumpPathRig) note(list *[]string, c string) {
 	*list = append(*list, c)
 }
 
+// dumpPathMAC is the stored device's MAC, which its Status 5 reports: the router checks it before every command it
+// routes as a write over HTTP (#1395).
+const dumpPathMAC = "a4:cf:12:00:00:07"
+
 func dumpPathReply(c string) json.RawMessage {
 	switch {
 	case c == "Status 2":
 		return json.RawMessage(`{"StatusFWR":{"Version":"16.0.0(tasmota)"}}`)
+	case c == "Status 5":
+		return json.RawMessage(`{"StatusNET":{"Mac":"` + dumpPathMAC + `"}}`)
 	case strings.HasPrefix(c, "Status "):
 		return json.RawMessage(`{"StatusX":{}}`)
 	case c == "Template":
@@ -131,7 +137,7 @@ func TestBackupSnapshotFollowsTheTransportOfTheDump(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &dumpPathRig{httpFails: tc.httpFails, noPassword: tc.noPassword, httpOK: tc.noPassword, dev: model.Device{
-				ID: 7, Name: "kitchen", Address: "172.31.13.28", Topic: "kitchen", MQTT: model.MQTTOurs,
+				ID: 7, Name: "kitchen", Address: "172.31.13.28", Topic: "kitchen", MQTT: model.MQTTOurs, MAC: dumpPathMAC,
 				MQTTPasswordMode: model.MQTTPasswordOwn, MQTTPassword: "fake-mqtt-pass",
 			}}
 			r := transport.NewRouter(transport.Options{HTTP: (*dumpPathHTTP)(g), Devices: g, Facts: (*dumpPathFacts)(g)})
@@ -143,7 +149,13 @@ func TestBackupSnapshotFollowsTheTransportOfTheDump(t *testing.T) {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			want := len(snapshotCommands) + 1 // the dump and every snapshot command
-			if tc.wantHTTP && (len(g.http) != want || len(g.mqtt) != 0) {
+			checks := 0                       // over HTTP the router asks Status 5 before a bare name it routes as a write (#1395)
+			for _, c := range snapshotCommands {
+				if transport.CommandAction(c.cmnd) == transport.ActWrites {
+					checks++
+				}
+			}
+			if tc.wantHTTP && (len(g.http) != want+checks || len(g.mqtt) != 0) {
 				t.Fatalf("http=%v mqtt=%v: the run mixed transports", g.http, g.mqtt)
 			}
 			// After a dump over MQTT the files step asks the device on its topic whether it has a file system (#855):

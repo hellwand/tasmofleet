@@ -21,7 +21,7 @@ import (
 // writesDevice is on our broker, live there, with its own GroupTopic read: usable under the strict rule.
 func writesDevice() model.Device {
 	return model.Device{ID: 1, Name: "plug", Address: "192.0.2.1", MQTT: model.MQTTOurs, Topic: "plug", FullTopic: "%prefix%/%topic%/",
-		GroupTopic: "tasmotas", GroupTopicReadAt: factsNow, MoreGroupTopicsReadAt: factsNow}
+		GroupTopic: "tasmotas", GroupTopicReadAt: factsNow, MoreGroupTopicsReadAt: factsNow, MAC: writesMAC}
 }
 
 // Why (#605): the power toggle asks this before it publishes a switch. It must be the router's write rule, so a
@@ -88,7 +88,14 @@ func (m *writesMQTT) Connected() bool { return true }
 
 type powerHTTP struct{ n int }
 
-func (h *powerHTTP) Command(context.Context, tasmota.Target, string) (json.RawMessage, error) {
+// writesMAC is the stored MAC of writesDevice: the router asks the host at the address for it before a write over
+// HTTP (#1395), and powerHTTP answers that question as the device, outside its count of switches.
+const writesMAC = "a4:cf:12:00:00:01"
+
+func (h *powerHTTP) Command(_ context.Context, _ tasmota.Target, c string) (json.RawMessage, error) {
+	if c == "Status 5" {
+		return json.RawMessage(`{"StatusNET":{"Mac":"` + writesMAC + `"}}`), nil
+	}
 	h.n++
 	return json.RawMessage(`{"POWER":"ON"}`), nil
 }
