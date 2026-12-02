@@ -2157,7 +2157,7 @@ with one notification. The skip is the snapshot failure event `snapshot.failed` 
   that failure is newer than the values shown; a refresh that works, or fails after the Settings step, ends it, as does
   a restart of TasmoFleet. GPIO templates: the service's
   existing reading cache is kept past the hour as a `stale` reading (shown, never applied, like a backup) unless a
-  backup is newer; the tab's busy line asks `POST /policy/templates/read` (an htmx request answers the page body
+  backup is newer; the tab's busy ring beside Read again asks `POST /policy/templates/read` (an htmx request answers the page body
   only; reads stay POST with the CSRF token) and says how many devices could not be read. A refresh that started
   is read to its end when the page that asked for it is left, and a read cut off by its caller marks no device as
   failed. Readings older than one hour (`StaleAfter`, a constant, not a setting) carry the visible marker "Stale".

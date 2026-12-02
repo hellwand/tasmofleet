@@ -88,7 +88,7 @@ func gtFixture() *fakeTemplates {
 			return d
 		}(), Plan: *c.Plan}},
 		Excluded:   []templates.Excluded{{Device: b, Why: "matches the reference"}},
-		Applicable: 1, BackupLine: "A backup is taken first; nothing is sent if it fails.", RestartLine: "Their relays can switch while the pins change.",
+		Applicable: 1, BackupLine: "A backup is taken first; nothing is sent if it fails.", RestartLine: "Each device restarts once. Relays can switch while the pins change; after the restart they follow their PowerOnState.",
 	}}
 }
 
@@ -97,6 +97,7 @@ func gtEnv(t *testing.T, f *fakeTemplates) *env {
 	return setupWith(t, func(d *Deps) {
 		d.Policy = &fakePolicy{rep: fleetReport()}
 		d.Templates = f
+		d.BackupBatch = &fakeBackupBatch{}
 	})
 }
 
@@ -106,10 +107,10 @@ func TestGPIOTemplatesTabIsReadOnlyForOperators(t *testing.T) {
 	fake := gtFixture()
 	e := gtEnv(t, fake)
 	r, body := e.do(t, "GET", "/policy/templates", "operator", nil)
-	if r.StatusCode != 200 || !strings.Contains(body, "balcony-plug") || !strings.Contains(body, "Differs") {
+	if r.StatusCode != 200 || !strings.Contains(body, "balcony-plug") || !strings.Contains(body, "Different pins") {
 		t.Fatalf("operator tab: %d\n%s", r.StatusCode, body)
 	}
-	if strings.Contains(body, "Apply reference to") || strings.Contains(body, `name="pick"`) {
+	if strings.Contains(body, "match tv-plug") || strings.Contains(body, `name="pick"`) {
 		t.Error("an operator is offered Apply")
 	}
 	r, _ = e.do(t, "POST", "/policy/templates/preview", "operator", url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}})
@@ -133,7 +134,7 @@ func TestGPIOTemplatesTabIsReadOnlyForOperators(t *testing.T) {
 		t.Errorf("operator apply: %d, applied=%v, want 403 and nothing applied", r.StatusCode, f.gotApply != nil)
 	}
 	_, adm := e.do(t, "GET", "/policy/templates", "admin", nil)
-	for _, want := range []string{"Apply reference to 1…", `name="pick" value="12"`, "most common, 2 of 3 read live", "Can’t be compared", "Offline, no backup yet.", "GPIO templates"} {
+	for _, want := range []string{"Make 1 device match tv-plug…", `name="pick" value="12"`, "most common, 2 of 3 read live", "Can’t be compared", "Offline, no backup yet.", "GPIO templates"} {
 		if !strings.Contains(adm, want) {
 			t.Errorf("admin tab misses %q", want)
 		}
@@ -169,20 +170,21 @@ func TestGPIOTemplatesChosenReferenceIsPassedAndForgedIsDropped(t *testing.T) {
 	}
 }
 
-// Why: devices restart and relays may switch, so the preview needs the person's tick (decision on
-// #327). Without it nothing is applied, however the form arrives.
-func TestGPIOTemplatesApplyNeedsTheTick(t *testing.T) {
+// Why: devices restart and relays may switch, so Apply needs the person's consent (decision on #327; since #1143 the
+// consent is the Apply button's own name and value, no tick box). Without it nothing is applied, however the form
+// arrives: a request that does not carry confirm=1 is answered with the preview and a 422.
+func TestGPIOTemplatesApplyNeedsTheConsent(t *testing.T) {
 	f := gtFixture()
 	e := gtEnv(t, f)
 	form := url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {"most-common"}, "pick": {"12"}, "digest": {"abc123"}}
 	r, body := e.do(t, "POST", "/policy/templates/apply", "admin", form)
-	if r.StatusCode != 422 || f.gotApply != nil || !strings.Contains(body, "Tick the box") {
+	if r.StatusCode != 422 || f.gotApply != nil || !strings.Contains(body, "Confirm with the button") {
 		t.Fatalf("untouched form: %d, applied=%v\n%s", r.StatusCode, f.gotApply != nil, body)
 	}
 	form.Set("confirm", "1")
 	r, _ = e.do(t, "POST", "/policy/templates/apply", "admin", form)
 	if r.StatusCode != 303 || !strings.HasSuffix(r.Header.Get("Location"), "/transactions/42") {
-		t.Fatalf("ticked form: %d %s", r.StatusCode, r.Header.Get("Location"))
+		t.Fatalf("confirmed form: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	if f.gotApply == nil || f.gotApply.Reference != 10 || len(f.gotApply.Devices) != 1 || f.gotApply.Devices[0] != 12 || f.gotDigest != "abc123" || f.actor != "test:admin" {
 		t.Fatalf("apply request %+v digest %q actor %q", f.gotApply, f.gotDigest, f.actor)
@@ -199,7 +201,7 @@ func TestGPIOTemplatesPreviewShowsCommandBackupAndRestart(t *testing.T) {
 		t.Fatalf("%d\n%s", r.StatusCode, body)
 	}
 	for _, want := range []string{"Apply the Gosund SP111 template to 1 device", `Template {&#34;NAME&#34;:&#34;Gosund SP111&#34;}`, "A backup is taken first; nothing is sent if it fails.",
-		"Restarts once.", "PowerOnState 1 (on)", "Their relays can switch", "matches the reference", `name="confirm"`, `required`, `name="digest" value="abc123"`, "Chosen:"} {
+		"Restarts the device", "PowerOnState 1 (on)", "matches the reference", `name="confirm"`, `name="digest" value="abc123"`, "Chosen:", "Show the exact command"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview misses %q", want)
 		}
@@ -238,16 +240,16 @@ func TestGPIOTemplatesGroupWithoutReferenceAsksForOne(t *testing.T) {
 	}
 	e := gtEnv(t, f)
 	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
-	for _, want := range []string{"Choose a reference.", "Variant A", "Variant B", "Use as reference", "?ref=10"} {
+	for _, want := range []string{"Choose a model layout.", "Variant A", "Variant B", "Use as model layout", "?ref=10"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("misses %q", want)
 		}
 	}
-	if strings.Contains(body, "Apply reference to") {
-		t.Error("Apply offered without a reference")
+	if strings.Contains(body, " match ") {
+		t.Error("Apply offered without a model layout")
 	}
 	// No yardstick, so no row is marked as one (#547), and the rows keep their id order.
-	if strings.Contains(body, "is-ref") || strings.Contains(body, ">Reference</span>") {
+	if strings.Contains(body, "is-ref") || strings.Contains(body, ">Model layout</span>") {
 		t.Error("a group without a reference marks a reference row")
 	}
 	rows := gtRowRe.FindAllStringSubmatch(body, -1)
@@ -358,9 +360,9 @@ func TestReadAgeIsStaleOnlyPastTheHour(t *testing.T) {
 	}
 }
 
-// Why (#599): without JavaScript the page never refreshes itself; its line must say so and name the
+// Why (#599): without JavaScript the page never refreshes itself; its status must say so and name the
 // way (the Read again button) instead of promising a refresh. The stylesheet for that case hides the
-// promise and the spinner.
+// promise and the ring.
 func TestGPIOTemplatesNoScriptSaysTheRefreshNeedsJavaScript(t *testing.T) {
 	_, body := gtEnv(t, agedFixture(3*time.Minute, templates.SourceLive)).do(t, "GET", "/policy/templates", "admin", nil)
 	if !strings.Contains(body, "<noscript><span>This page needs JavaScript to refresh by itself. Use Read again.") {
@@ -418,7 +420,7 @@ func gtSetDiffers(g *templates.GroupView, i int, differs bool) {
 }
 
 var (
-	gtCardRe  = regexp.MustCompile(`<section class="scard (r\d+) gt-card" aria-label="([^"]+)"`)
+	gtCardRe  = regexp.MustCompile(`<section class="(r\d+) ucard gt-card" aria-label="([^"]+)"`)
 	gtStackRe = regexp.MustCompile(`<div class="cstack[ "]`) // not "cstacks", the wrapper
 	gtRowRe   = regexp.MustCompile(`(?s)<li class="(gt-row[^"]*)">.*?class="gt-name"[^>]*>([^<]+)</a>`)
 )
@@ -479,7 +481,7 @@ func TestGPIOTemplatesGroupsKeepPlaceWhenAVerdictChanges(t *testing.T) {
 	}
 }
 
-// Why (#547): the reference is the yardstick of its group, so it is the first row, whatever the
+// Why (#547): the model layout is the yardstick of its group, so its device is the first row, whatever the
 // device ids or the order the devices were read in, and it is marked in its own colour (chip and row
 // class), not like the devices that merely match. The others keep their id order.
 func TestGPIOTemplatesReferenceIsTheFirstRowAndMarked(t *testing.T) {
@@ -517,15 +519,15 @@ func TestGPIOTemplatesReferenceIsTheFirstRowAndMarked(t *testing.T) {
 					t.Errorf("row %q has class %q: is-ref must mark the first row (the reference) only", r[2], r[1])
 				}
 			}
-			if strings.Count(body, ">Reference</span>") != 1 {
-				t.Errorf("the Reference chip appears %d times, want once", strings.Count(body, ">Reference</span>"))
+			if strings.Count(body, ">Model layout</span>") != 1 {
+				t.Errorf("the Model layout chip appears %d times, want once", strings.Count(body, ">Model layout</span>"))
 			}
 			start := strings.Index(body, `class="gt-row is-ref"`)
 			if start < 0 {
 				t.Fatal("no row carries the is-ref class")
 			}
 			first := body[start:]
-			if i := strings.Index(first, "</li>"); !strings.Contains(first[:i], "Reference</span>") {
+			if i := strings.Index(first, "</li>"); !strings.Contains(first[:i], "Model layout</span>") {
 				t.Errorf("the reference row does not carry the Reference chip:\n%s", first[:i])
 			}
 		})
@@ -543,7 +545,7 @@ func TestGPIOTemplatesPageSpeaksOfTemplatesNotOfRules(t *testing.T) {
 	if strings.Contains(strings.ToLower(body), "not judged") {
 		t.Error("the templates page says \"not judged\": that is the rules' word")
 	}
-	for _, want := range []string{"1 group · 1 device differs · 1 can’t be compared", `aria-label="Can’t be compared"`, "<h2>Can’t be compared "} {
+	for _, want := range []string{"1 group · 1 device with different pins · 1 with nothing to compare", `aria-label="Nothing to compare"`, "<h2>Nothing to compare "} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the templates page lacks %q", want)
 		}
@@ -555,5 +557,305 @@ func TestGPIOTemplatesPageSpeaksOfTemplatesNotOfRules(t *testing.T) {
 	}
 	if !strings.Contains(body, `class="utab"`) || !strings.Contains(body, ">Deviating devices <span") {
 		t.Error("the tab row (with the Deviating badge) stays")
+	}
+}
+
+// gtMain is the page's own content: from the page container on, without the shell around it.
+func gtMain(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.Index(body, `class="pol-page"`)
+	if i < 0 {
+		t.Fatalf("no page container in\n%s", shortDump(body))
+	}
+	return body[i:]
+}
+
+var gtTagRe = regexp.MustCompile(`<[^>]*>`)
+
+// gtText is the visible text of a page part, tags removed and entities left as they are.
+func gtText(s string) string { return gtTagRe.ReplaceAllString(s, " ") }
+
+func gtPreviewForm(how string) url.Values {
+	return url.Values{"csrf": {"tok"}, "family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "how": {how}, "pick": {"12", "11"}}
+}
+
+// Why (#1143, A5-034): the person is about to restart a device, and the one thing they need is what changes on
+// it ("GPIO12: Relay1 → ..."). The Template JSON is the exact command for the few who want to check it; it
+// stands behind a closed fold and never before the changes. On main the command is an open block ("Sends") in
+// the card, so this fails on the closed fold and the summary; the order is part of the contract too.
+func TestGPIOTemplatesPreviewShowsTheChangesBeforeTheCommand(t *testing.T) {
+	e := gtEnv(t, gtFixture())
+	r, body := e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	if r.StatusCode != 200 {
+		t.Fatalf("%d\n%s", r.StatusCode, body)
+	}
+	page := gtMain(t, body)
+	brace, arrow, banner := strings.Index(page, "{"), strings.Index(page, "→"), strings.Index(page, "Restarts the device")
+	if brace < 0 || arrow < 0 || banner < 0 {
+		t.Fatalf("the preview lacks the command (%d), a change line (%d) or the banner (%d)\n%s", brace, arrow, banner, shortDump(page))
+	}
+	if banner >= arrow || arrow >= brace {
+		t.Errorf("order wrong: banner at %d, first change at %d, first { at %d; want banner, changes, command", banner, arrow, brace)
+	}
+	if !strings.Contains(page, `<details class="gt-exact"><summary>Show the exact command</summary>`) || strings.Contains(page, "<details open") {
+		t.Errorf("the command is not behind a closed \"Show the exact command\" fold:\n%s", shortDump(page))
+	}
+	// The four steps are one line, and nothing promises a number of minutes the applier does not keep.
+	for _, gone := range []string{"What happens", "Backup first.", "Verify.", "2 minutes"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the preview still carries %q", gone)
+		}
+	}
+	// The phone order is the document order: no card is lifted to the front by a rank, so the device's own
+	// change is never behind the layout table and the excluded list.
+	if regexp.MustCompile(`class="r\d+ `).MatchString(page) {
+		t.Error("a preview card carries a phone rank class: the changes must come first by document order")
+	}
+	if dev, lay := strings.Index(page, `aria-label="balcony-plug"`), strings.Index(page, `aria-label="Model layout"`); dev < 0 || lay < 0 || dev > lay {
+		t.Errorf("the device card (%d) must come before the model layout card (%d)", dev, lay)
+	}
+}
+
+// Why (#1143, A5-029): "Reference" is a word of this code, not of the person's: they have devices of one model
+// and want the same pin layout on all of them. The tab says Model layout, Same and Different pins and offers
+// "Make 1 device match tv-plug…", for both roles and for a group that has no layout yet.
+func TestGPIOTemplatesTabSaysModelLayoutNotReference(t *testing.T) {
+	f := gtFixture()
+	e := gtEnv(t, f)
+	for _, role := range []string{"admin", "operator"} {
+		_, body := e.do(t, "GET", "/policy/templates", role, nil)
+		text := gtText(gtMain(t, body))
+		if strings.Contains(strings.ToLower(body[strings.Index(body, `id="gt-page"`):]), "reference") {
+			t.Errorf("%s: the tab still says reference", role)
+		}
+		for _, want := range []string{"Devices of the same model should have the same pin layout.", "Model layout", "Same", "Different pins"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: the tab lacks %q", role, want)
+			}
+		}
+		if strings.Contains(text, "Differs") || strings.Contains(text, "Matches") {
+			t.Errorf("%s: the tab still says Differs or Matches", role)
+		}
+		if role == "admin" && !strings.Contains(text, "Make 1 device match tv-plug…") {
+			t.Errorf("admin: no \"Make 1 device match tv-plug…\"\n%s", shortDump(text))
+		}
+	}
+	// the same words where no layout has been chosen yet, and the preview's table
+	f.ov.Groups[0].Reference, f.ov.Groups[0].NeedsReference = nil, true
+	for i := range f.ov.Groups[0].Devices {
+		f.ov.Groups[0].Devices[i].Plan = nil
+	}
+	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	if strings.Contains(strings.ToLower(body[strings.Index(body, `id="gt-page"`):]), "reference") {
+		t.Error("the tab of a group without a layout still says reference")
+	}
+	// The reason a device is left out is the service's sentence ("matches the reference"), not the page's: the
+	// page's own words are checked with a neutral one.
+	f.prev.Excluded[0].Why = "already has it"
+	_, body = e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	if strings.Contains(strings.ToLower(gtMain(t, body)), "reference") {
+		t.Errorf("the preview still says reference:\n%s", shortDump(gtText(gtMain(t, body))))
+	}
+}
+
+// Why (#1143, A5-033): this tab is about templates, and "New rule" in its header sent people looking for a way to
+// add a template to the rules. The rules page keeps it.
+func TestGPIOTemplatesTabHasNoNewRule(t *testing.T) {
+	e := gtEnv(t, gtFixture())
+	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	if strings.Contains(body, "New rule") {
+		t.Error("the GPIO templates tab offers New rule")
+	}
+	if !strings.Contains(body, `aria-label="Policy views"`) {
+		t.Error("the tab row is gone")
+	}
+	_, body = e.do(t, "GET", "/policy", "admin", nil)
+	if !strings.Contains(body, `href="/tf/policy/rules/new">New rule<`) {
+		t.Error("the rules page lost its New rule")
+	}
+}
+
+// Why (#1143, A5-035): "confirm exactly once" (design system). The tick box and the long button were two
+// confirmations; now the Apply button is the consent: its own name and value is what the handler reads. The
+// server still refuses a post without it, so a hand-made form cannot skip the preview.
+func TestGPIOTemplatesPreviewConfirmsOnceWithTheButton(t *testing.T) {
+	f := gtFixture()
+	e := gtEnv(t, f)
+	_, body := e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	page := gtMain(t, body)
+	if strings.Contains(page, `type="checkbox"`) {
+		t.Error("the preview still asks for a tick")
+	}
+	var apply string
+	for _, b := range regexp.MustCompile(`(?s)<button[^>]*>.*?</button>`).FindAllString(page, -1) {
+		if strings.Contains(b, "Apply and restart") {
+			apply = b
+		}
+	}
+	if apply == "" || !strings.Contains(apply, `name="confirm"`) || !strings.Contains(apply, `value="1"`) || !strings.Contains(apply, `type="submit"`) {
+		t.Fatalf("no submit button \"Apply and restart 1 device\" that carries confirm=1: %q", apply)
+	}
+	if !strings.Contains(apply, "Apply and restart 1 device<") && !strings.Contains(apply, "Apply and restart 1 device ") {
+		t.Errorf("the button reads %q", apply)
+	}
+	if strings.Contains(page, "Back up, apply and restart") || strings.Contains(page, "I checked the changes") {
+		t.Error("the long button or the tick text is still there")
+	}
+	// Without the consent nothing is applied: the answer is the preview again, 422, no checkbox, and says what to do.
+	form := gtPreviewForm("chosen")
+	form.Set("digest", "abc123")
+	r, body := e.do(t, "POST", "/policy/templates/apply", "admin", form)
+	if r.StatusCode != 422 || f.gotApply != nil {
+		t.Fatalf("no consent: %d, applied=%v", r.StatusCode, f.gotApply != nil)
+	}
+	if !strings.Contains(body, "Confirm with the button") || strings.Contains(body, `type="checkbox"`) {
+		t.Errorf("the 422 page does not ask for the button or still shows a checkbox:\n%s", shortDump(gtMain(t, body)))
+	}
+	// Any other value is not consent either.
+	form.Set("confirm", "0")
+	if r, _ = e.do(t, "POST", "/policy/templates/apply", "admin", form); r.StatusCode != 422 || f.gotApply != nil {
+		t.Errorf("confirm=0: %d, applied=%v", r.StatusCode, f.gotApply != nil)
+	}
+}
+
+// Why (#1143, A5-035): the banner said the relays "follow their PowerOnState" while the card named the
+// device's own value ("the relays are off (PowerOnState 0)"). One power-on sentence per device: its own when the
+// service could read it, otherwise the general one, never both. That relays can switch while the pins change is
+// what the Apply button consents to, so it is said once, in the banner, whether or not the PowerOnState is known.
+func TestGPIOTemplatesPreviewSaysOnePowerOnSentence(t *testing.T) {
+	general := "After the restart the relays follow their PowerOnState."
+	during := "Relays can switch while the pins change"
+	f := gtFixture()
+	e := gtEnv(t, f)
+	_, body := e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	page := gtMain(t, body)
+	if !strings.Contains(page, "After the restart it follows PowerOnState 1 (on).") || strings.Contains(page, general) {
+		t.Errorf("known PowerOnState: want only the device's own sentence\n%s", shortDump(gtText(page)))
+	}
+	if n := strings.Count(page, "PowerOnState"); n != 1 {
+		t.Errorf("PowerOnState named %d times, want once", n)
+	}
+	if n := strings.Count(page, during); n != 1 {
+		t.Errorf("known PowerOnState: %q appears %d times, want once (the consent covers it)\n%s", during, n, shortDump(gtText(page)))
+	}
+
+	f.prev.Rows[0].Device.PowerOnStateText = ""
+	_, body = e.do(t, "POST", "/policy/templates/preview", "admin", gtPreviewForm("chosen"))
+	page = gtMain(t, body)
+	if n := strings.Count(page, general); n != 1 {
+		t.Errorf("unknown PowerOnState: the general sentence appears %d times, want once\n%s", n, shortDump(gtText(page)))
+	}
+	if n := strings.Count(page, during); n != 1 {
+		t.Errorf("unknown PowerOnState: %q appears %d times, want once\n%s", during, n, shortDump(gtText(page)))
+	}
+	if strings.Contains(page, "PowerOnState 1") {
+		t.Error("an unknown PowerOnState is stated")
+	}
+}
+
+// Why (#1143, A5-029): FLAG and BASE are numbers of the firmware's template format that nobody chooses; as two
+// permanent rows of every pin table they read as the page's main content. They are shown when they are the
+// difference, and then they are the row that explains it.
+func TestGPIOTemplatesPinTableHidesFlagAndBaseUnlessTheyDiffer(t *testing.T) {
+	ref := policy.GPIOTemplate{Name: "x", GPIO: gpio8266(12), Flag: 0, Base: 45}
+	same := gtPinTable("esp8266", "tv-plug", ref, policy.GPIOTemplate{Name: "x", GPIO: gpio8266(11), Flag: 0, Base: 45}, false)
+	for _, r := range same.Rows {
+		if r.Pin == "FLAG" || r.Pin == "BASE" {
+			t.Errorf("row %q shown although it is the same on both", r.Pin)
+		}
+	}
+	if len(same.Rows) == 0 {
+		t.Fatal("no pin rows at all")
+	}
+	diff := gtPinTable("esp8266", "tv-plug", ref, policy.GPIOTemplate{Name: "x", GPIO: gpio8266(12), Flag: 1, Base: 18}, false)
+	got := map[string]gtPinRow{}
+	for _, r := range diff.Rows {
+		got[r.Pin] = r
+	}
+	if f, b := got["FLAG"], got["BASE"]; !f.Bad || f.Ref != "0" || f.Dev != "1" || !b.Bad || b.Ref != "45" || b.Dev != "18" {
+		t.Errorf("FLAG %+v, BASE %+v: want both shown, marked, with both values", f, b)
+	}
+	// The summary counts the entries the table can show: the pins, plus FLAG and BASE only when they are shown,
+	// so "N of M different" matches what a person can count (14 pins here, not 14 + 2 hidden rows; the relay moved, so two pins differ).
+	if want := "Pins · 2 of 14 different"; same.Summary != want {
+		t.Errorf("summary %q, want %q", same.Summary, want)
+	}
+	if want := "Pins · 2 of 16 different"; diff.Summary != want {
+		t.Errorf("summary %q, want %q", diff.Summary, want)
+	}
+}
+
+// Why (#1143, A5-029): the tab lists three kinds of "nothing to compare" (built-in modules, a template only one
+// device uses, a device with no reading to compare) as three cards with three names. They are one section, so a
+// person finds what is left over in one place; the backup button of the devices without a backup stays in it.
+func TestGPIOTemplatesNothingToCompareIsOneSection(t *testing.T) {
+	f := gtFixture()
+	f.ov.BuiltIn = []templates.GroupView{{Key: policy.GroupKey{Family: model.ChipESP8266, Name: "Sonoff Basic", BuiltIn: true}, Devices: []templates.DeviceView{tdev(20, "sonoff-1", policy.GPIOTemplate{}, true)}}}
+	f.ov.Groups = append(f.ov.Groups, templates.GroupView{Key: policy.GroupKey{Family: model.ChipESP8266, Name: "Lonely"}, Devices: []templates.DeviceView{tdev(21, "lonely-plug", policy.GPIOTemplate{Name: "Lonely", GPIO: gpio8266(12)}, true)}})
+	e := gtEnv(t, f)
+	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	if n := strings.Count(body, `aria-label="Nothing to compare"`); n != 1 {
+		t.Fatalf("%d \"Nothing to compare\" sections, want 1", n)
+	}
+	i := strings.Index(body, `aria-label="Nothing to compare"`)
+	sect := body[i : i+strings.Index(body[i:], "</section>")]
+	for _, want := range []string{"attic-plug", "Offline, no backup yet.", "sonoff-1", "Lonely", "lonely-plug", "Back up these 1"} {
+		if !strings.Contains(sect, want) {
+			t.Errorf("the section lacks %q:\n%s", want, shortDump(sect))
+		}
+	}
+	for _, old := range []string{`aria-label="Built-in modules"`, `aria-label="Used by one device"`, `aria-label="Can’t be compared"`, "scard"} {
+		if strings.Contains(body, old) {
+			t.Errorf("the tab still has %q", old)
+		}
+	}
+	if !strings.Contains(gtText(body), "3 with nothing to compare") {
+		t.Errorf("the summary does not count the section's devices:\n%s", shortDump(gtText(gtMain(t, body))))
+	}
+}
+
+// Why (#1143, A5-032): the tick column had no label and the boxes only a "Apply the reference to X" name that
+// said nothing about what ticking does. The column is called Include, each box names its device, and the page
+// draws its cards with the design system's card (ucard) and tick box (ucheck), not its own scard rows.
+func TestGPIOTemplatesTickColumnIsLabelledAndEachBoxNamesItsDevice(t *testing.T) {
+	e := gtEnv(t, gtFixture())
+	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	if !strings.Contains(body, `aria-label="Include balcony-plug"`) || !strings.Contains(body, `class="gt-colhead"`) || !strings.Contains(gtText(body), "Include") {
+		t.Errorf("the Include column or the box names are missing:\n%s", shortDump(gtMain(t, body)))
+	}
+	if !strings.Contains(body, `class="ucheck gt-sel"`) || strings.Contains(body, `class="hit gt-sel"`) {
+		t.Error("the boxes are not the design system's ucheck")
+	}
+	if strings.Contains(body, "scard") || !strings.Contains(body, `class="r1 ucard gt-card"`) {
+		t.Error("the cards are not ui.Card")
+	}
+	// An operator has no boxes and so no column label.
+	_, body = e.do(t, "GET", "/policy/templates", "operator", nil)
+	if strings.Contains(body, `class="gt-colhead"`) {
+		t.Error("an operator sees the Include column")
+	}
+}
+
+// Why (#1143, A5-030): the refresh on load is a status, not a paragraph: the ring beside Read again shows that
+// it is busy, and the words are for a screen reader. When the page refuses the refreshed content because the
+// person changed the selection, the note must be seen: it is hidden only while the status is busy.
+func TestGPIOTemplatesRefreshIsTheRingBesideReadAgain(t *testing.T) {
+	e := gtEnv(t, agedFixture(3*time.Minute, templates.SourceLive))
+	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
+	page := gtMain(t, body)
+	bar := page[strings.Index(page, `class="pol-dev-bar gt-bar"`):]
+	bar = bar[:strings.Index(bar, "</form>")]
+	if !strings.Contains(bar, `aria-busy="true"`) || !strings.Contains(bar, "Read again") || strings.Index(bar, `aria-busy="true"`) > strings.Index(bar, "Read again") {
+		t.Errorf("the busy status is not in the bar before Read again:\n%s", bar)
+	}
+	if strings.Contains(page, "Showing the last readings") || strings.Contains(page, "Devices are grouped by template name") {
+		t.Error("the three intro blocks are back")
+	}
+	if n := strings.Count(page, `class="gt-intro"`); n != 1 {
+		t.Errorf("%d lead lines, want 1", n)
+	}
+	css, err := os.ReadFile("static/app.css")
+	if err != nil || !strings.Contains(string(css), `.gt-refresh[aria-busy="true"] [data-guard-note]`) {
+		t.Errorf("app.css hides the note only while busy? %v", err)
 	}
 }

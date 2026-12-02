@@ -238,7 +238,7 @@ func TestAuditDetailsNameTheirEventAndControlTheirRow(t *testing.T) {
 	}
 }
 
-// Why (#1074): "Use as reference" about twenty times on the templates page: the link list was unusable.
+// Why (#1074): "Use as model layout" about twenty times on the templates page: the link list was unusable.
 func TestUseAsReferenceNamesTheDevice(t *testing.T) {
 	f := gtFixture()
 	f.ov.Groups[0].Reference, f.ov.Groups[0].NeedsReference = nil, true
@@ -248,8 +248,8 @@ func TestUseAsReferenceNamesTheDevice(t *testing.T) {
 	e := gtEnv(t, f)
 	_, body := e.do(t, "GET", "/policy/templates", "admin", nil)
 	for _, name := range []string{"tv-plug", "router-plug", "balcony-plug"} {
-		if !strings.Contains(body, `>Use as reference<span class="sr-only"> `+name+`</span></a>`) {
-			t.Errorf("Use as reference for %s lacks its hidden device name", name)
+		if !strings.Contains(body, `>Use as model layout<span class="sr-only"> `+name+`</span></a>`) {
+			t.Errorf("Use as model layout for %s lacks its hidden device name", name)
 		}
 	}
 }

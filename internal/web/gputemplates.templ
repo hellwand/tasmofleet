@@ -2,23 +2,25 @@ package web
 
 import "github.com/hellwand/tasmofleet/internal/web/ui"
 
-// policyTemplatesPage is GET /policy/templates: the summary bar, the groups as cards in two column
-// stacks, and the folds (Can’t be compared, Built-in modules, Used by one device). Mockup: gpio-templates-mockup/1 and 1b.
+// policyTemplatesPage is GET /policy/templates: one lead line, the summary bar with Read again, the groups as cards in
+// two column stacks and one card for everything that has nothing to compare. The words are the person's (#1143):
+// Model layout, Same, Different pins. Mockup: gpio-templates-mockup/1 and 1b.
 templ policyTemplatesPage(p gtView) {
 	<div class="pol-page" id="gt-page" data-guard-swap>
 		@policyShell(p.Head) {
+			<p class="gt-intro">Devices of the same model should have the same pin layout.</p>
 			<div class="pol-dev-bar gt-bar">
 				<p class="gt-sum" role="status">{ p.Summary }</p>
 				if !p.ReadAt.IsZero() {
 					<span class="gt-read">Read live <time { ui.StampAttrs(p.ReadAt, ui.StampDateTime)... }>{ ui.StampText(p.ReadAt, ui.StampDateTime) }</time></span>
 				}
+				@gtRefresh(p)
 				<form method="post" action={ templ.SafeURL(p.Base + policyTemplatesPath + "/read") } class="pol-inline">
 					<input type="hidden" name="csrf" value={ p.CSRF }/>
 					@ui.Button(ui.Btn{Label: "Read again", Small: true, Type: "submit"})
 				</form>
 			</div>
-			@gtAgeLine(p)
-			<p class="gt-intro">Devices are grouped by template name and chip family. Each group is compared against its most common template, or the one you choose; the choice is not stored.</p>
+			@gtReadFailed(p)
 			if p.Empty {
 				@ui.Empty("No devices yet.", "Add devices to compare their GPIO templates.")
 			} else {
@@ -28,12 +30,8 @@ templ policyTemplatesPage(p gtView) {
 							for _, c := range st {
 								if c.Group >= 0 {
 									@gtGroupCard(p, p.Groups[c.Group], c.Rank)
-								} else if c.Fold == "notjudged" {
-									@gtNotJudged(p, c.Rank)
-								} else if c.Fold == "builtin" {
-									@gtBuiltIn(p, c.Rank)
 								} else {
-									@gtOneDevice(p, c.Rank)
+									@gtNothing(p, c.Rank)
 								}
 							}
 						}
@@ -44,20 +42,26 @@ templ policyTemplatesPage(p gtView) {
 	</div>
 }
 
-// gtAgeLine is the line under the bar (#599): while the page draws cached readings it asks for fresh
-// ones by itself (busy until they are there); afterwards it says which devices could not be read, so
-// the ages on their rows are not taken for current.
-templ gtAgeLine(p gtView) {
+// gtRefresh is the page's own refresh (#599): while the page draws cached readings it asks for fresh ones by
+// itself, and the ring beside Read again says it is busy (the .agebar ring, drawn by the stylesheet). The words
+// are for a screen reader while it is busy; when the page refuses the answer because the selection was changed,
+// the note is the message and is seen.
+templ gtRefresh(p gtView) {
 	if p.RefreshHref != "" {
-		<p class="agebar" role="status" aria-busy="true" hx-post={ p.RefreshHref } hx-trigger="load" hx-target="#gt-page" hx-swap="outerHTML" data-guard-text="The refresh is done but not shown, because you changed the selection; reload the page to see it."><span>Showing the last readings, each with its age. <span data-guard-note>Reading the devices now&#8230;</span></span><noscript><span>This page needs JavaScript to refresh by itself. Use Read again.</span></noscript></p>
-	} else if p.ReadFailed > 0 {
+		<span class="agebar gt-refresh" role="status" aria-busy="true" hx-post={ p.RefreshHref } hx-trigger="load" hx-target="#gt-page" hx-swap="outerHTML" data-guard-text="The refresh is done but not shown, because you changed the selection; reload the page to see it."><span data-guard-note>Reading the devices now&#8230;</span><noscript><span>This page needs JavaScript to refresh by itself. Use Read again.</span></noscript></span>
+	}
+}
+
+// gtReadFailed says which devices could not be read, so the ages on their rows are not taken for current.
+templ gtReadFailed(p gtView) {
+	if p.RefreshHref == "" && p.ReadFailed > 0 {
 		<p class="agebar is-failed" role="alert"><b>{ "Refresh failed for " + plural(p.ReadFailed, "device") + "." }</b> Their last readings are shown with their age.</p>
 	}
 }
 
-templ gtGroupCard(p gtView, g gtGroup, rank string) {
-	<section class={ "scard", rank, "gt-card" } aria-label={ g.Title }>
-		<div class="sch">
+templ gtGroupCard(p gtView, g gtGroup, rank int) {
+	@ui.CardOf(ui.CardData{Class: "gt-card", Rank: rank, Aria: g.Title}) {
+		<div class="gt-head">
 			<div>
 				<h2>{ g.Title } @ui.Badge(ui.ToneNeutral, g.Chip) <span class="gt-n">{ g.Count }</span></h2>
 				<p class="cnote">
@@ -71,36 +75,35 @@ templ gtGroupCard(p gtView, g gtGroup, rank string) {
 				</p>
 			</div>
 			if g.Apply != nil {
-				<div class="cbd">
-					@ui.Button(ui.Btn{Label: "Apply reference to " + itoa(g.Apply.N) + "…", Kind: "primary", Small: true, Type: "submit", Form: g.Apply.FormID})
+				<div class="gt-go">
+					@ui.Button(ui.Btn{Label: "Make " + plural(g.Apply.N, "device") + " match " + g.Apply.Layout + "…", Kind: "primary", Small: true, Type: "submit", Form: g.Apply.FormID})
 				</div>
 			}
 		</div>
-		<div class="sbody sbody-plain">
-			if g.Apply != nil {
-				<form id={ g.Apply.FormID } method="post" action={ templ.SafeURL(p.Base + policyTemplatesPath + "/preview") }>
-					<input type="hidden" name="csrf" value={ p.CSRF }/>
-					for _, f := range g.Apply.Fields {
-						<input type="hidden" name={ f.Key } value={ f.Value }/>
-					}
-				</form>
-			}
-			<ul class="gt-rows">
-				for _, d := range g.Rows {
-					@gtRow(p, g, d)
+		if g.Apply != nil {
+			<form id={ g.Apply.FormID } method="post" action={ templ.SafeURL(p.Base + policyTemplatesPath + "/preview") }>
+				<input type="hidden" name="csrf" value={ p.CSRF }/>
+				for _, f := range g.Apply.Fields {
+					<input type="hidden" name={ f.Key } value={ f.Value }/>
 				}
-			</ul>
-			if g.Fine != "" {
-				<p class="gt-fine">{ g.Fine }</p>
+			</form>
+			<div class="gt-colhead" aria-hidden="true">Include</div>
+		}
+		<ul class="gt-rows">
+			for _, d := range g.Rows {
+				@gtRow(p, g, d)
 			}
-		</div>
-	</section>
+		</ul>
+		if g.Fine != "" {
+			<p class="gt-fine">{ g.Fine }</p>
+		}
+	}
 }
 
 templ gtRow(p gtView, g gtGroup, d gtDevice) {
 	<li class={ "gt-row", templ.KV("is-ref", d.Ref) }>
 		if d.Pick && g.Apply != nil {
-			<label class="hit gt-sel"><input type="checkbox" name="pick" value={ devStr(d.ID) } form={ g.Apply.FormID } checked aria-label={ "Apply the reference to " + d.Name }/></label>
+			<label class="ucheck gt-sel"><input type="checkbox" name="pick" value={ devStr(d.ID) } form={ g.Apply.FormID } checked aria-label={ "Include " + d.Name }/></label>
 		} else {
 			<span class="gt-sel" aria-hidden="true"></span>
 		}
@@ -126,7 +129,7 @@ templ gtRow(p gtView, g gtGroup, d gtDevice) {
 					@ui.Badge(ui.ToneWarn, "Stale")
 				}
 				if d.UseRef != "" {
-					<a class="gt-act" href={ templ.SafeURL(p.Base + d.UseRef) }>Use as reference<span class="sr-only">{ " " + d.Name }</span></a>
+					<a class="gt-act" href={ templ.SafeURL(p.Base + d.UseRef) }>Use as model layout<span class="sr-only">{ " " + d.Name }</span></a>
 				}
 			</div>
 			if len(d.Diff) > 0 {
@@ -141,7 +144,7 @@ templ gtRow(p gtView, g gtGroup, d gtDevice) {
 					<summary>{ d.Pins.Summary }<span class="sr-only">{ " (" + d.Pins.Device + ")" }</span></summary>
 					<table class="gt-ptab">
 						<thead>
-							<tr><th scope="col">Pin</th><th scope="col">Reference</th><th scope="col">{ d.Pins.Device }</th></tr>
+							<tr><th scope="col">Pin</th><th scope="col">Model layout</th><th scope="col">{ d.Pins.Device }</th></tr>
 						</thead>
 						<tbody>
 							for _, r := range d.Pins.Rows {
@@ -159,38 +162,39 @@ templ gtRow(p gtView, g gtGroup, d gtDevice) {
 	</li>
 }
 
-templ gtNotJudged(p gtView, rank string) {
-	<section class={ "scard", rank, "gt-card" } aria-label="Can’t be compared">
-		<div class="sch">
+// gtNothing is the one card for everything the tab cannot compare: devices without a reading to compare, devices
+// on a built-in module, and templates only one device uses.
+templ gtNothing(p gtView, rank int) {
+	@ui.CardOf(ui.CardData{Class: "gt-card", Rank: rank, Aria: "Nothing to compare"}) {
+		<div class="gt-head">
 			<div>
-				<h2>Can’t be compared <span class="gt-n">{ plural(len(p.NotJudged), "device") }</span></h2>
-				<p class="cnote">No live reading and no backup, or nothing to compare against.</p>
+				<h2>Nothing to compare <span class="gt-n">{ plural(p.Nothing, "device") }</span></h2>
+				<p class="cnote">No reading to compare, a built-in module, or a template that only one device uses.</p>
 			</div>
 		</div>
-		<div class="sbody sbody-plain">
-			<ul class="gt-list">
-				for _, d := range p.NotJudged {
-					<li><a href={ templ.SafeURL(p.Base + d.Href) }>{ d.Name }</a><span class="gt-why">{ d.Why }</span></li>
-				}
-			</ul>
-			if p.CanBackup && len(p.BackupIDs) > 0 {
-				<form method="post" action={ templ.SafeURL(p.Base + "/devices/bulk/backup") } class="gt-acts">
-					<input type="hidden" name="csrf" value={ p.CSRF }/>
-					for _, id := range p.BackupIDs {
-						<input type="hidden" name="id" value={ devStr(id) }/>
+		if len(p.NotJudged) > 0 {
+			<div class="gt-sub">
+				<h3 class="sys-subhead">Can’t be compared <span class="gt-n">{ plural(len(p.NotJudged), "device") }</span></h3>
+				<p class="gt-fine">No live reading and no backup, or nothing to compare against.</p>
+				<ul class="gt-list">
+					for _, d := range p.NotJudged {
+						<li><a href={ templ.SafeURL(p.Base + d.Href) }>{ d.Name }</a><span class="gt-why">{ d.Why }</span></li>
 					}
-					@ui.Button(ui.Btn{Label: "Back up these " + itoa(len(p.BackupIDs)), Small: true, Type: "submit"})
-				</form>
-			}
-		</div>
-	</section>
-}
-
-templ gtBuiltIn(p gtView, rank string) {
-	<section class={ "scard", rank, "gt-card" } aria-label="Built-in modules">
-		<details class="gt-fold" open>
-			<summary><span><b>Built-in modules</b> <span class="gt-n">{ plural(len(p.BuiltIn), "device") }</span></span></summary>
-			<div class="gt-fold-in">
+				</ul>
+				if p.CanBackup && len(p.BackupIDs) > 0 {
+					<form method="post" action={ templ.SafeURL(p.Base + "/devices/bulk/backup") } class="gt-acts">
+						<input type="hidden" name="csrf" value={ p.CSRF }/>
+						for _, id := range p.BackupIDs {
+							<input type="hidden" name="id" value={ devStr(id) }/>
+						}
+						@ui.Button(ui.Btn{Label: "Back up these " + itoa(len(p.BackupIDs)), Small: true, Type: "submit"})
+					</form>
+				}
+			</div>
+		}
+		if len(p.BuiltIn) > 0 {
+			<div class="gt-sub">
+				<h3 class="sys-subhead">Built-in modules <span class="gt-n">{ plural(len(p.BuiltIn), "device") }</span></h3>
 				<ul class="gt-list">
 					for _, d := range p.BuiltIn {
 						<li><a href={ templ.SafeURL(p.Base + d.Href) }>{ d.Name }</a><span class="gt-why">{ d.Why }</span></li>
@@ -198,52 +202,49 @@ templ gtBuiltIn(p gtView, rank string) {
 				</ul>
 				<p class="gt-fine">These use a built-in module, not a template; they are listed only. Switching them to a template would also clear their per-pin settings.</p>
 			</div>
-		</details>
-	</section>
-}
-
-templ gtOneDevice(p gtView, rank string) {
-	<section class={ "scard", rank, "gt-card" } aria-label="Used by one device">
-		<details class="gt-fold">
-			<summary><span><b>Used by one device</b> <span class="gt-n">{ plural(len(p.OneDevice), "template") }</span></span></summary>
-			<div class="gt-fold-in">
-				<ul class="gt-list">
-					for _, d := range p.OneDevice {
-						<li><span>{ d.Title }</span> @ui.Badge(ui.ToneNeutral, d.Chip)<a href={ templ.SafeURL(p.Base + d.Href) }>{ d.Name }</a></li>
-					}
-				</ul>
-			</div>
-		</details>
-	</section>
+		}
+		if len(p.OneDevice) > 0 {
+			<details class="gt-fold">
+				<summary><span><b>Used by one device</b> <span class="gt-n">{ plural(len(p.OneDevice), "template") }</span></span></summary>
+				<div class="gt-fold-in">
+					<ul class="gt-list">
+						for _, d := range p.OneDevice {
+							<li><span>{ d.Title }</span> @ui.Badge(ui.ToneNeutral, d.Chip)<a href={ templ.SafeURL(p.Base + d.Href) }>{ d.Name }</a></li>
+						}
+					</ul>
+				</div>
+			</details>
+		}
+	}
 }
 
 // gpioPreviewPage is POST /policy/templates/preview: what will be sent to each device, nothing sent
-// yet. Mockup: gpio-templates-mockup/2.
+// yet. In the order a person decides in (#1143): that the devices restart, what changes on each, then the one
+// confirmation; the exact command is behind a fold on each device. Mockup: gpio-templates-mockup/2.
 templ gpioPreviewPage(p gtPreview) {
 	<div class="pol-page">
-		@ui.PageHeader(p.Title, "Nothing has been changed on any device yet. These are the exact commands; each device is backed up first and restarts once.") {
+		@ui.PageHeader(p.Title, "Nothing has been changed on any device yet.") {
 		}
 		if p.Stale {
 			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: "The devices changed since you looked: this is the new plan. Check it and confirm again.", Alert: true})
 		}
-		if p.NeedTick {
-			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: "Tick the box to confirm that these devices may restart.", Alert: true})
+		if p.NeedConsent {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: "Confirm with the button below that these devices may restart.", Alert: true})
 		}
 		if p.N == 0 {
-			@ui.Empty("Nothing to apply.", "No selected device can be sent the template: they already match, or cannot take it.")
+			@ui.Empty("Nothing to apply.", "No selected device can be sent the model layout: they already match, or cannot take it.")
 			<div class="pol-fix-foot">@ui.Button(ui.Btn{Label: "Back to GPIO templates", Href: p.Base + p.Cancel})</div>
 			@gtExcluded(p)
 		} else {
-			@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Title: p.Count + " " + restartVerb(p.N) + ".", Text: p.Restart})
+			@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Title: restartTitle(p.N), Text: p.Steps})
 			@ui.CardStacks(3) {
 				@ui.CardStack(2) {
-					for i, r := range p.Rows {
-						@gtPrevCard(p, r, "r" + itoa(i+2))
+					for _, r := range p.Rows {
+						@gtPrevCard(p, r)
 					}
 				}
 				@ui.CardStack(1) {
-					@gtWhatHappens(p)
-					@gtReferenceCard(p)
+					@gtLayoutCard(p)
 					@gtExcluded(p)
 				}
 			}
@@ -253,104 +254,77 @@ templ gpioPreviewPage(p gtPreview) {
 				for _, f := range p.Fields {
 					<input type="hidden" name={ f.Key } value={ f.Value }/>
 				}
-				<label class="gt-confirm"><input type="checkbox" name="confirm" value="1" required/> I checked the changes; { p.Count } may restart now.</label>
 				@ui.Button(ui.Btn{Label: "Cancel", Href: p.Base + p.Cancel})
-				@ui.Button(ui.Btn{Label: "Back up, apply and restart " + p.Count, Kind: "primary", Type: "submit"})
+				@ui.Button(ui.Btn{Label: "Apply and restart " + p.Count, Kind: "primary", Type: "submit", Name: "confirm", Value: "1"})
 			</form>
 		}
 	</div>
 }
 
-templ gtPrevCard(p gtPreview, r gtPrevRow, rank string) {
-	<section class={ "scard", rank, "gt-card" } aria-label={ r.Name }>
-		<div class="sch">
+templ gtPrevCard(p gtPreview, r gtPrevRow) {
+	@ui.CardOf(ui.CardData{Class: "gt-card", Aria: r.Name}) {
+		<div class="gt-head">
 			<div>
 				<h2><a href={ templ.SafeURL(p.Base + r.Href) }>{ r.Name }</a></h2>
 				<p class="cnote">{ r.Meta } <time { ui.StampAttrs(r.ReadAt, ui.StampDateTime)... }>{ ui.StampText(r.ReadAt, ui.StampDateTime) }</time></p>
 			</div>
 		</div>
-		<div class="sbody sbody-plain">
-			<div>
-				<h3 class="sys-subhead">Changes</h3>
-				<ul class="gt-diff">
-					for _, l := range r.Diff {
-						<li><span class="gt-pin">{ l.Pin }</span> <span class="mono">{ l.Have }</span> → <span class="mono gt-want">{ l.Want }</span></li>
-					}
-				</ul>
-			</div>
-			<div>
-				<h3 class="sys-subhead">Sends</h3>
-				<pre class="gt-cmd">{ r.Cmd }</pre>
-				<p class="gt-fine"><span class="mono">Module 0</span> is not sent: the device already runs its template.</p>
-			</div>
-			if r.Warning != "" {
-				<p class="gt-restart">{ r.Warning }</p>
-			}
-			<p class="gt-restart"><b>Restarts once.</b> Relays can switch while the pins change. { r.Restart }</p>
+		<div>
+			<h3 class="sys-subhead">Changes</h3>
+			<ul class="gt-diff">
+				for _, l := range r.Diff {
+					<li><span class="gt-pin">{ l.Pin }:</span> <span class="mono">{ l.Have }</span> → <span class="mono gt-want">{ l.Want }</span></li>
+				}
+			</ul>
 		</div>
-	</section>
+		if r.Warning != "" {
+			<p class="gt-restart">{ r.Warning }</p>
+		}
+		<p class="gt-restart">{ r.PowerOn }</p>
+		<details class="gt-exact">
+			<summary>Show the exact command</summary>
+			<pre class="gt-cmd">{ r.Cmd }</pre>
+			<p class="gt-fine"><span class="mono">Module 0</span> is not sent: the device already runs its template.</p>
+		</details>
+	}
 }
 
-templ gtWhatHappens(p gtPreview) {
-	<section class="scard r1 gt-card" aria-label="What happens">
-		<div class="sch">
+templ gtLayoutCard(p gtPreview) {
+	@ui.CardOf(ui.CardData{Class: "gt-card", Aria: "Model layout"}) {
+		<div class="gt-head">
 			<div>
-				<h2>What happens</h2>
-				<p class="cnote">One device at a time, in this order.</p>
-			</div>
-		</div>
-		<div class="sbody sbody-plain">
-			<ol class="gt-steps">
-				<li><b>Backup first.</b> { p.Backup }</li>
-				<li><b>Read again.</b> Module and Template are read live; if they changed since this preview, the device is left alone.</li>
-				<li><b>Send and restart.</b> The command is sent; the device restarts once to use the new pins.</li>
-				<li><b>Verify.</b> Up to 2 minutes for the device to come back with exactly the reference template.</li>
-			</ol>
-			<p class="gt-restart"><b>If a device fails, the rest are not started.</b> Its backup stays on the device's Backups tab for a restore.</p>
-		</div>
-	</section>
-}
-
-templ gtReferenceCard(p gtPreview) {
-	<section class="scard gt-card" aria-label="Reference">
-		<div class="sch">
-			<div>
-				<h2>Reference</h2>
+				<h2>Model layout</h2>
 				<p class="cnote">{ p.RefHow }: <a href={ templ.SafeURL(p.Base + p.RefHref) }>{ p.Ref }</a>, read live <time { ui.StampAttrs(p.RefAt, ui.StampDateTime)... }>{ ui.StampText(p.RefAt, ui.StampDateTime) }</time></p>
 			</div>
 		</div>
-		<div class="sbody sbody-plain">
-			<table class="gt-ptab gt-ptab-2">
-				<thead>
-					<tr><th scope="col">Pin</th><th scope="col">Function</th></tr>
-				</thead>
-				<tbody>
-					for _, r := range p.RefPins {
-						<tr><th scope="row">{ r.Pin }</th><td>{ r.Ref }</td></tr>
-					}
-				</tbody>
-			</table>
-			<p class="gt-fine">{ p.RefFine }NAME stays “{ p.RefName }”.</p>
-		</div>
-	</section>
+		<table class="gt-ptab gt-ptab-2">
+			<thead>
+				<tr><th scope="col">Pin</th><th scope="col">Function</th></tr>
+			</thead>
+			<tbody>
+				for _, r := range p.RefPins {
+					<tr><th scope="row">{ r.Pin }</th><td>{ r.Ref }</td></tr>
+				}
+			</tbody>
+		</table>
+		<p class="gt-fine">{ p.RefFine }The template name stays “{ p.RefName }”.</p>
+	}
 }
 
 templ gtExcluded(p gtPreview) {
 	if len(p.Excluded) > 0 {
-		<section class="scard gt-card" aria-label="Not included">
-			<div class="sch">
+		@ui.CardOf(ui.CardData{Class: "gt-card", Aria: "Not included"}) {
+			<div class="gt-head">
 				<div>
 					<h2>Not included <span class="gt-n">{ plural(len(p.Excluded), "device") }</span></h2>
 				</div>
 			</div>
-			<div class="sbody sbody-plain">
-				<ul class="gt-list">
-					for _, e := range p.Excluded {
-						<li><a href={ templ.SafeURL(p.Base + e.Href) }>{ e.Name }</a><span class="gt-why">{ e.Why }</span></li>
-					}
-				</ul>
-			</div>
-		</section>
+			<ul class="gt-list">
+				for _, e := range p.Excluded {
+					<li><a href={ templ.SafeURL(p.Base + e.Href) }>{ e.Name }</a><span class="gt-why">{ e.Why }</span></li>
+				}
+			</ul>
+		}
 	}
 }
 
@@ -371,9 +345,10 @@ templ gpioStartedPage(base string, s fixStarted) {
 	</div>
 }
 
-func restartVerb(n int) string {
+// restartTitle is the banner's title: the one thing the person must know before they confirm.
+func restartTitle(n int) string {
 	if n == 1 {
-		return "restarts"
+		return "Restarts the device."
 	}
-	return "restart"
+	return "Restarts " + plural(n, "device") + "."
 }

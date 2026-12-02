@@ -312,12 +312,12 @@ export function tablePages(ctx: TableContext): TablePage[] {
       name: "policy templates: preview",
       stack: "templates",
       path: () => "/policy/templates",
-      sites: [site("gputemplates.templ", "gtReferenceCard")],
+      sites: [site("gputemplates.templ", "gtLayoutCard")],
       prepare: async (page) => {
         await page.getByRole("button", { name: "Read again" }).click();
         const card = page.locator(".gt-card", { hasText: "tpl-nous-dev" });
         await expect(card).toBeVisible({ timeout: 60_000 });
-        await card.getByRole("button", { name: /^Apply reference to \d/ }).click();
+        await card.getByRole("button", { name: /^Make \d+ devices? match/ }).click();
         await expect(page.getByRole("heading", { level: 1 })).toContainText("template to");
       },
     },

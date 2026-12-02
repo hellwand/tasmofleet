@@ -15934,17 +15934,71 @@ details.devcard > summary {
   color: var(--color-text-2);
 }
 .gt-intro {
-  margin: 0 0 var(--sp-16);
-  font-size: var(--fs-meta);
+  margin: 0 0 var(--sp-12);
+  font-size: var(--fs-ui);
   color: var(--color-text-2);
 }
+/* The page's own refresh (#599) is the ring beside Read again: the .agebar ring above, without the line's margin and
+   width. Its words are for a screen reader while it is busy; when the page refuses the answer (the selection was
+   changed) the note is the message and shows like any text. */
+.gt-bar .gt-refresh {
+  margin: 0;
+  max-width: none;
+}
+.gt-refresh[aria-busy="true"] [data-guard-note] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 
-/* group card */
-.gt-card .sch h2 {
+/* the card head of the page: title and note, the page's one button on the right (ui.CardOf holds the card) */
+.gt-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-10);
+}
+.gt-head h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-6);
+  margin: 0;
+  font: 600 var(--fs-h2) var(--font-sans);
+  letter-spacing: normal;
+}
+.gt-go {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-6);
+  min-width: 0;
+  max-width: 100%;
+}
+/* the label names the model layout's device, which can be long: the button wraps instead of pushing the card wide */
+.gt-go .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--ctl-sm);
+  padding-block: var(--sp-4);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+/* the parts of the "Nothing to compare" card are told apart by a little more air than the card's gap */
+.gt-sub + .gt-sub,
+.gt-sub + .gt-fold {
+  margin-top: var(--sp-8);
+}
+/* the label of the tick column: it sits above the boxes */
+.gt-colhead {
+  margin: 0 0 calc(-1 * var(--sp-6));
+  font-size: var(--fs-small);
+  color: var(--color-text-2);
 }
 .gt-n {
   font-weight: 400;
@@ -15985,8 +16039,8 @@ details.devcard > summary {
   border-top: 0;
 }
 .gt-sel {
-  display: flex;
   align-items: flex-start;
+  min-height: 0;
   padding-top: var(--sp-2);
 }
 .gt-main {
@@ -16051,6 +16105,14 @@ details.devcard > summary {
   cursor: pointer;
   font-size: var(--fs-meta);
   color: var(--color-text-2);
+}
+/* a fold summary is a row target of --ctl-lg (44px on phones), as details.fold's is;
+   it stays display: list-item, because display: flex removes the native disclosure triangle */
+.gt-pins > summary,
+.gt-exact > summary {
+  box-sizing: border-box;
+  min-height: var(--ctl-lg);
+  padding-block: calc((var(--ctl-lg) - 1lh) / 2);
 }
 .gt-ptab {
   width: 100%;
@@ -16144,6 +16206,12 @@ details.devcard > summary {
 .gt-card .sys-subhead {
   margin: 0 0 var(--sp-4);
 }
+/* the exact command of a device: a closed fold, for the few who want to check it */
+.gt-exact > summary {
+  cursor: pointer;
+  font-size: var(--fs-meta);
+  color: var(--color-text-2);
+}
 .gt-restart {
   margin: 0;
   padding: var(--sp-8) var(--sp-10);
@@ -16152,27 +16220,12 @@ details.devcard > summary {
   color: var(--color-warn-fg);
   font-size: var(--fs-meta);
 }
-.gt-steps {
-  margin: 0;
-  padding-left: var(--sp-20);
-  font-size: var(--fs-ui);
-}
-.gt-steps li + li {
-  margin-top: var(--sp-6);
-}
 .gt-ptab-2 {
   margin-top: 0;
 }
 .gt-foot-form {
   flex-wrap: wrap;
   align-items: center;
-}
-.gt-confirm {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  margin-right: auto;
-  font-size: var(--fs-ui);
 }
 .pol-page > .banner {
   margin-bottom: var(--sp-16);

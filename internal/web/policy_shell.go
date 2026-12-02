@@ -27,7 +27,9 @@ type policyHead struct {
 	// and has neither; the tab row is drawn either way.
 	Show bool
 	// EmptyNew: the page's own empty card draws the primary New rule, so the header leaves its one out (#1137).
-	EmptyNew    bool
+	EmptyNew bool
+	// NoNew: the header has no New rule because the tab is not about rules (the GPIO templates, #1143).
+	NoNew       bool
 	HasVersions bool
 	// Counts: the summary line with the fleet counts and the live check is drawn. Only the pages that are
 	// about the rules' results (Rules, Deviating devices) set it; History and the GPIO templates have

@@ -7,7 +7,7 @@ import { App, Devenv, startApp, startDevenv, writeTasmoAdminDir } from "../suppo
 
 // Why (#1074): the Devices list had 60 power switches that a screen reader announced as "Toggle relay 1,
 // currently ON": a person who walks the Power column cannot tell the rows apart. The same held for "Details"
-// on every audit row, "Add" and "Ignore" on every proposal, "Use as reference" on every template, and "Actions"
+// on every audit row, "Add" and "Ignore" on every proposal, "Use as model layout" on every template, and "Actions"
 // on every row menu. A control that is repeated per row must carry its row in its accessible name.
 //
 // The check reads the accessibility tree Chrome builds (CDP Accessibility.getFullAXTree, through Playwright's own
@@ -159,15 +159,15 @@ test("Audit: every Details button says which event it opens", async ({ page }) =
   expect((await items(page)).filter((i) => i.name.startsWith("Details of")).some((i) => i.expanded === true), "an open disclosure reports expanded").toBe(true);
 });
 
-test("Policy templates: every Use as reference names its device", async ({ page }) => {
+test("Policy templates: every Use as model layout names its device", async ({ page }) => {
   await page.setExtraHTTPHeaders(admin);
   await page.goto(app.url + "/policy/templates");
   await page.getByRole("button", { name: "Read again" }).click();
   const tie = page.locator(".gt-card", { hasText: "tpl-tie-1" });
-  await expect(tie.getByText("Choose a reference.")).toBeVisible({ timeout: 60_000 });
+  await expect(tie.getByText("Choose a model layout.")).toBeVisible({ timeout: 60_000 });
   const list = await items(page);
-  const refs = list.filter((i) => i.name.startsWith("Use as reference"));
+  const refs = list.filter((i) => i.name.startsWith("Use as model layout"));
   expect(refs.length, "the tied group offers one link per device").toBeGreaterThanOrEqual(4);
-  for (const r of refs) expect(r.name).toMatch(/^Use as reference \S+/);
+  for (const r of refs) expect(r.name).toMatch(/^Use as model layout \S+/);
   expect(duplicates(list)).toEqual([]);
 });

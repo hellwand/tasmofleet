@@ -24,7 +24,8 @@ import (
 
 // The GPIO templates tab of the Policy page (/policy/templates, #327): devices grouped by template
 // NAME and chip family, each group compared with its most common template or the one the person
-// chose (?ref=<deviceID>, not stored), and the preview and apply pages behind "Apply reference to N…".
+// chose (?ref=<deviceID>, not stored), and the preview and apply pages behind "Make N devices match <name>…".
+// The page's words are the person's, not the code's (#1143): the "reference" of the code is the model layout.
 // Operators read; admins apply. All decisions are the service's (internal/templates, internal/policy);
 // this file only turns them into pages.
 
@@ -74,17 +75,17 @@ type gtDevice struct {
 	Age        *readAge
 	ReadFailed bool // the newest attempt to read the device failed: Age is older than it should be
 	Diff       []gtDiffLine
-	WantWord   string // "reference" or "variant A"
+	WantWord   string // "model layout" or "variant A"
 	Why        string
-	Ref        bool   // the group's reference: its first row, in its own colour (#547)
-	Pick       bool   // a tick box: the reference can be applied
-	UseRef     string // href of "Use as reference" ("" = none)
+	Ref        bool   // the group's model layout: its first row, in its own colour (#547)
+	Pick       bool   // a tick box: the model layout can be applied
+	UseRef     string // href of "Use as model layout" ("" = none)
 	Pins       *gtPins
 }
 
 type gtNote struct {
 	Text   string // the plain note
-	Choose string // bold lead-in of "Choose a reference."
+	Choose string // bold lead-in of "Choose a model layout."
 	Back   string // href of "Back to most common"
 	Tail   string // text after the back link
 }
@@ -94,7 +95,6 @@ type gtGroup struct {
 	Note               gtNote
 	Rows               []gtDevice
 	Apply              *gtApply
-	Rank               string
 	Fine               string // a line under the rows
 }
 
@@ -102,6 +102,7 @@ type gtApply struct {
 	FormID string
 	Fields []ui.KVRow // the hidden fields of the group's form
 	N      int
+	Layout string // the device whose layout the others are made to match: "Make 2 devices match <Layout>…"
 }
 
 type gtListItem struct {
@@ -110,13 +111,16 @@ type gtListItem struct {
 }
 
 type gtView struct {
-	Head        policyHead
-	Base, CSRF  string
-	Admin       bool
-	Summary     string
-	ReadAt      time.Time
-	Groups      []gtGroup
-	NotJudged   []gtListItem
+	Head       policyHead
+	Base, CSRF string
+	Admin      bool
+	Summary    string
+	ReadAt     time.Time
+	Groups     []gtGroup
+	NotJudged  []gtListItem
+	// Nothing is how many devices the "Nothing to compare" section holds: the ones that cannot be compared, the
+	// ones on a built-in module and the ones whose template nobody else uses.
+	Nothing     int
 	CanBackup   bool
 	BackupIDs   []model.DeviceID
 	BuiltIn     []gtListItem
@@ -134,14 +138,14 @@ type gtView struct {
 	ReadFailed int
 }
 
-// gtCardRef places one card in a stack: the group index, or one of the three folds.
+// gtCardRef places one card in a stack: the group index, or -1 for the "Nothing to compare" card (Fold "nothing").
 type gtCardRef struct {
-	Group int // index into Groups, -1 for a fold
+	Group int // index into Groups, -1 for the fold
 	Fold  string
-	Rank  string // phone place: the cards in reading order
+	Rank  int // phone place (ui.StackRank): the cards in reading order
 }
 
-// gtRefs reads ?ref=<deviceID> (repeatable). The group of a device comes from the cached overview, so
+// gtRefs reads ?ref=<deviceID> (repeatable; "ref" is the query name of the model layout). The group of a device comes from the cached overview, so
 // a forged id of a device that is no live member of any group is dropped by the service's planning.
 func (h *handler) gtRefs(r *http.Request, base templates.Overview) (templates.Refs, []model.DeviceID) {
 	refs := templates.Refs{}
@@ -204,6 +208,7 @@ func (h *handler) gtRender(w http.ResponseWriter, r *http.Request, refresh bool)
 	p.Head.HasVersions = len(st.History) > 0
 	p.Head.Show = len(st.Specs) > 0 || p.Head.HasVersions
 	p.Head.Tabs = h.policyTabs(v.Base, "templates", len(st.Specs), p.Head.Fleet.Deviating, p.Differ)
+	p.Head.NoNew = true // New rule adds a rule; this tab is about templates (#1143)
 	p.CanBackup = v.IsAdmin && h.d.BackupBatch != nil
 	if r.Header.Get("HX-Request") == "true" { // the page's own refresh: just the page, no flash
 		h.component(w, r, http.StatusOK, policyTemplatesPage(p))
@@ -226,7 +231,7 @@ func groupTitle(k policy.GroupKey) string { return k.Name }
 func (h *handler) gtBuild(ov, base templates.Overview, chosen []model.DeviceID, admin bool, q url.Values) gtView {
 	p := gtView{ReadAt: ov.ReadAt, Throttled: ov.Throttled}
 	var rank int
-	groupsShown, notJudged := 0, len(ov.NotJudged)
+	groupsShown := 0
 	cannot, needRef := 0, 0
 	baseNeeds := map[policy.GroupKey]bool{}
 	for _, g := range base.Groups {
@@ -266,20 +271,20 @@ func (h *handler) gtBuild(ov, base templates.Overview, chosen []model.DeviceID, 
 		}
 	}
 	p.GroupsCount = groupsShown
-	p.Summary = plural(groupsShown, "group") + " · " + plural(p.Differ, "device") + " differ"
-	if p.Differ == 1 {
-		p.Summary = plural(groupsShown, "group") + " · 1 device differs"
-	}
+	p.Nothing = len(p.NotJudged) + len(p.BuiltIn) + len(p.OneDevice)
+	p.Summary = plural(groupsShown, "group") + " · " + plural(p.Differ, "device") + " with different pins"
 	if needRef > 0 {
-		p.Summary += " · " + plural(needRef, "group") + " need a reference"
+		p.Summary += " · " + plural(needRef, "group") + " need a model layout"
 		if needRef == 1 {
-			p.Summary = strings.Replace(p.Summary, "1 group need a reference", "1 group needs a reference", 1)
+			p.Summary = strings.Replace(p.Summary, "1 group need a model layout", "1 group needs a model layout", 1)
 		}
 	}
 	if cannot > 0 {
 		p.Summary += " · " + strconv.Itoa(cannot) + " cannot be changed here"
 	}
-	p.Summary += " · " + strconv.Itoa(notJudged) + " can’t be compared"
+	if p.Nothing > 0 {
+		p.Summary += " · " + strconv.Itoa(p.Nothing) + " with nothing to compare"
+	}
 	p.Empty = len(p.Groups)+len(p.NotJudged)+len(p.BuiltIn)+len(p.OneDevice) == 0
 	p.Stacks = gtStacks(p)
 	return p
@@ -296,52 +301,33 @@ func builtInText(module string, r policy.TemplateDevice) string {
 }
 
 // gtStacks deals the cards into the two column stacks (balanced by an estimate of their height) in
-// reading order; the folds come after the groups. The estimate counts devices only: a verdict, a diff
-// or an opened pin table changes a card's height but never the column it sits in (#549).
+// reading order; the "Nothing to compare" card comes after the groups. The estimate counts devices only: a
+// verdict, a diff or an opened pin table changes a card's height but never the column it sits in (#549).
 func gtStacks(p gtView) [][]gtCardRef {
-	cards := make([]gtCardRef, 0, len(p.Groups)+3)
+	cards := make([]gtCardRef, 0, len(p.Groups)+1)
 	for i := range p.Groups {
 		cards = append(cards, gtCardRef{Group: i})
 	}
-	if len(p.NotJudged) > 0 {
-		cards = append(cards, gtCardRef{Group: -1, Fold: "notjudged"})
-	}
-	if len(p.BuiltIn) > 0 {
-		cards = append(cards, gtCardRef{Group: -1, Fold: "builtin"})
-	}
-	if len(p.OneDevice) > 0 {
-		cards = append(cards, gtCardRef{Group: -1, Fold: "one"})
+	if p.Nothing > 0 {
+		cards = append(cards, gtCardRef{Group: -1, Fold: "nothing"})
 	}
 	// size is the card's height in lines of text, close enough to put the next card under the shorter stack.
 	size := func(c gtCardRef) int {
-		switch {
-		case c.Group >= 0:
+		if c.Group >= 0 {
 			return 4 + 2*len(p.Groups[c.Group].Rows)
-		case c.Fold == "notjudged":
-			return 6 + 2*len(p.NotJudged)
-		case c.Fold == "builtin":
-			return 6 + len(p.BuiltIn)
 		}
-		return 3
+		return 6 + 2*len(p.NotJudged) + len(p.BuiltIn) + 2
 	}
 	stacks := make([][]gtCardRef, 2)
 	var h [2]int
-	for _, c := range cards {
-		i := 0
-		if h[1] < h[0] {
-			i = 1
-		}
-		stacks[i] = append(stacks[i], c)
-		h[i] += size(c)
-	}
 	for i, c := range cards {
-		for _, st := range stacks {
-			for j := range st {
-				if st[j] == (gtCardRef{Group: c.Group, Fold: c.Fold}) {
-					st[j].Rank = ui.StackRank(i + 1)
-				}
-			}
+		c.Rank = i + 1
+		k := 0
+		if h[1] < h[0] {
+			k = 1
 		}
+		stacks[k] = append(stacks[k], c)
+		h[k] += size(c)
 	}
 	if len(stacks[1]) == 0 {
 		return stacks[:1]
@@ -357,8 +343,7 @@ func variantLetter(i int) string {
 // gtGroupOf builds one group card. differ counts the devices that differ and can be changed, cannot
 // those that differ but are refused.
 func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, rank int, q url.Values) (gg gtGroup, differ, cannot int) {
-	gg = gtGroup{Title: groupTitle(g.Key), Chip: chipLabel(g.Key.Family), Count: plural(len(g.Devices), "device"), Rank: ui.StackRank(rank)}
-	gg.Count = strconv.Itoa(len(g.Devices)) + " devices"
+	gg = gtGroup{Title: groupTitle(g.Key), Chip: chipLabel(g.Key.Family), Count: strconv.Itoa(len(g.Devices)) + " devices"}
 	fam := string(g.Key.Family)
 
 	var refID model.DeviceID
@@ -393,7 +378,7 @@ func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, ran
 			}
 		}
 		gg.Note = noteChoose(order, counts)
-		gg.Fine = "Differences are shown against variant A until you choose. Nothing can be applied without a reference."
+		gg.Fine = "Differences are shown against variant A until you choose. Nothing can be applied without a model layout."
 	} else {
 		gg.Note = gtNoteOf(g, baseNeedsRef, q, h)
 	}
@@ -402,7 +387,7 @@ func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, ran
 	variantShown := map[int]bool{} // the diff of a variant is listed once, under its first device
 	canApply := admin && g.Reference != nil
 	for _, d := range g.Devices {
-		row := gtDevice{ID: d.ID, Name: d.Name, Href: h.devHrefOf(d.ID), Meta: "live", WantWord: "reference", At: time.Time{}, ReadFailed: d.ReadFailed}
+		row := gtDevice{ID: d.ID, Name: d.Name, Href: h.devHrefOf(d.ID), Meta: "live", WantWord: "model layout", At: time.Time{}, ReadFailed: d.ReadFailed}
 		switch d.Source {
 		case templates.SourceBackup:
 			row.Meta, row.At = "from backup", d.ReadAt
@@ -424,7 +409,7 @@ func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, ran
 		}
 		switch {
 		case g.Reference != nil && d.ID == refID: // chosen or the most common layout: the yardstick of the group
-			row.Chip, row.Tone, row.Ref = "Reference", ui.ToneAccent, true
+			row.Chip, row.Tone, row.Ref = "Model layout", ui.ToneAccent, true
 		case d.Plan == nil && g.Reference != nil:
 			row.Chip, row.Tone = "Can’t be compared", ui.ToneNeutral
 			row.Why = d.NotJudgedReason
@@ -437,9 +422,9 @@ func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, ran
 			row.Diff = gtDiffLines(d.Plan.Diff)
 			cannot++
 		case d.Plan != nil && d.Plan.Matches:
-			row.Chip, row.Tone = "Matches", ui.ToneOK
+			row.Chip, row.Tone = "Same", ui.ToneOK
 		case d.Plan != nil:
-			row.Chip, row.Tone = "Differs", ui.ToneWarn
+			row.Chip, row.Tone = "Different pins", ui.ToneWarn
 			row.Diff = gtDiffLines(d.Plan.Diff)
 			differ++
 			row.Pick = canApply
@@ -482,7 +467,7 @@ func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, ran
 		}
 	}
 	if canApply && differ > 0 {
-		gg.Apply = &gtApply{FormID: "gt-f-" + strconv.Itoa(rank), N: differ, Fields: gtGroupFields(g.Key, refID, g.Reference.How)}
+		gg.Apply = &gtApply{FormID: "gt-f-" + strconv.Itoa(rank), N: differ, Fields: gtGroupFields(g.Key, refID, g.Reference.How), Layout: deviceName(g, refID)}
 		// The devices without a tick box go along, so the preview can say why each one is not included.
 		for _, row := range gg.Rows {
 			if !row.Pick {
@@ -493,6 +478,16 @@ func (h *handler) gtGroupOf(g templates.GroupView, baseNeedsRef, admin bool, ran
 	return gg, differ, cannot
 }
 
+// deviceName is the name of a device of the group ("" when it is not a member).
+func deviceName(g templates.GroupView, id model.DeviceID) string {
+	for _, d := range g.Devices {
+		if d.ID == id {
+			return d.Name
+		}
+	}
+	return ""
+}
+
 func gtGroupFields(k policy.GroupKey, ref model.DeviceID, how policy.RefHow) []ui.KVRow {
 	return []ui.KVRow{{Key: "family", Value: string(k.Family)}, {Key: "name", Value: k.Name},
 		{Key: "ref", Value: devStr(ref)}, {Key: "how", Value: string(how)}}
@@ -501,7 +496,7 @@ func gtGroupFields(k policy.GroupKey, ref model.DeviceID, how policy.RefHow) []u
 func noteChoose(order []string, counts map[string]int) gtNote {
 	switch {
 	case len(order) == 0:
-		return gtNote{Choose: "Choose a reference.", Text: " Fewer than two devices were read live, so none is picked for you."}
+		return gtNote{Choose: "Choose a model layout.", Text: " Fewer than two devices were read live, so none is picked for you."}
 	case len(order) >= 2 && counts[order[0]] == counts[order[1]]:
 		var tied []string
 		for i, fp := range order {
@@ -509,28 +504,22 @@ func noteChoose(order []string, counts map[string]int) gtNote {
 				tied = append(tied, variantLetter(i))
 			}
 		}
-		return gtNote{Choose: "Choose a reference.", Text: " Variants " + strings.Join(tied[:len(tied)-1], ", ") + " and " + tied[len(tied)-1] +
+		return gtNote{Choose: "Choose a model layout.", Text: " Variants " + strings.Join(tied[:len(tied)-1], ", ") + " and " + tied[len(tied)-1] +
 			" are used by " + strconv.Itoa(counts[order[0]]) + " devices each, so none is picked for you."}
 	}
-	return gtNote{Choose: "Choose a reference.", Text: " No layout is used by most devices."}
+	return gtNote{Choose: "Choose a model layout.", Text: " No layout is used by most devices."}
 }
 
 func gtNoteOf(g templates.GroupView, baseNeedsRef bool, q url.Values, h *handler) gtNote {
 	ref := g.Reference
 	if ref.How == policy.RefChosen {
-		refName := ""
-		for _, d := range g.Devices {
-			if d.ID == ref.Device.ID {
-				refName = d.Name
-			}
-		}
-		n := gtNote{Text: "Reference: chosen, " + refName + " · ", Back: gtBackHref(q, g, ref.Device.ID)}
+		n := gtNote{Text: "Model layout: chosen, " + deviceName(g, ref.Device.ID) + " · ", Back: gtBackHref(q, g, ref.Device.ID)}
 		if baseNeedsRef {
 			n.Tail = " (none: a tie)"
 		}
 		return n
 	}
-	t := "Reference: most common, " + strconv.Itoa(ref.Count) + " of " + strconv.Itoa(ref.Of) + " read live"
+	t := "Model layout: most common, " + strconv.Itoa(ref.Count) + " of " + strconv.Itoa(ref.Of) + " read live"
 	if ref.Count == ref.Of {
 		t += " · all match"
 	}
@@ -579,12 +568,13 @@ func gtBackHref(q url.Values, g templates.GroupView, _ model.DeviceID) string {
 	return gtRefQuery(q, g, 0)
 }
 
-// gtPinTable lists the entries of the reference and the device side by side. Pins that are None on
-// both are left out (counted in the fine print); the rows that differ are marked.
+// gtPinTable lists the entries of the model layout and the device side by side. Pins that are None on
+// both are left out (counted in the fine print), and so are FLAG and BASE unless they differ; the rows that
+// differ are marked.
 func gtPinTable(family, device string, ref, dev policy.GPIOTemplate, open bool) *gtPins {
 	tab := tasmotacmd.GPIO()
 	pins := &gtPins{Device: device, Open: open}
-	total, differ, none := len(ref.GPIO)+2, 0, 0
+	total, differ, none := len(ref.GPIO), 0, 0
 	for i := range ref.GPIO {
 		if i >= len(dev.GPIO) {
 			break
@@ -605,22 +595,31 @@ func gtPinTable(family, device string, ref, dev policy.GPIOTemplate, open bool) 
 		}
 		pins.Rows = append(pins.Rows, row)
 	}
+	flagBase := gtFlagBase(ref, dev)
+	differ += len(flagBase)
+	total += len(flagBase) // FLAG and BASE count as entries only when they are shown
+	pins.Rows = append(pins.Rows, flagBase...)
+	pins.Summary = "Pins · " + strconv.Itoa(differ) + " of " + strconv.Itoa(total) + " different"
+	if none > 0 {
+		pins.Fine = strconv.Itoa(none) + " more pins are unused on both. "
+	}
+	pins.Fine += "Pins set on a single device with the Gpio command are not compared."
+	return pins
+}
+
+// gtFlagBase is the FLAG and BASE rows of two templates that differ. They are numbers of the firmware's
+// template format that nobody chooses, so a table shows them only when they are the difference (#1143).
+func gtFlagBase(ref, dev policy.GPIOTemplate) []gtPinRow {
+	var rows []gtPinRow
 	for _, e := range []struct {
 		n    string
 		a, b int
 	}{{"FLAG", ref.Flag, dev.Flag}, {"BASE", ref.Base, dev.Base}} {
-		row := gtPinRow{Pin: e.n, Ref: strconv.Itoa(e.a), Dev: strconv.Itoa(e.b), Bad: e.a != e.b}
-		if row.Bad {
-			differ++
+		if e.a != e.b {
+			rows = append(rows, gtPinRow{Pin: e.n, Ref: strconv.Itoa(e.a), Dev: strconv.Itoa(e.b), Bad: true})
 		}
-		pins.Rows = append(pins.Rows, row)
 	}
-	pins.Summary = "Pin table · " + strconv.Itoa(differ) + " of " + strconv.Itoa(total) + " entries differ"
-	if none > 0 {
-		pins.Fine = strconv.Itoa(none) + " more pins are None on both. "
-	}
-	pins.Fine += "User pins (set per device with Gpio) are not compared."
-	return pins
+	return rows
 }
 
 // ---- preview ----
@@ -631,9 +630,8 @@ type gtPrevRow struct {
 	ReadAt           time.Time
 	Diff             []gtPlanDiff
 	Cmd              string
-	Restart          string
+	PowerOn          string // the one sentence about the relays after the restart (the device's own, or the general one)
 	Warning          string
-	ModuleNote       bool
 }
 
 type gtPlanDiff struct{ Pin, Have, Want string }
@@ -641,27 +639,26 @@ type gtPlanDiff struct{ Pin, Have, Want string }
 type gtExcl struct{ Name, Href, Why string }
 
 type gtPreview struct {
-	Base, CSRF string
-	Title      string
-	Group      string
-	Ref        string
-	RefHref    string
-	RefHow     string
-	RefAt      time.Time
-	RefPins    []gtPinRow
-	RefFine    string
-	RefName    string
-	Rows       []gtPrevRow
-	Excluded   []gtExcl
-	Digest     string
-	Backup     string
-	Restart    string
-	Fields     []ui.KVRow
-	N          int
-	Cancel     string
-	Stale      bool
-	NeedTick   bool
-	Count      string
+	Base, CSRF  string
+	Title       string
+	Group       string
+	Ref         string
+	RefHref     string
+	RefHow      string
+	RefAt       time.Time
+	RefPins     []gtPinRow
+	RefFine     string
+	RefName     string
+	Rows        []gtPrevRow
+	Excluded    []gtExcl
+	Digest      string
+	Steps       string // the banner's line: the backup, one device at a time, and what happens when one fails
+	Fields      []ui.KVRow
+	N           int
+	Cancel      string
+	Stale       bool
+	NeedConsent bool
+	Count       string
 }
 
 func parseGroupKey(r *http.Request) (policy.GroupKey, model.DeviceID, []model.DeviceID, bool) {
@@ -734,7 +731,7 @@ func (h *handler) gtPreview(w http.ResponseWriter, r *http.Request) {
 	h.gtPreviewRender(w, r, req, http.StatusOK, false, false)
 }
 
-func (h *handler) gtPreviewRender(w http.ResponseWriter, r *http.Request, req templates.Request, status int, stale, needTick bool) {
+func (h *handler) gtPreviewRender(w http.ResponseWriter, r *http.Request, req templates.Request, status int, stale, needConsent bool) {
 	pv, err := h.d.Templates.Preview(r.Context(), req)
 	if err != nil {
 		h.fail(w, r, err)
@@ -743,14 +740,15 @@ func (h *handler) gtPreviewRender(w http.ResponseWriter, r *http.Request, req te
 	v := h.view(r, "Apply GPIO template", "policy", nil)
 	v.Crumbs = []ui.Crumb{{Label: "GPIO templates", Path: policyTemplatesPath}, {Label: "Apply"}}
 	p := h.gtPreviewOf(pv, req, r.PostForm.Get("how"), v)
-	p.Stale, p.NeedTick = stale, needTick
+	p.Stale, p.NeedConsent = stale, needConsent
 	h.show(w, r, status, "policy_templates_preview", v, gpioPreviewPage(p))
 }
 
 func (h *handler) gtPreviewOf(pv templates.Preview, req templates.Request, how string, v view) gtPreview {
 	fam := string(req.Group.Family)
 	p := gtPreview{Base: v.Base, CSRF: v.CSRF, Group: req.Group.Name, Ref: pv.Reference.Name, RefHref: h.devHrefOf(pv.Reference.ID),
-		RefHow: "Chosen", RefAt: pv.Reference.ReadAt, Digest: pv.Digest, Backup: pv.BackupLine, Restart: strings.TrimPrefix(pv.RestartLine, "Each device restarts once. "), N: len(pv.Rows),
+		RefHow: "Chosen", RefAt: pv.Reference.ReadAt, Digest: pv.Digest, N: len(pv.Rows),
+		Steps: pv.BackupLine + " Relays can switch while the pins change. Devices go one at a time, each restarted once and checked afterwards; if one fails, the rest are not started.",
 		Count: plural(len(pv.Rows), "device"), Cancel: policyTemplatesPath}
 	if how == string(policy.RefMostCommon) {
 		p.RefHow = "Most common"
@@ -762,12 +760,17 @@ func (h *handler) gtPreviewOf(pv templates.Preview, req templates.Request, how s
 	for _, row := range pv.Rows {
 		p.Fields = append(p.Fields, ui.KVRow{Key: "pick", Value: devStr(row.Device.ID)})
 		r := gtPrevRow{ID: row.Device.ID, Name: row.Device.Name, Href: h.devHrefOf(row.Device.ID), ReadAt: row.Device.ReadAt, Warning: row.Warning,
-			Meta: chipLabel(row.Device.Family) + " · runs the template (Module 0) · read live",
-			Cmd:  strings.Join(row.Plan.Commands, "\n"), ModuleNote: true}
+			Meta: chipLabel(row.Device.Family) + " · read live",
+			Cmd:  strings.Join(row.Plan.Commands, "\n")}
 		for _, l := range gtDiffLines(row.Plan.Diff) {
 			r.Diff = append(r.Diff, gtPlanDiff(l))
 		}
-		r.Restart = row.Device.PowerOnStateText
+		// One power-on sentence: the device's own PowerOnState when the service could read it, otherwise the
+		// general one. That relays can switch while the pins change is said once, in the banner.
+		r.PowerOn = row.Device.PowerOnStateText
+		if r.PowerOn == "" {
+			r.PowerOn = "After the restart the relays follow their PowerOnState."
+		}
 		p.Rows = append(p.Rows, r)
 	}
 	for _, e := range pv.Excluded {
@@ -775,7 +778,8 @@ func (h *handler) gtPreviewOf(pv templates.Preview, req templates.Request, how s
 		p.Fields = append(p.Fields, ui.KVRow{Key: "pick", Value: devStr(e.Device.ID)})
 		p.Excluded = append(p.Excluded, gtExcl{Name: e.Device.Name, Href: h.devHrefOf(e.Device.ID), Why: e.Why})
 	}
-	// The reference as a table: the entries that are not None, then FLAG and BASE.
+	// The model layout as a table: the entries that are not None, then FLAG and BASE when a device differs in them
+	// (each device's own changes list them as well).
 	tab := tasmotacmd.GPIO()
 	none := 0
 	for i, c := range pv.ReferenceTemplate.GPIO {
@@ -790,9 +794,20 @@ func (h *handler) gtPreviewOf(pv templates.Preview, req templates.Request, how s
 		}
 		p.RefPins = append(p.RefPins, gtPinRow{Pin: label, Ref: tab.FunctionName(fam, c)})
 	}
-	p.RefPins = append(p.RefPins, gtPinRow{Pin: "FLAG", Ref: strconv.Itoa(pv.ReferenceTemplate.Flag)}, gtPinRow{Pin: "BASE", Ref: strconv.Itoa(pv.ReferenceTemplate.Base)})
+	shown := map[string]bool{}
+	for _, row := range pv.Rows {
+		if row.Device.Reading.Template == nil {
+			continue
+		}
+		for _, r := range gtFlagBase(pv.ReferenceTemplate, *row.Device.Reading.Template) {
+			if !shown[r.Pin] {
+				shown[r.Pin] = true
+				p.RefPins = append(p.RefPins, gtPinRow{Pin: r.Pin, Ref: r.Ref})
+			}
+		}
+	}
 	if none > 0 {
-		p.RefFine = strconv.Itoa(none) + " more pins are None. "
+		p.RefFine = strconv.Itoa(none) + " more pins are unused. "
 	}
 	p.RefName = pv.ReferenceTemplate.Name
 	return p
@@ -805,7 +820,9 @@ func (h *handler) gtApply(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The tick is the confirmation that devices restart and relays may switch (maintainer decision on #327).
+	// The Apply button is the confirmation that devices restart and relays may switch (maintainer decision on
+	// #327): its own name and value, confirm=1, is what is read here; since #1143 there is no tick box besides it.
+	// A post without it, from a hand-made form or a script, gets the preview again and nothing is sent.
 	if r.PostForm.Get("confirm") != "1" {
 		h.gtPreviewRender(w, r, req, http.StatusUnprocessableEntity, false, true)
 		return
