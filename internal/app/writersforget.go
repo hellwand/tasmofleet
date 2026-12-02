@@ -41,7 +41,8 @@ type forgetOtaAPI struct {
 }
 
 // Every call of the engine's device access carries the engine's mark (transport.WithOTAEngine): over HTTP its writes
-// go without the router's MAC check (#1395). The engine checks the device itself, fwselect.Guard runs right before
+// go without the router's MAC check (#1395), and without the stored web credentials first (with them only after a 401
+// from the host at the address). The engine checks the device's family and variant, fwselect.Guard runs right before
 // its OtaUrl and Upgrade 1 (safety rule 1), and during the ESP8266 two-step update the device runs minimal firmware,
 // which cannot report its MAC while the inventory still names the full one: the check would stop the update half way
 // (OtaUrl, Upgrade 1, and the bare Upgrade of the probes, which the router counts as a write). Only these wrappers set

@@ -303,7 +303,9 @@ means nothing stops you: you have to know it. The full working rules are in
   without the web credentials first and with them only after a 401; a question that only measures HTTP asks in the
   same order. Compare MACs normalised on both sides (`transport.NormMAC`): `model.Device.HasMAC` compares the stored
   colon notation and never matches the normalised answer of `AskMAC`. An exemption is a context mark set in one
-  wrapper (`transport.WithOTAEngine` in `internal/app/writersforget.go`), never a list of callers. A router test
+  wrapper (`transport.WithOTAEngine` in `internal/app/writersforget.go`), never a list of callers. A write that goes
+  without the proof (the engine's mark, one recovery command to minimal or safeboot firmware) goes without the
+  credentials first too (#1452), and the recovery command is read with `cmdpolicy`, never split by hand. A router test
   whose fake HTTP client answers every command alike must answer the MAC question as the stored device (the
   router's `fakeHTTP` does), or it tests the refusal instead of the route.
 - **Enforced:** claim T25 of `docs/security/mqtt-transport.md` and its tests (`internal/transport/writecheck_test.go`,

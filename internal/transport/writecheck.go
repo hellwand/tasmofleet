@@ -2,11 +2,12 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
+	"github.com/hellwand/tasmofleet/internal/cmdpolicy"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/netaddr"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
@@ -19,8 +20,10 @@ import (
 
 // WithOTAEngine marks the calls made with ctx as the firmware update engine's own writes (OtaUrl and Upgrade 1, set by
 // the app's wrapper of the engine's device access). They carry no MAC check over HTTP: the engine checks the device's
-// identity itself and fwselect.Guard runs right before them (CLAUDE.md safety rule 1), and during the ESP8266 two-step
-// update the device runs minimal firmware, which cannot report its MAC. Nothing a person types may carry it.
+// family and variant itself and fwselect.Guard runs right before them (CLAUDE.md safety rule 1), and during the ESP8266
+// two-step update the device runs minimal firmware, which cannot report its MAC. Unproven, they go without the stored
+// web credentials first, with them only after a 401 from the host at the address (sendBareFirst). Nothing a person
+// types may carry the mark.
 func WithOTAEngine(ctx context.Context) context.Context {
 	return context.WithValue(ctx, keyOTAEngine, true)
 }
@@ -53,27 +56,20 @@ func limitedFirmware(variant string) bool {
 }
 
 // recoveryCommands is the whole command table of the minimal and safeboot firmware (docs/research/
-// tasmota-minimal-and-ota.md): what such a device can be sent at all. It carries no secret.
+// tasmota-minimal-and-ota.md): what such a device can be sent at all.
 var recoveryCommands = []string{"restart", "otaurl", "upgrade", "upload", "seriallog"}
 
-// recoveryOnly reports a command (a Backlog: every part of it) that names only commands of the recovery table.
+// recoveryOnly reports a command that is exactly one command of the recovery table, read by the shared command parser
+// (cmdpolicy, the reading classifyCommand uses; P7): a line cmdpolicy rejects (a newline, a tab, a look-alike or encoded
+// separator, a malformed name) is not one, and neither is a Backlog, whatever it holds, nor a name that only starts
+// with Backlog ("backlog2restart 1").
 func recoveryOnly(cmnd string) bool {
-	named := false
-	for _, part := range strings.Split(cmnd, ";") {
-		part = strings.TrimSpace(part)
-		for len(part) >= len("backlog") && strings.EqualFold(part[:len("backlog")], "backlog") {
-			part = strings.TrimLeft(strings.TrimSpace(part[len("backlog"):]), "0123456789 ")
-		}
-		if part == "" {
-			continue
-		}
-		name, _, _ := strings.Cut(part, " ")
-		if !slices.Contains(recoveryCommands, strings.ToLower(name)) {
-			return false
-		}
-		named = true
+	v, err := cmdpolicy.Classify(cmnd)
+	if err != nil {
+		return false
 	}
-	return named
+	n, ok := cmdpolicy.ResolveName(v.Name)
+	return ok && slices.Contains(recoveryCommands, n.Base)
 }
 
 // WriteRefusedError is a write over HTTP that was not sent because the host at the device's address could not be
@@ -98,40 +94,43 @@ func refuseWrite(d model.Device, why string) error {
 
 // proveHTTPWrite runs right before a write leaves over HTTP to t. It reads the device fresh and asks the host at the
 // address for its MAC: without the stored credentials first, with them only after a 401 from that host. The write may
-// go when the answer is one of the stored MACs; a device on minimal or safeboot firmware gets the recovery commands
-// without that proof, since it cannot give it. Every other case refuses (*WriteRefusedError) or returns the error of
-// the question (nothing of the write was sent either way).
-func (r *Router) proveHTTPWrite(ctx context.Context, t tasmota.Target, cmnd string) error {
+// go when the answer is one of the stored MACs. Two kinds of write go without that proof: the update engine's own
+// (WithOTAEngine) and, to a device on minimal or safeboot firmware, which cannot give it, one recovery command. For
+// those unproven is true: nothing showed that the host at the address is the device, so the caller sends the write
+// without the stored web credentials first (sendBareFirst) and a host that asks for no password never receives them.
+// Every other case refuses (*WriteRefusedError) or returns the error of the question (nothing of the write was sent
+// either way).
+func (r *Router) proveHTTPWrite(ctx context.Context, t tasmota.Target, cmnd string) (unproven bool, err error) {
 	if otaEngine(ctx) {
-		return nil
+		return true, nil
 	}
 	d, err := r.o.Devices.GetDevice(ctx, t.DeviceID())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if limitedFirmware(d.Identity.Variant) {
 		if recoveryOnly(cmnd) {
-			return nil
+			return true, nil
 		}
-		return refuseWrite(d, "it runs "+d.Identity.Variant+" firmware, which cannot report its MAC address; only Restart, OtaUrl, Upgrade, Upload and SerialLog are sent to it")
+		return false, refuseWrite(d, "it runs "+d.Identity.Variant+" firmware, which cannot report its MAC address; only Restart, OtaUrl, Upgrade, Upload and SerialLog are sent to it, one command at a time")
 	}
 	if !hasAnyMAC(d) {
-		return refuseWrite(d, "no MAC address is stored for it; Refresh identity on its page stores it")
+		return false, refuseWrite(d, "no MAC address is stored for it; Refresh identity on its page stores it")
 	}
 	bare, ok := bareTarget(t, d)
 	if !ok {
-		return refuseWrite(d, "its address or web login changed while the command was prepared; try again")
+		return false, refuseWrite(d, "its address or web login changed while the command was prepared; try again")
 	}
 	mac, err := r.askMAC(ctx, bare, t)
 	switch {
 	case errors.Is(err, tasmota.ErrBadResponse), errors.Is(err, tasmota.ErrUnknownCommand):
-		return refuseWrite(d, "it did not report a MAC address; if it now runs minimal or safeboot firmware, a firmware update reaches it")
+		return false, refuseWrite(d, "it did not report a MAC address; if it now runs minimal or safeboot firmware, a firmware update reaches it")
 	case err != nil:
-		return err
+		return false, err
 	case !deviceHasMAC(d, mac):
-		return refuseWrite(d, "it reports another MAC address; if the address now belongs to another device, correct it on the Edit page; if the device was replaced, use Replace device")
+		return false, refuseWrite(d, "it reports another MAC address; if the address now belongs to another device, correct it on the Edit page; if the device was replaced, use Replace device")
 	}
-	return nil
+	return false, nil
 }
 
 // askMAC asks the host at bare's address for its MAC (Status 5, normalised): with bare first, and with full only after
@@ -157,30 +156,30 @@ func (r *Router) askMAC(ctx context.Context, bare, full tasmota.Target) (string,
 	return macOf(raw)
 }
 
-// askBare sends a harmless question (cmnd) to t the way askMAC asks: without the stored credentials first, with them
-// only after a 401 from the host at the address (#1438). A target whose credentials are not the stored device's
-// (bareTarget) is not asked: its question would carry credentials to a host nothing checked.
-func (r *Router) askBare(ctx context.Context, t tasmota.Target, cmnd string) error {
+// sendBareFirst sends cmnd to t the way askMAC asks: without the stored credentials first, with them only after a 401
+// from the host at the address (#1438; the unproven writes of #1395). A 401 runs nothing on the device, so the send
+// with the credentials does not run the command twice. A target whose credentials are not the stored device's
+// (bareTarget) is not sent to: it would carry credentials to a host nothing checked.
+func (r *Router) sendBareFirst(ctx context.Context, t tasmota.Target, cmnd string) (json.RawMessage, error) {
 	bare := t
 	if t.HasCredentials() {
 		d, err := r.o.Devices.GetDevice(ctx, t.DeviceID())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var ok bool
 		if bare, ok = bareTarget(t, d); !ok {
-			return refuseWrite(d, "its address or web login changed while the command was prepared; try again")
+			return nil, refuseWrite(d, "its address or web login changed while the command was prepared; try again")
 		}
 	}
 	if bare == t {
-		_, err := r.http.Command(ctx, t, cmnd)
-		return err
+		return r.http.Command(ctx, t, cmnd)
 	}
-	_, err := r.http.Command(WithoutCredentials(ctx), bare, cmnd)
+	raw, err := r.http.Command(WithoutCredentials(ctx), bare, cmnd)
 	if errors.Is(err, tasmota.ErrAuth) {
-		_, err = r.http.Command(ctx, t, cmnd)
+		raw, err = r.http.Command(ctx, t, cmnd)
 	}
-	return err
+	return raw, err
 }
 
 // bareTarget is t without the web credentials, at the same address and with the same device ID. The address of a

@@ -213,8 +213,10 @@ func equalCalls(a, b []hostCall) bool {
 
 // Why (#1395, plan-83): minimal and safeboot firmware answer Status 5 with Unknown, so such a device can never prove
 // its MAC. It still has to get its recovery commands (Restart into normal firmware, the second step of the ESP8266
-// update, a SerialLog), which are its whole command table and carry no secret: those go without the question. Anything
-// else is refused with the reason, also a Backlog that hides another command behind a Restart.
+// update, a SerialLog), which are its whole command table: those go without the question, one command at a time.
+// Anything else is refused with the reason: another command, a Backlog (also of recovery commands only, which could hide
+// another command behind a Restart), and a line the shared command parser rejects (cmdpolicy, #1452 F5), where a
+// newline, a tab or a look-alike separator would put a second command behind the first.
 func TestADeviceOnLimitedFirmwareGetsOnlyItsRecoveryCommandsWithoutProof(t *testing.T) {
 	for _, variant := range []string{"safeboot", "minimal"} {
 		for _, tc := range []struct {
@@ -225,8 +227,21 @@ func TestADeviceOnLimitedFirmwareGetsOnlyItsRecoveryCommandsWithoutProof(t *test
 			{"OtaUrl http://192.0.2.1/fw.bin.gz", true},
 			{"Upgrade 1", true},
 			{"SerialLog 2", true},
-			{"Backlog Restart 1", true},
-			{"Backlog Restart 1;", true},
+			{"restart 1", true},
+			{"OtaUrl http://u:p@192.0.2.1/fw.bin.gz", true},
+			{"Backlog Restart 1", false},
+			{"Backlog Restart 1;", false},
+			{"Backlog Restart 1; Upgrade 1", false},
+			{"Backlog2 Restart 1", false},
+			{"backlog2restart 1", false},
+			{"Restart 1\nWebPassword x", false},
+			{"Backlog Restart 1\nWebPassword x", false},
+			{"Restart 1\uff1bWebPassword x", false}, // fullwidth semicolon
+			{"Restart 1%3bWebPassword x", false},
+			{"Restart\tWebPassword x", false},
+			{"Restart=1", false},
+			{"WebPassword x;Restart 1", false},
+			{"", false},
 			{";", false},
 			{"Power1 ON", false},
 			{"Backlog Restart 1; Power1 ON", false},
@@ -251,6 +266,62 @@ func TestADeviceOnLimitedFirmwareGetsOnlyItsRecoveryCommandsWithoutProof(t *test
 				}
 			})
 		}
+	}
+}
+
+// Why (#1452 F1): a device stored as minimal or safeboot firmware gets its recovery command without any proof that the
+// host at its address is the device: the address may belong to another host by now (a DHCP lease handed on, a device
+// flashed back outside TasmoFleet). Such a host must not receive the stored web user and password with it unless it
+// asks for a password: the command goes without them first and with them only after a 401 from that host, which ran
+// nothing. Sent with the credentials straight away, a host that asks for none collects them.
+func TestARecoveryCommandWithoutProofCarriesNoPasswordToAHostThatAsksNone(t *testing.T) {
+	for _, variant := range []string{"minimal", "safeboot"} {
+		t.Run(variant, func(t *testing.T) {
+			d := storedPlug() // web user and password stored
+			d.Identity.Variant = variant
+			foreign := &macHost{mac: "de:ad:be:ef:00:01"} // full firmware, another MAC, no password
+			if _, err := httpRouter(foreign, d).Command(t.Context(), tasmota.TargetFor(d), "Restart 1"); err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if got := foreign.log(); len(got) != 1 || got[0] != (hostCall{cmnd: "Restart 1"}) {
+				t.Fatalf("a host that asks for no password received %+v: want Restart 1 alone, without the credentials", got)
+			}
+			device := &macHost{unknown: true, password: "stored-pw"}
+			r := httpRouter(device, d)
+			if _, err := r.Command(t.Context(), tasmota.TargetFor(d), "Restart 1"); err != nil {
+				t.Fatalf("the device that asks for its password: err=%v", err)
+			}
+			if got := device.log(); len(got) != 2 || got[0] != (hostCall{cmnd: "Restart 1"}) || got[1] != (hostCall{cmnd: "Restart 1", creds: true}) {
+				t.Fatalf("the device received %+v: want Restart 1 without the credentials, its 401, then with them", got)
+			}
+			if kind, _, ok := r.Memory().HTTPFailure(d.ID); ok {
+				t.Fatalf("the memory holds %q after a 401 to a send without credentials", kind)
+			}
+		})
+	}
+}
+
+// Why (#1452 F2): the update engine's own writes (OtaUrl, Upgrade 1) carry no MAC check, so nothing shows that the host
+// at the address is the device either. They go without the stored web credentials first, like any unproven write: a
+// host that asks for no password never receives them, and a device that asks for its password still gets the update.
+func TestTheUpdateEnginesWritesCarryNoPasswordToAHostThatAsksNone(t *testing.T) {
+	d := storedPlug()
+	foreign := &macHost{mac: "de:ad:be:ef:00:01"}
+	r := httpRouter(foreign, d)
+	for _, c := range []string{"OtaUrl http://192.0.2.1/fw.bin.gz", "Upgrade 1"} {
+		if _, err := r.Command(WithOTAEngine(t.Context()), tasmota.TargetFor(d), c); err != nil {
+			t.Fatalf("%s: %v", c, err)
+		}
+	}
+	if got := foreign.log(); len(got) != 2 || got[0].creds || got[1].creds {
+		t.Fatalf("a host that asks for no password received %+v: want both writes without the credentials", got)
+	}
+	device := &macHost{unknown: true, password: "stored-pw"}
+	if _, err := httpRouter(device, d).Command(WithOTAEngine(t.Context()), tasmota.TargetFor(d), "Upgrade 1"); err != nil {
+		t.Fatalf("the device that asks for its password: %v", err)
+	}
+	if got := device.log(); len(got) != 2 || got[0].creds || !got[1].creds {
+		t.Fatalf("the device received %+v: want Upgrade 1 without the credentials, its 401, then with them", got)
 	}
 }
 

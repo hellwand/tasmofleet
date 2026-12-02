@@ -727,9 +727,10 @@ func (r *Router) markConnChanged(id model.DeviceID) {
 // answered: the proof that HTTP is usable right now, which an answer on record is not. It goes through the observer,
 // so the memory learns what HTTP showed, but not through httpCommand: it carries nothing of the write, and the trace
 // (the audit's "via") names only the transport that carried the change. It asks without the stored credentials first
-// and with them only after a 401 (askBare, #1438): a host at the address that needs no password never sees them.
+// and with them only after a 401 (sendBareFirst, #1438): a host at the address that needs no password never sees them.
 func (r *Router) httpAnswers(ctx context.Context, t tasmota.Target) bool {
-	return r.askBare(ctx, t, "Status 11") == nil
+	_, err := r.sendBareFirst(ctx, t, "Status 11")
+	return err == nil
 }
 
 // MQTTCannotMatch reports reads whose replies the command channel does not match (State answers with
@@ -807,15 +808,23 @@ func (r *Router) httpCommand(ctx context.Context, t tasmota.Target, cmnd string)
 	if err := offRoute(ctx, HTTP); err != nil {
 		return nil, err // announced over MQTT (#826): also MQTT's "published nothing" never moves it to HTTP
 	}
+	unproven := false
 	if classifyCommand(cmnd).write {
 		// The host at the address must prove it is the device before a write leaves over HTTP (#1395). The question
 		// carries nothing of the write, so the trace notes the write as not sent when it is refused or not asked.
-		if err := r.proveHTTPWrite(ctx, t, cmnd); err != nil {
+		var err error
+		if unproven, err = r.proveHTTPWrite(ctx, t, cmnd); err != nil {
 			noteTrace(ctx, None)
 			return nil, err
 		}
 	}
-	raw, err := r.http.Command(ctx, t, cmnd)
+	var raw json.RawMessage
+	var err error
+	if unproven {
+		raw, err = r.sendBareFirst(ctx, t, cmnd) // nothing showed the host is the device: no credentials it did not ask for
+	} else {
+		raw, err = r.http.Command(ctx, t, cmnd)
+	}
 	if tasmota.NotSent(err) {
 		noteTrace(ctx, None)
 	} else {
