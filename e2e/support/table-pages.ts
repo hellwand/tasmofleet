@@ -271,7 +271,7 @@ export function tablePages(ctx: TableContext): TablePage[] {
     },
     { name: "policy overview", stack: "fleet", path: () => "/policy", sites: [site("policy_overview.templ", "policyTable")] },
     { name: "policy deviations", stack: "fleet", path: () => "/policy/deviations", sites: [site("policydev.templ", "policyDevTable")] },
-    { name: "policy rule", stack: "fleet", path: () => "/policy/rules/r1", sites: [site("policyrule.templ", "ruleDevicesCard")] },
+    { name: "policy rule", stack: "fleet", path: () => "/policy/rules/r1", sites: [site("policyrule.templ", "ruleDevTable")] },
     {
       name: "transactions history",
       stack: "fleet",
