@@ -28,6 +28,11 @@ import (
 type BackupFleet interface {
 	// LastRun is the last finished scheduled run; ok is false when there is none yet.
 	LastRun(ctx context.Context) (run model.BackupRun, ok bool, err error)
+	// Runs lists the stored scheduled runs newest first, at most limit, the ones cut short included, without
+	// their items; with a device (not 0) only the runs that held it, each with that device's items alone (#1242).
+	Runs(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupRun, error)
+	// Run is one stored scheduled run with its items; ok is false when there is no such run.
+	Run(ctx context.Context, id int64) (run model.BackupRun, ok bool, err error)
 	// Overview has one row per inventory device and does no device I/O: it reads the database and,
 	// for the files columns, the manifest of each device's newest archive on disk. Files is the number
 	// of stored files in that archive; FilesNote says why the newest run has none ("settings only: no
@@ -154,6 +159,8 @@ type fleetView struct {
 	Admin       bool
 	Now         time.Time
 	Run         *model.BackupRun
+	RunHref     string    // the page of Run (#1242); empty when there is none
+	Activity    bool      // the Activity list exists (Updates on), so the card can point there
 	Scheduled   bool      // a backup schedule is set (BACKUP_DAYS has a weekday)
 	Zone        string    // the server's time zone as the clock shows it ("CET"), for the note that times are on its clock
 	Plan        string    // the schedule in words, "Mon, Wed, Fri at 03:00"; empty when off
@@ -394,10 +401,11 @@ func (h *handler) fleetBackupsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) registerFleetBackups(route func(string, func(http.Handler) http.Handler, http.HandlerFunc), op, adm func(http.Handler) http.Handler) {
-	if h.d.BackupFleet == nil || h.d.SysConfig == nil {
+	if !h.runsOn() {
 		return
 	}
 	route("GET "+fleetPath, op, h.fleetBackupsPage)
+	route("GET "+fleetPath+"/runs/{id}", op, h.backupRunPage) // a stored scheduled run (#1242)
 	route("POST "+fleetPath, adm, h.sysSave)
 	route("POST "+fleetPath+"/stepup", adm, h.sysStepUpPost)
 	h.registerFleetBulk(route, adm)
@@ -424,8 +432,9 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 		return nil, err
 	}
 	if ok {
-		fv.Run = &run
+		fv.Run, fv.RunHref = &run, base+runPath(run.ID)
 	}
+	fv.Activity = h.d.updatesOn()
 	missed, err := h.d.BackupFleet.LastMissed(ctx)
 	if err != nil {
 		return nil, err

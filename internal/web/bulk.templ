@@ -245,53 +245,63 @@ templ bulkResultPage(v bulkResultView) {
 		if v.Command != "" {
 			<div class="bk-cmdline" if v.HistoryAdd != "" { data-history-add={ v.HistoryAdd } }>› { v.Command }</div>
 		}
-		<div class="bk-tilebar">
-			<div class="bk-tiles">
-				@bulkTile(ui.ToneOK, "Succeeded", v.OK, v.TileHref(bulkGroupOK, v.OK), v.Filter == bulkGroupOK)
-				@bulkTile(ui.ToneDanger, "Failed", v.Failed, v.TileHref(bulkGroupFailed, v.Failed), v.Filter == bulkGroupFailed)
-				@bulkTile(ui.ToneNeutral, "Skipped", v.Skipped, v.TileHref(bulkGroupSkipped, v.Skipped), v.Filter == bulkGroupSkipped)
-			</div>
-		</div>
-		<section class="bk-res" aria-label="Result per device">
-			for _, r := range v.ShownRows() {
-				<div class="bk-rrow">
-					<span class="bk-rdev">
-						<span class="bk-nameline">
-							if r.Href != "" {
-								<a class="bk-name bk-namelink" href={ templ.SafeURL(r.Href) }>{ r.Name }</a>
-							} else {
-								<span class="bk-name">{ r.Name }</span>
-							}
-							if v.Kind == bulkBackup {
-								<span class="muted nowrap bk-devid">{ "#" + strconv.FormatInt(int64(r.DeviceID), 10) }</span>
-							}
-						</span>
-						<span class="bk-meta" data-visual-mask>{ r.Addr }</span>
-					</span>
-					<span class="bk-rbadge">
-						if r.Group != bulkGroupOK {
-							@ui.Badge(r.Tone, r.Label)
-						}
-					</span>
-					<div class="bk-detail">
-						@ui.SoftJSON(r.Detail)
-						if r.SetPWHref != "" {
-							{ " " }@setPasswordLink(r.SetPWHref, r.Name)
-						}
-						if r.Reply != "" {
-							<details class="bk-reply">
-								<summary>Show reply</summary>
-								<div class="bk-reply-v">@ui.SoftJSON(r.Reply)</div>
-							</details>
-						}
-					</div>
-				</div>
-			}
-			if v.Filter != "" && len(v.ShownRows()) == 0 {
-				<p class="bk-rempty">No device in this group. <a href={ templ.SafeURL(v.AllHref()) }>Show all</a></p>
-			}
-		</section>
+		@bulkResultBody(v)
 	</div>
+}
+
+// bulkResultBody is the result's tiles and its row per device, finished rows failed first (#1339). The bulk result
+// and the page of a stored scheduled run (#1242) show it.
+templ bulkResultBody(v bulkResultView) {
+	<div class="bk-tilebar">
+		<div class="bk-tiles">
+			@bulkTile(ui.ToneOK, "Succeeded", v.OK, v.TileHref(bulkGroupOK, v.OK), v.Filter == bulkGroupOK)
+			@bulkTile(ui.ToneDanger, "Failed", v.Failed, v.TileHref(bulkGroupFailed, v.Failed), v.Filter == bulkGroupFailed)
+			@bulkTile(ui.ToneNeutral, "Skipped", v.Skipped, v.TileHref(bulkGroupSkipped, v.Skipped), v.Filter == bulkGroupSkipped)
+		</div>
+	</div>
+	<section class="bk-res" aria-label="Result per device">
+		for _, r := range v.ShownRows() {
+			<div class="bk-rrow">
+				<span class="bk-rdev">
+					<span class="bk-nameline">
+						if r.Href != "" {
+							<a class="bk-name bk-namelink" href={ templ.SafeURL(r.Href) }>{ r.Name }</a>
+						} else {
+							<span class="bk-name">{ r.Name }</span>
+						}
+						if v.Kind == bulkBackup && r.DeviceID != 0 {
+							<span class="muted nowrap bk-devid">{ "#" + strconv.FormatInt(int64(r.DeviceID), 10) }</span>
+						}
+					</span>
+					<span class="bk-meta" data-visual-mask>{ r.Addr }</span>
+				</span>
+				<span class="bk-rbadge">
+					if r.Group != bulkGroupOK {
+						@ui.Badge(r.Tone, r.Label)
+					}
+				</span>
+				<div class="bk-detail">
+					if r.Why.Reason != "" {
+						@fleetWhy(r.Why)
+					} else {
+						@ui.SoftJSON(r.Detail)
+					}
+					if r.SetPWHref != "" {
+						{ " " }@setPasswordLink(r.SetPWHref, r.Name)
+					}
+					if r.Reply != "" {
+						<details class="bk-reply">
+							<summary>Show reply</summary>
+							<div class="bk-reply-v">@ui.SoftJSON(r.Reply)</div>
+						</details>
+					}
+				</div>
+			</div>
+		}
+		if v.Filter != "" && len(v.ShownRows()) == 0 {
+			<p class="bk-rempty">No device in this group. <a href={ templ.SafeURL(v.AllHref()) }>Show all</a></p>
+		}
+	</section>
 }
 
 // bulkTile is one counter tile of the result. With a link it filters the list to its devices

@@ -1,0 +1,32 @@
+package web
+
+import "github.com/hellwand/tasmofleet/internal/web/ui"
+
+// backupRunPageView is one stored scheduled backup run (#1242): its result, when it ran, and every device the way the
+// bulk result lists it, failed first (#1339). It is a record: nothing on it starts or changes anything.
+templ backupRunPageView(p runPage) {
+	<div id="bk-result">
+		<div class="pghead">
+			<div class="pghead-t">
+				<div class="bk-titlerow">
+					<h1>{ p.Title }</h1>
+					@ui.BadgeOf(ui.BadgeData{Tone: p.Tone, Label: p.State, Class: "bk-state"})
+				</div>
+				<p class="pghead-sub">
+					Started <time { ui.StampAttrs(p.Run.StartedAt, ui.StampRelative)... }>{ ui.StampRelativeText(p.Now, p.Run.StartedAt) }</time>
+					if p.Took != "" {
+						· took <span data-visual-mask>{ p.Took }</span>
+					}
+					· started by { runByWords }
+					if !p.Run.Completed {
+						· TasmoFleet stopped during the run, so it lists only the devices it reached
+					}
+				</p>
+			</div>
+			<div class="pghead-acts">
+				@ui.Button(ui.Btn{Label: "Back to backups", Kind: "primary", Href: p.Base + fleetPath})
+			</div>
+		</div>
+		@bulkResultBody(p.Body)
+	</div>
+}

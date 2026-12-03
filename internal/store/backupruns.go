@@ -17,6 +17,12 @@ type BackupRunStore interface {
 	// LastBackupRun is the newest scheduled run that was completed (a run cut short is history only;
 	// the missed and rescheduled markers are no runs).
 	LastBackupRun(ctx context.Context) (model.BackupRun, bool, error)
+	// ListBackupRuns lists the scheduled runs newest first, at most limit, the ones cut short included (the
+	// markers are no runs), without their items: the counts are the run's own. With a device (not 0) it lists
+	// only the runs that held that device, each with that device's items alone (#1242).
+	ListBackupRuns(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupRun, error)
+	// BackupRun is one scheduled run with its items; ok is false for an unknown id or a marker.
+	BackupRun(ctx context.Context, id int64) (model.BackupRun, bool, error)
 	// BackupRunTimes says when the newest completed row of any kind started (a scheduled run or a
 	// marker: what settled a scheduled time) and when the newest missed-run marker was written.
 	// Zero when there is none.
@@ -63,44 +69,114 @@ func (s *SQLite) SaveBackupRun(ctx context.Context, r model.BackupRun) (int64, e
 	return id, tx.Commit()
 }
 
-func (s *SQLite) LastBackupRun(ctx context.Context) (model.BackupRun, bool, error) {
+// runCols are the columns scanRun reads, in its order.
+const runCols = "id, trigger, started_at, finished_at, completed, tried, ok, failed, skipped"
+
+// scanRun reads one backup_runs row of runCols.
+func scanRun(sc interface{ Scan(...any) error }) (model.BackupRun, error) {
 	var r model.BackupRun
 	var trig string
 	var started, finished int64
 	var completed int
-	err := s.db.QueryRowContext(ctx, `SELECT id, trigger, started_at, finished_at, completed, tried, ok, failed, skipped
-		FROM backup_runs WHERE completed <> 0 AND trigger = 'scheduled' ORDER BY started_at DESC, id DESC LIMIT 1`).
-		Scan(&r.ID, &trig, &started, &finished, &completed, &r.Tried, &r.OK, &r.Failed, &r.Skipped)
+	if err := sc.Scan(&r.ID, &trig, &started, &finished, &completed, &r.Tried, &r.OK, &r.Failed, &r.Skipped); err != nil {
+		return model.BackupRun{}, err
+	}
+	r.Trigger, r.StartedAt, r.Completed = model.BackupRunTrigger(trig), fromMS(started), completed != 0
+	if finished != 0 {
+		r.FinishedAt = fromMS(finished)
+	}
+	return r, nil
+}
+
+// runItems reads the items the query selects, in the order it gives; the query's first column is the run id.
+func (s *SQLite) runItems(ctx context.Context, query string, args ...any) (map[int64][]model.BackupRunItem, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err below reports iteration problems
+	out := map[int64][]model.BackupRunItem{}
+	for rows.Next() {
+		var run int64
+		var it model.BackupRunItem
+		var o string
+		var at, since int64
+		if err := rows.Scan(&run, &it.DeviceID, &it.DeviceName, &o, &it.Reason, &at, &since); err != nil {
+			return nil, err
+		}
+		it.Outcome, it.At = model.BackupOutcome(o), fromMS(at)
+		if since != 0 {
+			it.Since = fromMS(since)
+		}
+		out[run] = append(out[run], it)
+	}
+	return out, rows.Err()
+}
+
+// itemCols are the columns runItems reads, in its order.
+const itemCols = "run_id, COALESCE(device_id, 0), device_name, outcome, reason, at, since_at"
+
+// oneRun is the run the query selects (runCols, one row) with its items; ok is false when there is none.
+func (s *SQLite) oneRun(ctx context.Context, query string, args ...any) (model.BackupRun, bool, error) {
+	r, err := scanRun(s.db.QueryRowContext(ctx, query, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.BackupRun{}, false, nil
 	}
 	if err != nil {
 		return model.BackupRun{}, false, err
 	}
-	r.Trigger, r.StartedAt, r.Completed = model.BackupRunTrigger(trig), fromMS(started), completed != 0
-	if finished != 0 {
-		r.FinishedAt = fromMS(finished)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(device_id, 0), device_name, outcome, reason, at, since_at
-		FROM backup_run_items WHERE run_id = ? ORDER BY id`, r.ID)
+	items, err := s.runItems(ctx, "SELECT "+itemCols+" FROM backup_run_items WHERE run_id = ? ORDER BY id", r.ID)
 	if err != nil {
 		return model.BackupRun{}, false, err
 	}
-	defer rows.Close() //nolint:errcheck // rows.Err below reports iteration problems
-	for rows.Next() {
-		var it model.BackupRunItem
-		var out string
-		var at, since int64
-		if err := rows.Scan(&it.DeviceID, &it.DeviceName, &out, &it.Reason, &at, &since); err != nil {
-			return model.BackupRun{}, false, err
-		}
-		it.Outcome, it.At = model.BackupOutcome(out), fromMS(at)
-		if since != 0 {
-			it.Since = fromMS(since)
-		}
-		r.Items = append(r.Items, it)
+	r.Items = items[r.ID]
+	return r, true, nil
+}
+
+func (s *SQLite) LastBackupRun(ctx context.Context) (model.BackupRun, bool, error) {
+	return s.oneRun(ctx, "SELECT "+runCols+" FROM backup_runs WHERE completed <> 0 AND trigger = 'scheduled' ORDER BY started_at DESC, id DESC LIMIT 1")
+}
+
+func (s *SQLite) BackupRun(ctx context.Context, id int64) (model.BackupRun, bool, error) {
+	return s.oneRun(ctx, "SELECT "+runCols+" FROM backup_runs WHERE id = ? AND trigger = 'scheduled'", id)
+}
+
+func (s *SQLite) ListBackupRuns(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupRun, error) {
+	q, args := "SELECT "+runCols+" FROM backup_runs r WHERE trigger = 'scheduled'", []any{}
+	if device != 0 {
+		q += " AND EXISTS (SELECT 1 FROM backup_run_items i WHERE i.run_id = r.id AND i.device_id = ?)"
+		args = append(args, int64(device))
 	}
-	return r, true, rows.Err()
+	rows, err := s.db.QueryContext(ctx, q+" ORDER BY started_at DESC, id DESC LIMIT ?", append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err below reports iteration problems
+	var out []model.BackupRun
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil || device == 0 || len(out) == 0 {
+		return out, err
+	}
+	// The device's own items of the listed runs: one per run (two only if a run held it twice).
+	first := out[0].ID
+	for _, r := range out {
+		first = min(first, r.ID)
+	}
+	items, err := s.runItems(ctx, "SELECT "+itemCols+" FROM backup_run_items WHERE device_id = ? AND run_id >= ? ORDER BY id",
+		int64(device), first)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Items = items[out[i].ID]
+	}
+	return out, nil
 }
 
 func (s *SQLite) BackupRunTimes(ctx context.Context) (settled, missed time.Time, err error) {

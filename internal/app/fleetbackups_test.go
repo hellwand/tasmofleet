@@ -30,6 +30,12 @@ func (c *countingFleetStore) LastBackupRun(context.Context) (model.BackupRun, bo
 	c.calls["run"]++
 	return c.run, c.hasRn, nil
 }
+func (c *countingFleetStore) ListBackupRuns(context.Context, model.DeviceID, int) ([]model.BackupRun, error) {
+	return nil, nil
+}
+func (c *countingFleetStore) BackupRun(context.Context, int64) (model.BackupRun, bool, error) {
+	return model.BackupRun{}, false, nil
+}
 func (c *countingFleetStore) DevicesSeen(context.Context) (map[model.DeviceID]store.DeviceSeen, error) {
 	c.calls["seen"]++
 	return c.seen, nil

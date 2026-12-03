@@ -327,6 +327,8 @@ type bulkResultRow struct {
 	// SetPWHref is the device's MQTT password form on a failed backup while only a usable MQTT password would let MQTT
 	// carry it (#997); "" otherwise.
 	SetPWHref string
+	// Why is a stored scheduled run's reason with its offline time (#1242), shown instead of Detail; empty otherwise.
+	Why whyText
 }
 
 // The groups of the result tiles; a tile's click shows only its group (?show=). A row's group is

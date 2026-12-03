@@ -265,6 +265,19 @@ test("after a scheduled run the status bar links to the page and the last run is
   await page.goto(app.url + "/");
   const item = page.locator(".sb-wide a.sb-i, footer .sb-wide a.sb-i").filter({ hasText: "Backup" }).first();
   await expect(item).toHaveAttribute("href", /\/devices\/backups$/);
+  // Why (#1242): the run is stored apart from the jobs; Activity lists it by "Scheduler" and links its own page,
+  // which lists every device with its result. The last-run card leads to the same page.
+  await page.goto(app.url + "/transactions");
+  const runRow = page.locator("tr").filter({ has: page.locator('a[href*="/devices/backups/runs/"]') }).first();
+  await expect(runRow).toContainText("Scheduled backup of");
+  await expect(runRow).toContainText("Scheduler");
+  await runRow.locator('a[href*="/devices/backups/runs/"]').click();
+  await expect(page).toHaveURL(/\/devices\/backups\/runs\/\d+$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Scheduled backup of");
+  await expect(page.locator(".bk-rrow").first()).toBeVisible();
+  const runURL = page.url();
+  await page.goto(app.url + "/devices/backups");
+  await expect(page.locator('#card-lastrun a[href*="/devices/backups/runs/"]')).toHaveAttribute("href", new URL(runURL).pathname);
 });
 
 // Why (#950): during a backup run the page is the place to watch it: the backup count of a device and the

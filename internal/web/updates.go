@@ -1769,6 +1769,7 @@ func (h *handler) transactionsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Scheduled = sched
+	var histAt []time.Time // the instant of each history row, for the merge of the scheduled backup runs (#1242)
 	for _, t := range items {
 		if shown[t.ID] {
 			continue
@@ -1793,7 +1794,11 @@ func (h *handler) transactionsPage(w http.ResponseWriter, r *http.Request) {
 				row.Suffix = " · scheduled"
 			}
 		}
-		p.History = append(p.History, row)
+		p.History, histAt = append(p.History, row), append(histAt, at)
+	}
+	if p.History, err = h.mergeRuns(r.Context(), p.History, histAt, filter.DeviceID, p.Base, now); err != nil {
+		h.fail(w, r, err)
+		return
 	}
 	v := h.view(r, txListTitle(p), "transactions", nil) // the tab is the heading; the phone header names the group by itself (AreaLabel)
 	v.Live = true

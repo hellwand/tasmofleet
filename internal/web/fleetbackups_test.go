@@ -32,6 +32,8 @@ type fakeFleet struct {
 	rows   []model.BackupDeviceRow
 	prune  []PruneDevice
 	missed time.Time // when a scheduled run was last skipped; zero = never
+	// runs are the stored scheduled runs with their items, newest first (Runs and Run read them, #1242).
+	runs []model.BackupRun
 }
 
 func (f *fakeFleet) LastRun(context.Context) (model.BackupRun, bool, error) {
@@ -40,7 +42,34 @@ func (f *fakeFleet) LastRun(context.Context) (model.BackupRun, bool, error) {
 	}
 	return *f.run, true, nil
 }
-func (f *fakeFleet) LastMissed(context.Context) (time.Time, error)             { return f.missed, nil }
+func (f *fakeFleet) LastMissed(context.Context) (time.Time, error) { return f.missed, nil }
+func (f *fakeFleet) Runs(_ context.Context, device model.DeviceID, limit int) ([]model.BackupRun, error) {
+	var out []model.BackupRun
+	for _, r := range f.runs {
+		var own []model.BackupRunItem
+		for _, it := range r.Items {
+			if device != 0 && it.DeviceID == device {
+				own = append(own, it)
+			}
+		}
+		if device != 0 && len(own) == 0 {
+			continue
+		}
+		r.Items = own // the store's contract: no items unfiltered, the device's own filtered
+		if out = append(out, r); len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+func (f *fakeFleet) Run(_ context.Context, id int64) (model.BackupRun, bool, error) {
+	for _, r := range f.runs {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return model.BackupRun{}, false, nil
+}
 func (f *fakeFleet) Overview(context.Context) ([]model.BackupDeviceRow, error) { return f.rows, nil }
 func (f *fakeFleet) PrunePlan(context.Context) ([]PruneDevice, error)          { return f.prune, nil }
 

@@ -14,6 +14,8 @@ import (
 type fleetStore interface {
 	BackupUsage(ctx context.Context) ([]store.BackupUsage, error)
 	LastBackupRun(ctx context.Context) (model.BackupRun, bool, error)
+	ListBackupRuns(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupRun, error)
+	BackupRun(ctx context.Context, id int64) (model.BackupRun, bool, error)
 	DevicesSeen(ctx context.Context) (map[model.DeviceID]store.DeviceSeen, error)
 	NewestRuns(ctx context.Context) (map[model.DeviceID]store.NewestRun, error)
 	BackupRunTimes(ctx context.Context) (settled, missed time.Time, err error)
@@ -37,6 +39,14 @@ var _ web.BackupFleet = (*fleetBackups)(nil)
 
 func (f *fleetBackups) LastRun(ctx context.Context) (model.BackupRun, bool, error) {
 	return f.store.LastBackupRun(ctx)
+}
+
+func (f *fleetBackups) Runs(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupRun, error) {
+	return f.store.ListBackupRuns(ctx, device, limit)
+}
+
+func (f *fleetBackups) Run(ctx context.Context, id int64) (model.BackupRun, bool, error) {
+	return f.store.BackupRun(ctx, id)
 }
 
 func (f *fleetBackups) LastMissed(ctx context.Context) (time.Time, error) {

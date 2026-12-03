@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,7 +136,10 @@ func fleetLastNote(v fleetView) string {
 	if !v.Scheduled {
 		return "Choose the backup days in the Schedule card."
 	}
-	return "The last scheduled run, " + v.Plan + ". Manual runs are on the Activity page."
+	if !v.Activity {
+		return fmt.Sprintf("The last scheduled run, %s.", v.Plan)
+	}
+	return fmt.Sprintf("The last scheduled run, %s. Every run, scheduled or manual, is on the Activity page.", v.Plan)
 }
 
 // fleetMissed says that the newest scheduled time was skipped because TasmoFleet was down (#601).
@@ -192,10 +196,12 @@ templ fleetBackedUpSum(v fleetView) {
 
 templ fleetRunSums(v fleetView) {
 	<div class="sys-sums">
-		<div class="sys-sum">
+		// The Started tile opens the run's own page, with every device's result (#1242).
+		<a class="sys-sum" href={ templ.SafeURL(v.RunHref) }>
 			<div class="sys-sum-label">Started</div>
 			<div class="sys-sum-value"><span class="sys-sum-sm"><time { ui.StampAttrs(v.Run.StartedAt, ui.StampRelative)... }>{ ui.StampRelativeText(v.Now, v.Run.StartedAt) }</time></span></div>
-		</div>
+			<div class="sys-sum-note">Open the run</div>
+		</a>
 		@fleetBackedUpSum(v)
 		@fleetRunSum("Failed", v.Run.Failed, v.ChipHref(fleetFailed), "")
 		@fleetRunSum("Skipped", v.Run.Skipped, v.ChipHref(fleetSkipped), "Not failures, not in the notification")

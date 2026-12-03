@@ -3,6 +3,7 @@ package store
 import (
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -342,4 +343,101 @@ func TestBackupRunItemKeepsTheOfflineSince(t *testing.T) {
 	if !got.Items[0].Since.Equal(since) || got.Items[0].Reason != "offline" || !got.Items[1].Since.IsZero() {
 		t.Errorf("items = %+v, want the offline time kept and none for the other", got.Items)
 	}
+}
+
+// Why (#1242): the Activity list shows every stored scheduled run, newest first, so a person sees that the
+// scheduler ran and how it went without opening the Backups page. A run that shutdown cut short is history and is
+// listed too (its page says so); the missed and rescheduled markers are no runs and never appear. A device's
+// Activity lists only the runs that held it, each with that device's own item, so its row can say how the device
+// fared rather than the whole fleet.
+func TestListBackupRunsNewestFirstWithoutMarkersAndByDevice(t *testing.T) {
+	s, _, _ := newStore(t)
+	a := mustDevice(t, s, "kitchen", "10.0.0.1")
+	b := mustDevice(t, s, "attic", "10.0.0.2")
+	if got, err := s.ListBackupRuns(ctx, 0, 10); err != nil || len(got) != 0 {
+		t.Fatalf("empty store: %+v %v, want no run", got, err)
+	}
+	older, _ := s.SaveBackupRun(ctx, sampleRun(1000, a, true))
+	cut, _ := s.SaveBackupRun(ctx, sampleRun(2000, a, false))
+	if _, err := s.SaveBackupRun(ctx, model.BackupRun{Trigger: model.BackupRunMissed, StartedAt: ms(2500), Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveBackupRun(ctx, model.BackupRun{Trigger: model.BackupRunRescheduled, StartedAt: ms(2600), Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	onlyB := model.BackupRun{Trigger: model.BackupRunScheduled, StartedAt: ms(3000), FinishedAt: ms(3500), Completed: true, Tried: 1, OK: 1,
+		Items: []model.BackupRunItem{{DeviceID: b, DeviceName: "attic", Outcome: model.BackupOutcomeOK, At: ms(3100)}}}
+	newer, _ := s.SaveBackupRun(ctx, onlyB)
+
+	got, err := s.ListBackupRuns(ctx, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := runIDs(got); !slices.Equal(ids, []int64{newer, cut, older}) {
+		t.Fatalf("runs = %v, want newest first without the markers: %v", ids, []int64{newer, cut, older})
+	}
+	if got[1].Completed || !got[2].Completed || got[2].OK != 1 || got[2].Failed != 1 || got[2].Skipped != 1 || !got[0].StartedAt.Equal(ms(3000)) {
+		t.Errorf("the counts and the cut-short flag must come back as stored: %+v", got)
+	}
+	for _, r := range got {
+		if len(r.Items) != 0 {
+			t.Errorf("run %d carries %d items: the unfiltered list needs only the counts", r.ID, len(r.Items))
+		}
+	}
+	if two, err := s.ListBackupRuns(ctx, 0, 2); err != nil || !slices.Equal(runIDs(two), []int64{newer, cut}) {
+		t.Errorf("limit 2 = %v (%v), want the two newest", runIDs(two), err)
+	}
+
+	ofA, err := s.ListBackupRuns(ctx, a, 10)
+	if err != nil || !slices.Equal(runIDs(ofA), []int64{cut, older}) {
+		t.Fatalf("runs of kitchen = %v (%v), want only the runs that held it", runIDs(ofA), err)
+	}
+	for _, r := range ofA {
+		if len(r.Items) != 2 || r.Items[0].DeviceID != a || r.Items[1].DeviceID != a || r.Items[1].Outcome != model.BackupOutcomeFailed {
+			t.Errorf("run %d items = %+v, want only kitchen's own two", r.ID, r.Items)
+		}
+	}
+	if ofB, err := s.ListBackupRuns(ctx, b, 10); err != nil || !slices.Equal(runIDs(ofB), []int64{newer}) || len(ofB[0].Items) != 1 {
+		t.Errorf("runs of attic = %+v (%v), want only the newest with its item", ofB, err)
+	}
+}
+
+// Why (#1242): the page of one run lists every device with its result and reason. It must come back with its
+// items exactly as written; an id that is a marker or unknown is no run (the page answers 404, not an empty run).
+func TestBackupRunByIDWithItems(t *testing.T) {
+	s, _, _ := newStore(t)
+	d := mustDevice(t, s, "kitchen", "10.0.0.1")
+	id, err := s.SaveBackupRun(ctx, sampleRun(1000, d, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := s.SaveBackupRun(ctx, model.BackupRun{Trigger: model.BackupRunMissed, StartedAt: ms(2000), Completed: true})
+	got, ok, err := s.BackupRun(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("run %d: ok=%v err=%v", id, ok, err)
+	}
+	want := sampleRun(1000, d, false)
+	if got.ID != id || got.Completed || got.Tried != 2 || got.OK != 1 || got.Failed != 1 || got.Skipped != 1 ||
+		!got.StartedAt.Equal(want.StartedAt) || !got.FinishedAt.Equal(want.FinishedAt) || len(got.Items) != 3 {
+		t.Fatalf("run = %+v, want the stored run with its three items", got)
+	}
+	for i, it := range got.Items {
+		w := want.Items[i]
+		if it.DeviceName != w.DeviceName || it.Outcome != w.Outcome || it.Reason != w.Reason || !it.At.Equal(w.At) {
+			t.Errorf("item %d = %+v, want %+v", i, it, w)
+		}
+	}
+	for _, bad := range []int64{marker, id + 100} {
+		if r, ok, err := s.BackupRun(ctx, bad); err != nil || ok {
+			t.Errorf("id %d = %+v ok=%v err=%v, want no run", bad, r, ok, err)
+		}
+	}
+}
+
+func runIDs(rs []model.BackupRun) []int64 {
+	out := make([]int64, len(rs))
+	for i, r := range rs {
+		out[i] = r.ID
+	}
+	return out
 }
