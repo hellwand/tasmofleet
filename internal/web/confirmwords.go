@@ -32,9 +32,11 @@ func (w confirmWords) attrs(action string) templ.Attributes {
 	return a
 }
 
-// cancelRemainingWords confirm "Cancel remaining" of a running transaction; text is what it does to the queued devices.
-func cancelRemainingWords(txn, text string) confirmWords {
-	return confirmWords{Title: "Cancel " + txn + "?", Text: text, Verb: "Cancel remaining", Dismiss: "Keep running"}
+// cancelRemainingWords confirm "Cancel remaining…" of a running transaction; text is what it does to the queued devices.
+// The title names what is cancelled, the devices that have not finished, not the transaction: the ones that are done or
+// failed stay as they are, and a flash that runs cannot be stopped (#1147).
+func cancelRemainingWords(text string) confirmWords {
+	return confirmWords{Title: "Cancel the remaining devices?", Text: text, Verb: "Cancel remaining", Dismiss: "Keep running"}
 }
 
 // cancelScheduleWords confirm cancelling a plan that has not started.

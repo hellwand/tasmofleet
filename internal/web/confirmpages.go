@@ -192,7 +192,7 @@ func (h *handler) batchCancelConfirm(w http.ResponseWriter, r *http.Request) {
 		Crumbs: []ui.Crumb{{Label: p.Batch.TxID(), Path: back}},
 		Last:   "Cancel",
 		Action: back + "/cancel", CancelHref: back,
-	}.words(cancelRemainingWords(p.Batch.TxID(), cancelText(p.Queued))))
+	}.words(cancelRemainingWords(cancelText(p.Queued))))
 }
 
 func (h *handler) jobCancelConfirm(w http.ResponseWriter, r *http.Request) {

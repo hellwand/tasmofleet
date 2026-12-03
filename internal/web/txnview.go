@@ -1,9 +1,18 @@
 package web
 
 import (
+	"bytes"
+	"context"
+	"hash/fnv"
+	"html"
+	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/a-h/templ"
 
 	"github.com/hellwand/tasmofleet/internal/firmware"
 	"github.com/hellwand/tasmofleet/internal/fwselect"
@@ -291,6 +300,11 @@ type txnPage struct {
 	Rows  []txnRow
 	Sel   *txnSel
 	Cards []fixCard
+	// Live is the sentence of the page's live region (#txn-live): the counts in words, "4 of 18 done, 1 failed".
+	// It changes with the counts only, so a screen reader hears it when something finished, never for a refresh.
+	Live string
+	// FirstFailed is the row of the first failed device ("1 failed" links to it); 0 when none failed.
+	FirstFailed model.JobID
 
 	// Template: an "Apply GPIO template" transaction (#327): one card per device with its four steps.
 	Template   bool
@@ -324,10 +338,13 @@ func policyBackKind(active bool) string {
 	return "primary"
 }
 
-// txnRow is one device of a transaction; the row links to its log.
+// txnRow is one device of a transaction: the row selects the device's log (Href), the device's name opens the device
+// (DeviceHref, empty once the device is gone: the name is then plain text).
 type txnRow struct {
 	JobID          model.JobID
 	Name, From, To string
+	DeviceHref     string
+	Err            string // the reason an ended job gives, under its version (#1147)
 	Upload         bool   // the image is pushed to the device (push where possible)
 	Build          string // the chip build the user chose (ESP32-S2), "" if none
 	Badge          string
@@ -336,6 +353,41 @@ type txnRow struct {
 	Pct            int
 	Href           string
 	Selected       bool
+}
+
+// RowsBefore are the rows down to the selected one and RowsAfter the rest; the log stands between the two, so on a phone
+// it opens directly under its row (#1147) and in the document order a screen reader reads. Without a selected row all
+// rows are before.
+func (p txnPage) RowsBefore() []txnRow {
+	for i, r := range p.Rows {
+		if r.Selected {
+			return p.Rows[:i+1]
+		}
+	}
+	return p.Rows
+}
+
+func (p txnPage) RowsAfter() []txnRow {
+	for i, r := range p.Rows {
+		if r.Selected {
+			return p.Rows[i+1:]
+		}
+	}
+	return nil
+}
+
+// Shape names the skeleton the live refresh keeps: the parts it swaps one by one are the same elements as long as the
+// shape is. A plan that starts or ends, or a log that appears, is another shape and the page is drawn again as a whole.
+func (p txnPage) Shape() string {
+	switch {
+	case p.Template:
+		return "template"
+	case p.Policy:
+		return "policy"
+	case p.Sel == nil:
+		return "rows"
+	}
+	return "rows-log"
 }
 
 // txnSel is the device whose log is open.
@@ -370,3 +422,46 @@ var errEvents = map[string]bool{"command_failed": true, "guard_refused": true, "
 // retryRunningWhy is what stands under "Retry failed" while devices of the transaction still run: the engine would
 // refuse a retry then (ErrBatchRunning), so the button says when it comes back (#1072).
 const retryRunningWhy = "Retry becomes available when every device has finished."
+
+// vpart draws one part of the transaction page that a refresh swaps on its own: the element with the given attributes
+// around the body, and data-v, a hash of the body's HTML. batch.js compares it with the one on the page and leaves a
+// part that did not change alone. The hash is of the markup the server draws, never of what the page's scripts did to
+// it afterwards, so a time that time.js rewrote does not make a part look changed.
+func vpart(tag string, attrs templ.Attributes, body templ.Component) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		var buf bytes.Buffer
+		if err := body.Render(ctx, &buf); err != nil {
+			return err
+		}
+		sum := fnv.New64a()
+		_, _ = sum.Write(buf.Bytes()) // a hash.Hash never fails to write
+		a := maps.Clone(attrs)
+		a["data-v"] = strconv.FormatUint(sum.Sum64(), 36)
+		if _, err := io.WriteString(w, "<"+tag); err != nil {
+			return err
+		}
+		keys := slices.Sorted(maps.Keys(a))
+		for _, k := range keys {
+			switch v := a[k].(type) {
+			case string:
+				if _, err := io.WriteString(w, " "+k+`="`+html.EscapeString(v)+`"`); err != nil {
+					return err
+				}
+			case bool:
+				if v {
+					if _, err := io.WriteString(w, " "+k); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if _, err := io.WriteString(w, ">"); err != nil {
+			return err
+		}
+		if _, err := w.Write(buf.Bytes()); err != nil {
+			return err
+		}
+		_, err := io.WriteString(w, "</"+tag+">")
+		return err
+	})
+}

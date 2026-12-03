@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/hellwand/tasmofleet/internal/fwselect"
@@ -16,11 +17,13 @@ import (
 // transactionsPage is /transactions: the running transactions as cards, then the history. The
 // list re-reads itself on job events (the cards' progress and the history's results move).
 templ transactionsPage(p txListView) {
-	@ui.PageHeader(txListTitle(p), txListSub(p)) {
-		if p.CanStart {
-			@ui.Button(ui.Btn{Label: "New update", Kind: "primary", Href: p.Base + "/updates/new"})
+	<div class="stick-head">
+		@ui.PageHeader(txListTitle(p), txListSub(p)) {
+			if p.CanStart {
+				@ui.Button(ui.Btn{Label: "New update", Kind: "primary", Href: p.Base + "/updates/new"})
+			}
 		}
-	}
+	</div>
 	<div hx-get={ p.Self } hx-trigger="sse:job throttle:2s" hx-select="#txlist" hx-target="#txlist" hx-swap="outerHTML">
 		@txList(p)
 	</div>
@@ -43,13 +46,10 @@ func txListSub(p txListView) string {
 
 templ txList(p txListView) {
 	<div id="txlist" class="upd">
-		if len(p.History) == 0 && len(p.Scheduled) == 0 {
+		if len(p.History) == 0 && len(p.Running) == 0 && len(p.Scheduled) == 0 {
+			// The page head has the one New update; the empty card does not repeat it (#1147).
 			@ui.Card("", "") {
-				@ui.Empty("No jobs yet", "Updates you start show up here.") {
-					if p.CanStart {
-						@ui.Button(ui.Btn{Label: "New update", Kind: "primary", Href: p.Base + "/updates/new"})
-					}
-				}
+				@ui.Empty("No jobs yet", "Updates you start show up here.")
 			}
 		} else {
 			for _, t := range p.Running {
@@ -117,14 +117,37 @@ templ txList(p txListView) {
 	</div>
 }
 
-// batchPageView is /transactions/{batch}. The whole body re-reads itself on job events and, while
-// the transaction runs, every 3 s (an event can arrive before its state is committed, and nothing
-// follows the last one), keeping the device whose log is open (?job=).
+// batchPageView is /transactions/{batch}. The page re-reads itself on job events and, while the transaction runs,
+// every 3 s (an event can arrive before its state is committed, and nothing follows the last one), keeping the device
+// whose log is open (?job=). The answer is not put in as a whole: batch.js swaps the parts that changed (hx-select-oob
+// names them) and keeps everything else, so focus, a text selection and the log's scroll position stay, and the live
+// region is one element that outlives every refresh (#1076).
 templ batchPageView(p txnPage) {
-	<div id="txn" hx-get={ p.LiveURL } hx-trigger="sse:job throttle:1s, sse:resync" hx-swap="innerHTML">
+	@txnLive(p)
+	<div
+		id="txn"
+		hx-get={ p.LiveURL }
+		hx-trigger="sse:job throttle:1s, sse:resync"
+		hx-swap="none"
+		hx-sync="this:replace"
+		hx-select-oob="#txn-live:innerHTML,#txn-top:innerHTML,#txn-rows-a:innerHTML,#txn-rows-b:innerHTML,#txn-log-head:innerHTML,#log-lines:innerHTML,#txn-cards:innerHTML"
+	>
 		@txnBody(p)
 	</div>
 	@txnDialog(p.CSRF)
+}
+
+// txnLive is the page's one live region: the counts in words ("4 of 18 done, 1 failed"), for a screen reader only (the
+// summary shows the counts). It stands outside #txn and is swapped by its text, so the node stays and its text
+// changes only when a count does.
+templ txnLive(p txnPage) {
+	<div id="txn-live" class="sr-only" role="status" aria-atomic="true">{ p.Live }</div>
+}
+
+// txnLiveBody is the answer of the live refresh: the live region and the body, which batch.js takes apart by id.
+templ txnLiveBody(p txnPage) {
+	@txnLive(p)
+	@txnBody(p)
 }
 
 // txnDialog is the confirmation of "Cancel remaining", filled by dialog.js from the button (the
@@ -144,9 +167,34 @@ templ txnDialog(csrf string) {
 	</dialog>
 }
 
+// txnBody is the page below the live region. Its parts (the ids txn-top, txn-rows-a, txn-log-head, log-lines, txn-rows-b
+// and txn-cards) are what a refresh swaps; each carries data-v, a hash of its HTML, so batch.js swaps only a part that
+// changed. data-shape names the skeleton: a refresh that brings another one draws the body again as a whole.
 templ txnBody(p txnPage) {
+	if p.Template || p.Policy {
+		<div class="upd-layout">
+			@vpart("div", templ.Attributes{"id": "txn-top", "class": "upd-top", "data-shape": p.Shape()}, txnTop(p))
+			@vpart("div", templ.Attributes{"id": "txn-cards"}, txnCards(p))
+		</div>
+	} else {
+		<div class={ "upd-layout", templ.KV("upd-layout-log", p.Sel != nil) }>
+			@vpart("div", templ.Attributes{"id": "txn-top", "class": "upd-top", "data-shape": p.Shape()}, txnTop(p))
+			@vpart("section", templ.Attributes{"id": "txn-rows-a", "class": "upd-rows", "aria-label": "Devices"}, txnRows(p.RowsBefore()))
+			if p.Sel != nil {
+				<section class="upd-log" aria-labelledby="log-h">
+					@vpart("div", templ.Attributes{"id": "txn-log-head", "class": "upd-log-head"}, txnLogHead(p))
+					@vpart("div", templ.Attributes{"id": "log-lines", "class": "upd-log-body", "tabindex": "0", "data-visual-mask": true}, txnLogLines(p.Sel))
+				</section>
+			}
+			@vpart("section", templ.Attributes{"id": "txn-rows-b", "class": "upd-rows", "aria-label": "More devices"}, txnRows(p.RowsAfter()))
+		</div>
+	}
+}
+
+// txnTop is the head of the page and the progress card: the part that says what the transaction is and how far it is.
+templ txnTop(p txnPage) {
 	if p.Active && !p.Waiting {
-		<span hidden hx-get={ p.LiveURL } hx-trigger="every 3s" hx-target="#txn" hx-swap="innerHTML"></span>
+		<span hidden hx-get={ p.LiveURL } hx-trigger="every 3s" hx-target="#txn" hx-swap="none"></span>
 	}
 	<div class="pghead upd-head">
 		<div class="pghead-t">
@@ -162,7 +210,7 @@ templ txnBody(p txnPage) {
 				<p class="pghead-sub"><span class="mono" data-visual-mask>{ p.ID }</span> · { p.Sub }</p>
 			}
 			if p.Policy {
-				<p class="pghead-sub" role="status">{ p.Status }</p>
+				<p class="pghead-sub">{ p.Status }</p>
 			}
 			if p.RetryOf != 0 || len(p.RetriedBy) > 0 {
 				<p class="pghead-sub upd-links">
@@ -205,8 +253,8 @@ templ txnBody(p txnPage) {
 					class={ "btn", templ.KV("btn-danger-link", p.Policy) }
 					href={ templ.SafeURL(p.Base + "/transactions/" + bid(p.Batch) + "/cancel") }
 					data-dialog="dlg-txn"
-					{ cancelRemainingWords(p.ID, p.CancelText).attrs(p.Base + "/transactions/" + bid(p.Batch) + "/cancel")... }
-				>Cancel remaining</a>
+					{ cancelRemainingWords(p.CancelText).attrs(p.Base + "/transactions/" + bid(p.Batch) + "/cancel")... }
+				>Cancel remaining…</a>
 			}
 			if p.Sched != nil && p.Sched.Again != nil {
 				<form method="post" action={ templ.SafeURL(p.Base + p.Sched.Again.Action) } class="pol-inline">
@@ -252,7 +300,7 @@ templ txnBody(p txnPage) {
 	if !p.Waiting || p.Failed > 0 {
 		@ui.CardOf(ui.CardData{ID: "batch-summary", Class: "upd-prog", Aria: "Progress"}) {
 			@ui.SegBar(p.Bar)
-			<div class="upd-counts" if !p.Policy { role="status" }>
+			<div class="upd-counts">
 				if p.NeverRan && p.Sched != nil && p.Sched.Kind == "notstarted" {
 					<span><b>{ strconv.Itoa(p.Total) }</b> not started</span>
 				} else if p.NeverRan {
@@ -271,7 +319,12 @@ templ txnBody(p txnPage) {
 						<span><b>{ strconv.Itoa(p.Done) }</b> done</span>
 						<span><b>{ strconv.Itoa(p.Running) }</b> in progress</span>
 						<span><b>{ strconv.Itoa(p.Queued) }</b> waiting</span>
-						<span><b class="upd-bad">{ strconv.Itoa(p.Failed) }</b> failed</span>
+						if p.FirstFailed != 0 {
+							// the way to the first failed device: its row is selected and brought into view (#1147)
+							<span><a class="upd-failed" href={ templ.SafeURL(p.Base + "/transactions/" + bid(p.Batch) + "?job=" + jid(p.FirstFailed)) }><b class="upd-bad">{ strconv.Itoa(p.Failed) }</b> failed</a></span>
+						} else {
+							<span><b class="upd-bad">{ strconv.Itoa(p.Failed) }</b> failed</span>
+						}
 					}
 					if p.Planned > 0 {
 						<span><b>{ strconv.Itoa(p.Planned) }</b> planned</span>
@@ -312,6 +365,10 @@ templ txnBody(p txnPage) {
 			</div>
 		}
 	}
+}
+
+// txnCards are the device cards of a "Make compliant" or an "Apply GPIO template" transaction.
+templ txnCards(p txnPage) {
 	if p.Template {
 		<div class="gt-txn">
 			@ui.CardStacks(3) {
@@ -324,7 +381,7 @@ templ txnBody(p txnPage) {
 				}
 			}
 		</div>
-	} else if p.Policy {
+	} else {
 		<div class="upd-cards">
 			for _, c := range p.Cards {
 				<section class="upd-dev" aria-label={ c.Name }>
@@ -353,63 +410,74 @@ templ txnBody(p txnPage) {
 				</section>
 			}
 		</div>
-	} else {
-		<div class={ "upd-cols", templ.KV("upd-cols-one", p.Waiting || p.NeverRan) }>
-			<section class="upd-rows" aria-label="Devices">
-				for _, r := range p.Rows {
-					<a class="upd-row" href={ templ.SafeURL(r.Href) } id={ "job-" + strconv.FormatInt(int64(r.JobID), 10) } if r.Selected {
-						aria-current="true"
-					}>
-						<span class="upd-row-name">{ r.Name }</span>
-						if r.From != "" || r.To != "" {
-							<span class="upd-row-ver">
-								{ r.From } → { r.To }
-								if r.Upload {
-									· upload
-								}
-								if r.Build != "" {
-									· build { r.Build }
-								}
-							</span>
-						}
-						<span class="upd-row-state">
-							@ui.Badge(r.Tone, r.Badge)
-							if r.Bar {
-								@ui.MiniBar(r.Pct)
-							}
-						</span>
-					</a>
+	}
+}
+
+// txnRows are device rows. A row is a container with two links and no link inside a link: the stretched selection link
+// (upd-row-pick) covers the row and opens the device's log without leaving the page (batch.js), and the device's name is the
+// link to the device (#1243). The text of the row lets the clicks through to the selection link.
+templ txnRows(rows []txnRow) {
+	for _, r := range rows {
+		<div class="upd-row" id={ "job-" + strconv.FormatInt(int64(r.JobID), 10) } if r.Selected {
+			aria-current="true"
+		}>
+			<a class="upd-row-pick" href={ templ.SafeURL(r.Href) } aria-label={ fmt.Sprintf("Log of %s", r.Name) } if r.Selected {
+				aria-current="true"
+			}></a>
+			<span class="upd-row-name">
+				if r.DeviceHref != "" {
+					<a class="upd-row-dev" href={ templ.SafeURL(r.DeviceHref) }>{ r.Name }</a>
+				} else {
+					{ r.Name }
 				}
-			</section>
-			if p.Sel != nil {
-				<section class="upd-log" aria-labelledby="log-h">
-					<div class="upd-log-head">
-						<span id="log-h">Log · { p.Sel.Name }</span>
-						<span class="upd-log-acts">
-							if p.Sel.CanCancel {
-								<a
-									href={ templ.SafeURL(p.Base + "/jobs/" + jid(p.Sel.JobID) + "/cancel") }
-									data-dialog="dlg-txn"
-									{ cancelUpdateWords(p.Sel.Name, jobRunningCancelText, false).attrs(p.Base + "/jobs/" + jid(p.Sel.JobID) + "/cancel")... }
-								>Cancel</a>
-							}
-							if p.Sel.CanRetry {
-								<a href={ templ.SafeURL(p.Base + "/transactions/" + bid(p.Batch) + "/retry?id=" + strconv.FormatInt(int64(p.Sel.DeviceID), 10)) }>Retry</a>
-							}
-							<button type="button" data-copy="#log-lines">Copy log</button>
-						</span>
-					</div>
-					<div class="upd-log-body" id="log-lines" tabindex="0" data-visual-mask>
-						for _, l := range p.Sel.Log {
-							<span class={ "upd-log-line", templ.KV("upd-log-err", l.Err) }><span class="upd-log-at"><time { ui.StampAttrs(l.At, ui.StampLog)... }>{ ui.StampText(l.At, ui.StampLog) }</time></span><span class="upd-log-t">@ui.SoftJSON(l.Text)</span></span>
-						}
-						if len(p.Sel.Log) == 0 {
-							<span class="upd-log-line"><span class="upd-log-t">No events yet.</span></span>
-						}
-					</div>
-				</section>
+			</span>
+			if r.From != "" || r.To != "" {
+				<span class="upd-row-ver">
+					{ r.From } → { r.To }
+					if r.Upload {
+						· upload
+					}
+					if r.Build != "" {
+						· build { r.Build }
+					}
+				</span>
+			}
+			<span class="upd-row-state">
+				@ui.Badge(r.Tone, r.Badge)
+				if r.Bar {
+					@ui.MiniBar(r.Pct)
+				}
+			</span>
+			if r.Err != "" {
+				<span class="upd-row-err">{ r.Err }</span>
 			}
 		</div>
+	}
+}
+
+templ txnLogHead(p txnPage) {
+	<span id="log-h">Log · { p.Sel.Name }</span>
+	<span class="upd-log-acts">
+		if p.Sel.CanCancel {
+			<a
+				href={ templ.SafeURL(p.Base + "/jobs/" + jid(p.Sel.JobID) + "/cancel") }
+				data-dialog="dlg-txn"
+				{ cancelUpdateWords(p.Sel.Name, jobRunningCancelText, false).attrs(p.Base + "/jobs/" + jid(p.Sel.JobID) + "/cancel")... }
+			>Cancel</a>
+		}
+		if p.Sel.CanRetry {
+			<a href={ templ.SafeURL(p.Base + "/transactions/" + bid(p.Batch) + "/retry?id=" + strconv.FormatInt(int64(p.Sel.DeviceID), 10)) }>Retry</a>
+		}
+		<button type="button" data-copy="#log-lines">Copy log</button>
+	</span>
+}
+
+templ txnLogLines(s *txnSel) {
+	for _, l := range s.Log {
+		<span class={ "upd-log-line", templ.KV("upd-log-err", l.Err) }><span class="upd-log-at"><time { ui.StampAttrs(l.At, ui.StampLog)... }>{ ui.StampText(l.At, ui.StampLog) }</time></span><span class="upd-log-t">@ui.SoftJSON(l.Text)</span></span>
+	}
+	if len(s.Log) == 0 {
+		<span class="upd-log-line"><span class="upd-log-t">No events yet.</span></span>
 	}
 }
 

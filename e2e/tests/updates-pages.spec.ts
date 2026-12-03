@@ -2,7 +2,7 @@ import { test, expect } from "../support/fixtures";
 import { contrast } from "../support/contrast";
 import { menuFloatProblem } from "../support/layout";
 import { hitBox } from "../support/target";
-import { openAdvanced, pickForUpdate, txnState } from "../support/updates";
+import { openAdvanced, pickForUpdate, sendToDevices, txnState } from "../support/updates";
 import type { Page } from "@playwright/test";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
@@ -101,21 +101,7 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 375, height: 812 }]) {
 /** openTxnLog sends a command to two devices and opens the log of the second one on the finished transaction's page. */
 async function openTxnLog(page: Page): Promise<string> {
   await page.setExtraHTTPHeaders(admin);
-  await page.goto(app.url + "/devices");
-  for (const name of ["plug-4m-http", "plug-4m"]) {
-    const row = page.getByRole("row").filter({ hasText: new RegExp(`${name}(\\s|$)`) });
-    await expect(row.getByText("Online", { exact: true })).toBeVisible({ timeout: 30_000 });
-    await row.getByRole("checkbox").check();
-  }
-  await page.locator("[data-bulkbar]").getByRole("button", { name: /Send command/ }).click();
-  await page.getByRole("textbox", { name: "Command" }).fill("Status 2");
-  await page.getByRole("button", { name: "Send to 2 devices" }).click();
-  await expect(page.getByRole("heading", { name: "Send Status 2 to 2 devices?" })).toBeVisible();
-  await page.getByRole("button", { name: "Send to 2 devices" }).click();
-  await expect(page).toHaveURL(/\/devices\/bulk\/result\/\d+/);
-  await page.goto(page.url().replace(/\/devices\/bulk\/result\/(\d+).*$/, "/transactions/$1")); // the transaction page keeps the logs
-  await expect(txnState(page)).toHaveText("Succeeded", { timeout: 60_000 });
-
+  await sendToDevices(page, app.url, ["plug-4m-http", "plug-4m"]);
   const second = page.locator(".upd-row").nth(1);
   const name = (await second.locator(".upd-row-name").innerText()).trim();
   await second.click();
@@ -130,11 +116,67 @@ test("the open log stays on its device while the page refreshes itself", async (
   const name = await openTxnLog(page);
   await page.evaluate(async () => {
     const htmx = (window as unknown as { htmx: { ajax: (m: string, u: string, o: object) => Promise<unknown> } }).htmx;
-    const url = document.getElementById("txn")!.getAttribute("hx-get") ?? "";
-    await Promise.all([1, 2].map(() => htmx.ajax("GET", url, { target: "#txn", swap: "innerHTML" })));
+    const url = document.getElementById("txn")!.getAttribute("hx-get") ?? ""; // drawn with the log the page opened with: the refresh asks for the open one (batch.js)
+    // the page keeps one refresh in flight (hx-sync): the second replaces the first, whose promise is rejected
+    await Promise.allSettled([1, 2].map(() => htmx.ajax("GET", url, { source: "#txn", target: "#txn", swap: "none" })));
   });
   await page.waitForTimeout(300); // the settle step runs after the swap
   await expect(page.locator("#log-h")).toHaveText(`Log · ${name}`);
+  await expect(page.locator(".upd-row[aria-current=true] .upd-row-name")).toHaveText(name);
+});
+
+type HtmxPage = { htmx: { trigger: (sel: string, ev: string) => void } };
+
+// Why (#1076): the live region is the one thing a screen reader is told about the counts. It was rebuilt with the whole
+// body on every job event and every 3 s, so a reader could not tell a change from a refresh. It is one element now, its
+// text is the counts in words, and a refresh that brings the same counts touches neither it nor any other part: the
+// keyboard focus on the log's button stays where it is.
+test("the live region changes only with the counts, and a refresh leaves what did not change alone", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openTxnLog(page);
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/live")) asked.push(r.url());
+  });
+  await page.getByRole("button", { name: "Copy log" }).focus();
+  await page.evaluate(() => {
+    const w = window as unknown as { __kept: { live: Element; log: Element; mutations: number } };
+    const live = document.getElementById("txn-live")!;
+    w.__kept = { live, log: document.getElementById("log-lines")!, mutations: 0 };
+    new MutationObserver((m) => {
+      w.__kept.mutations += m.length;
+    }).observe(live, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate(() => (window as unknown as HtmxPage).htmx.trigger("#txn", "sse:resync"));
+    await page.waitForTimeout(1700); // 10 s in all
+  }
+  expect(asked.length, "the page asked for its refresh").toBeGreaterThanOrEqual(6);
+  const kept = await page.evaluate(() => {
+    const w = window as unknown as { __kept: { live: Element; log: Element; mutations: number } };
+    return {
+      sameLive: document.getElementById("txn-live") === w.__kept.live,
+      sameLog: document.getElementById("log-lines") === w.__kept.log,
+      mutations: w.__kept.mutations,
+      focus: document.activeElement?.textContent,
+      statusInBody: document.querySelectorAll("#txn [role=status], #txn [aria-live]").length,
+    };
+  });
+  expect(kept).toEqual({ sameLive: true, sameLog: true, mutations: 0, focus: "Copy log", statusInBody: 0 });
+  await expect(page.locator("#txn-live")).toHaveText("2 of 2 done");
+});
+
+// Why (#1243): the name of a device in a row is the way to the device; the rest of the row selects the log. A click on
+// the name does not select the row (it leaves the page), and a modified click is the browser's.
+test("the device's name in a row opens the device, the rest of the row its log", async ({ page }) => {
+  const name = await openTxnLog(page);
+  const row = page.locator(".upd-row[aria-current=true]");
+  await expect(row.locator(".upd-row-dev")).toHaveText(name);
+  const url = page.url();
+  await row.locator(".upd-row-dev").click();
+  await expect(page).toHaveURL(/\/devices\/\d+$/);
+  await page.goBack();
+  await expect(page).toHaveURL(url); // the selection is in the address: Back lands on the same row
   await expect(page.locator(".upd-row[aria-current=true] .upd-row-name")).toHaveText(name);
 });
 

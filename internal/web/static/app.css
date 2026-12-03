@@ -9648,6 +9648,17 @@ nav.crumbs a {
   align-items: flex-start;
   margin-bottom: var(--sp-14);
 }
+/* A page's head that stays in view under the sticky header while its list scrolls (#1243): the Activity list's head,
+   from 45rem; on a phone the head would take a third of the screen. It paints the page's colour, so the rows passing
+   beneath do not show through. */
+@media (min-width: 45rem) {
+  .stick-head {
+    position: sticky;
+    top: var(--header-h);
+    z-index: var(--z-sticky);
+    background: var(--color-bg);
+  }
+}
 .upd-h1 {
   display: flex;
   align-items: center;
@@ -9693,24 +9704,88 @@ nav.crumbs a {
 .upd-warn {
   color: var(--color-warn-fg);
 }
+.upd-counts a.upd-failed {
+  color: inherit;
+  text-decoration: none;
+}
+.upd-counts a.upd-failed:hover {
+  text-decoration: underline;
+}
 .upd-of {
   color: var(--color-text-3);
 }
-.upd-cols {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-14);
-  align-items: flex-start;
+/* the page of one transaction: the head and progress (.upd-top), the device rows, the log of one device. On a phone they
+   stand in the order they are read: the rows down to the selected one, its log directly under it, the rest of the rows
+   (the server splits the list there, #1147). From 45rem the rows are the left column and the log the right one; the head
+   and the log stay under the sticky header while the list scrolls (#1243), both at var(--header-h): the layers are the
+   page's own (--z-sticky), no pixel tops. The grid's last track takes the log's height when it is taller than the rows,
+   so the rows never move for it. */
+.upd-top {
+  display: flow-root;
 }
 .upd-rows {
-  flex: 2 1 460px;
   max-width: 100%;
   overflow: hidden;
   border: var(--hair-w) solid var(--color-border);
   border-radius: var(--r-card);
   background: var(--color-surface);
 }
+.upd-rows:empty {
+  display: none;
+}
+.upd-rows .upd-row:last-child {
+  border-bottom: 0;
+}
+@media (min-width: 45rem) {
+  .upd-layout-log {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: var(--sp-14);
+    align-items: start;
+  }
+  .upd-layout-log .upd-top {
+    grid-column: 1;
+    grid-row: 1;
+    position: sticky;
+    top: var(--header-h);
+    z-index: var(--z-sticky);
+    padding-bottom: var(--sp-14);
+    background: var(--color-bg);
+  }
+  .upd-layout-log #txn-rows-a {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .upd-layout-log #txn-rows-b {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  /* the two lists are one list in the left column: joined, not two boxes */
+  .upd-layout-log #txn-rows-a:has(~ #txn-rows-b:not(:empty)) {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    border-bottom: 0;
+  }
+  .upd-layout-log #txn-rows-a:has(~ #txn-rows-b:not(:empty)) .upd-row:last-child {
+    border-bottom: var(--hair-w) solid var(--color-border);
+  }
+  .upd-layout-log #txn-rows-b {
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  .upd-layout-log .upd-log {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    position: sticky;
+    top: var(--header-h);
+    z-index: var(--z-sticky);
+    margin-block: 0;
+  }
+}
 .upd-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -9721,20 +9796,46 @@ nav.crumbs a {
   box-shadow: inset 2px 0 0 transparent;
   background: var(--color-surface);
   color: var(--color-text);
-  text-decoration: none;
 }
 .upd-row:hover {
-  color: var(--color-text);
+  background: var(--color-surface-2);
 }
 .upd-row[aria-current="true"] {
   box-shadow: inset 2px 0 0 var(--color-accent);
   background: var(--color-surface-2);
+}
+/* The selection link covers the whole row (the row's text lets the pointer through to it); the device's name is the
+   one other link and lies above it. The row is a container, so no link holds another (#1243). */
+.upd-row-pick {
+  position: absolute;
+  inset: 0;
+}
+.upd-row-pick:focus-visible {
+  outline-offset: calc(-1 * var(--focus-offset));
+}
+.upd-row > :not(.upd-row-pick) {
+  position: relative;
+  pointer-events: none;
+}
+.upd-row .upd-row-dev {
+  pointer-events: auto;
+  color: var(--color-accent-fg);
+  text-decoration: none;
+}
+.upd-row .upd-row-dev:hover {
+  text-decoration: underline;
 }
 .upd-row-name {
   flex: 1 1 200px;
   min-width: 0;
   font-size: var(--fs-ui);
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.upd-row-err {
+  flex: 1 0 100%;
+  font-size: var(--fs-small);
+  color: var(--color-danger-fg);
   overflow-wrap: anywhere;
 }
 .upd-row-ver {
@@ -9763,10 +9864,8 @@ nav.crumbs a {
   color: var(--color-text-3);
 }
 .upd-log {
-  position: sticky;
-  top: 110px;
-  flex: 1 1 320px;
   max-width: 100%;
+  margin-block: var(--sp-14);
   overflow: hidden;
   border: var(--hair-w) solid var(--color-border);
   border-radius: var(--r-card);
@@ -16522,9 +16621,6 @@ a[aria-busy="true"]::after {
   margin: var(--sp-10) 0 0;
   font-size: var(--fs-meta);
   color: var(--color-text-2);
-}
-.upd-cols-one .upd-rows {
-  flex: 1 1 100%;
 }
 
 /* the help line on the broker ACL where the notice does not stand (#1078): the setup's broker fields, the device's

@@ -259,7 +259,7 @@ button is danger-solid and repeats the verb with the object ("Power off 6 device
 "Cancel remaining"); a destructive dialog opens with the focus on Cancel (#1093). Restart, Power off, Restore,
 Cancel remaining, Delete and Reset settings are destructive; Deactivate is a default entry in the row menu and a
 default button on the user page, and danger-solid in its dialog. A trigger that only asks for the confirmation
-has no "…" (Restart, Restore, Reset settings, Deactivate, Delete of a device, a user, a rule or a file; the device's
+has no "…" (Restart, Restore, Reset settings, Deactivate, Delete of a device, a user, a rule or a file; "Cancel remaining…" keeps its dots: the dialog asks which devices it stops, #1147; the device's
 Delete asks one question, "Also delete its backups", inside its dialog, #1123); one that leads to a page asking for more
 input keeps it. The edit page's "Delete device" (no dots) stands after the form, set apart from Cancel and Save, and opens the same dialog (#1122); a form cannot nest, so the dialog is drawn after the form too. The Reset
 settings strip keeps its frame, neutral, and its trigger is a default button. A quick command of the console that
@@ -753,8 +753,9 @@ same ring until the page arrives.
   (the checkbox points at it with `aria-describedby`). The footer is one centred line: the hint first (it shows only
   while the ticks differ from the drawn plan; below 45rem it takes its own line above the buttons), then Cancel, Update
   plan and the primary Make compliant. The job page of a Make compliant run (only that one: update and template jobs keep
-  their look) says in a `role=status` line what it is doing ("Changing 2 devices · 1 done", "Finished · 2 of 2 devices
-  changed"; the counts strip below is then plain text, so one region announces the progress). While it runs nothing is
+  their look) says in a line what it is doing ("Changing 2 devices · 1 done", "Finished · 2 of 2 devices
+  changed"); the one live region of every job page (`#txn-live`, `role=status`, outside what a refresh swaps, #1076)
+  carries that sentence, and the line and the counts strip in the page are plain text. While it runs nothing is
   primary and "Cancel remaining" is a danger link; once it has finished "Back to policy" is primary. The page stays on
   the Activity entry of the menu (#1000: a job lives where the trail points), not on Policy; in Simple mode the way back
   is "Back to activity" as before.
@@ -850,6 +851,16 @@ same ring until the page arrives.
   fills from the `data-dlg-*` attributes of the link that opened it, so the list does not carry
   a dialog per device. The device list does not reload while a menu or dialog is open or rows
   are selected (`select.js`).
+- **The page of one job (Activity).** Its head and progress card (`#txn-top`), the device rows and the log are parts
+  that the live refresh swaps one by one when their `data-v` hash changed (`batch.js`; `hx-select-oob` on `#txn`), so
+  focus, a text selection and the log's scroll stay. The one live region is `#txn-live` (`role=status`, screen readers
+  only), outside the swapped body, with the counts in words ("4 of 18 done, 1 failed"); nothing else is live. A row
+  is a container (`.upd-row`) with a stretched selection link (`.upd-row-pick`, the log opens without a page load and the
+  address follows with `?job=`) and the device's name as the one other link; a failed row shows its error under the
+  version. The rows are split at the selected one so the log stands under its row in the document on a phone; from
+  45rem the rows are the left column and the log the right one. From 45rem the head with the progress and the log stay
+  under the sticky header at `top: var(--header-h)`, `z-index: var(--z-sticky)`, with no pixel offset; the Activity
+  list's head (`.stick-head`) does the same.
 - **Dialog openers.** Opening a dialog closes any open Actions menu (`dialog.js`). When the
   confirming verb is itself "Cancel ..." the opener sets `data-dlg-dismiss` ("Keep running") so
   the two buttons never read alike.

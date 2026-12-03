@@ -188,7 +188,7 @@ func TestRunningPolicyJobHasNoPrimaryAction(t *testing.T) {
 			{ID: 2, BatchID: 7, DeviceID: 2, Kind: model.KindPolicy, Commands: "TelePeriod 300", State: second, CreatedBy: "adam", CreatedAt: now},
 		}
 	}
-	status := regexp.MustCompile(`<p class="pghead-sub" role="status">([^<]*)</p>`)
+	status := regexp.MustCompile(`<div id="txn-live" class="sr-only" role="status" aria-atomic="true">([^<]*)</div>`)
 
 	j.jobs = policyJobs(model.JobApplying)
 	_, body := e.do(t, "GET", "/transactions/7", "admin", nil)
@@ -196,7 +196,7 @@ func TestRunningPolicyJobHasNoPrimaryAction(t *testing.T) {
 	if strings.Contains(acts, "btn-primary") {
 		t.Errorf("a running job has no primary button: %s", acts)
 	}
-	if !strings.Contains(acts, `class="btn btn-danger-link"`) || !strings.Contains(acts, ">Cancel remaining<") {
+	if !strings.Contains(acts, `class="btn btn-danger-link"`) || !strings.Contains(acts, ">Cancel remaining…<") {
 		t.Errorf("Cancel remaining is a danger link while the job runs: %s", acts)
 	}
 	if !strings.Contains(acts, ">Back to policy<") {
@@ -205,8 +205,8 @@ func TestRunningPolicyJobHasNoPrimaryAction(t *testing.T) {
 	if m := status.FindStringSubmatch(body); m == nil || m[1] != "Changing 2 devices · 1 done" {
 		t.Errorf("the running status line, got %v", m)
 	}
-	if txn := between(body, `<div id="txn"`, "</main>"); strings.Count(txn, `role="status"`) != 1 || !strings.Contains(txn, `<div class="upd-counts">`) {
-		t.Errorf("one live region in the job, not two that announce the same progress: the counts below it are plain text")
+	if txn := between(body, `<div id="txn"`, "</main>"); strings.Contains(txn, `role="status"`) || !strings.Contains(txn, `<div class="upd-counts">`) || !strings.Contains(txn, `<p class="pghead-sub">Changing 2 devices · 1 done</p>`) {
+		t.Errorf("the live region stands outside what a refresh swaps (#1076): the status line and the counts in the body are plain text")
 	}
 
 	j.jobs = policyJobs(model.JobSucceeded)
@@ -219,16 +219,20 @@ func TestRunningPolicyJobHasNoPrimaryAction(t *testing.T) {
 		t.Errorf("the finished status line, got %v", m)
 	}
 
-	// an update batch keeps its look: a plain Cancel remaining, no policy status line
+	// an update batch keeps its look: a plain Cancel remaining, no policy status line; its live region says the counts
 	j.jobs = []model.Job{{ID: 3, BatchID: 8, DeviceID: 1, State: model.JobQueued, TargetRelease: "16.1.0", CreatedAt: now}}
 	_, body = e.do(t, "GET", "/transactions/8", "admin", nil)
-	if strings.Contains(body, "btn-danger-link") || status.MatchString(body) || !strings.Contains(body, `<div class="upd-counts" role="status">`) || !strings.Contains(sliceBetween(body, `<div class="pghead-acts">`, `</div>`), `class="btn"`) {
+	if m := status.FindStringSubmatch(body); m == nil || m[1] != "0 of 1 done" || strings.Contains(body, `<p class="pghead-sub">Changing`) {
+		t.Errorf("an update batch's live region, got %v", m)
+	}
+	if strings.Contains(body, "btn-danger-link") || !strings.Contains(body, `<div class="upd-counts">`) || !strings.Contains(sliceBetween(body, `<div class="pghead-acts">`, `</div>`), `class="btn"`) {
 		t.Errorf("an update batch is unchanged: %s", sliceBetween(body, `<div class="pghead-acts">`, `</div>`))
 	}
 }
 
-// Why: the history is one row per transaction, newest first, with what it did and how it ended;
-// a running one is also on top as a card with its progress.
+// Why (#1147): the history is one row per transaction that has ended, newest first, with what it did and how it
+// ended; a running one is its card on top and nothing else. Shown in both, "History" held a job that was not history
+// and the same transaction looked two ways (a card with progress, a row with a badge).
 func TestTransactionsListRunningCardAndHistory(t *testing.T) {
 	e, _, j, _ := setupOTA(t)
 	now := time.Now()
@@ -239,18 +243,38 @@ func TestTransactionsListRunningCardAndHistory(t *testing.T) {
 	}
 	_, page := e.do(t, "GET", "/transactions", "operator", nil)
 	body := between(page, `<main id="main" tabindex="-1">`, "</main>") // the status bar below it names the running transaction too
-	card := strings.Index(body, `class="txn-card"`)
-	tx5, tx4 := strings.LastIndex(body, ">TX-0005<"), strings.Index(body, ">TX-0004<")
-	if card < 0 || tx5 < 0 || tx4 < 0 || tx5 > tx4 || card > tx5 {
-		t.Fatalf("want the running card, then TX-0005 before TX-0004: %s", body)
+	card, hist := strings.Index(body, `class="txn-card"`), strings.Index(body, `id="hist-h"`)
+	if card < 0 || hist < 0 || card > hist {
+		t.Fatalf("want the running card above the history: %s", body)
 	}
-	if !strings.Contains(body, "1 of 2 done") || !strings.Contains(body, ">Update to Tasmota 16.1.0<") || !strings.Contains(body, ">2 devices<") {
-		t.Errorf("the running transaction's card or row lacks its facts: %s", body)
+	if n := strings.Count(body, ">TX-0005<"); n != 1 || strings.Contains(body[hist:], ">TX-0005<") {
+		t.Errorf("the running transaction is listed %d times, and not in the history: %s", n, body[hist:])
+	}
+	if !strings.Contains(body[hist:], ">TX-0004<") || !strings.Contains(body, "1 of 2 done") || !strings.Contains(body, ">Update to Tasmota 16.1.0<") {
+		t.Errorf("the card or the history row lacks its facts: %s", body)
 	}
 }
 
-// Why (#1199): the running card says when the transaction started, and says it with the same instant as its
-// history row, so the planned-start rule (#825) lives in one place and the two never differ.
+// Why (#1147): a page with running jobs only has no history, and must not read "No jobs yet" while the cards above
+// stand; and with nothing at all the page head's New update is the only one (the empty card repeated it).
+func TestTransactionsListWithOnlyRunningJobsAndTheEmptyState(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	j.jobs = []model.Job{{ID: 3, BatchID: 5, DeviceID: 2, State: model.JobQueued, TargetRelease: "16.1.0", CreatedAt: time.Now()}}
+	_, page := e.do(t, "GET", "/transactions", "operator", nil)
+	body := between(page, `<main id="main" tabindex="-1">`, "</main>")
+	if strings.Contains(body, "No jobs yet") || strings.Contains(body, `id="hist-h"`) || !strings.Contains(body, `class="txn-card"`) {
+		t.Errorf("a page with a running job and no history: %s", body)
+	}
+	j.jobs = nil
+	_, page = e.do(t, "GET", "/transactions", "operator", nil)
+	body = between(page, `<main id="main" tabindex="-1">`, "</main>")
+	if !strings.Contains(body, "No jobs yet") || strings.Count(body, ">New update<") != 1 {
+		t.Errorf("the empty page has %d New update buttons, want the page head's only: %s", strings.Count(body, ">New update<"), body)
+	}
+}
+
+// Why (#1199): the running card says when the transaction started. The history no longer holds a running transaction
+// (#1147), so the card is the one place for that instant.
 func TestTransactionsRunningCardShowsStart(t *testing.T) {
 	e, _, j, _ := setupOTA(t)
 	at := time.Now().Add(-25 * time.Minute)
@@ -261,8 +285,8 @@ func TestTransactionsRunningCardShowsStart(t *testing.T) {
 	if !strings.Contains(card, "started "+stamp) {
 		t.Errorf("the running card does not say when it started: %s", card)
 	}
-	if n := strings.Count(between(page, `<main id="main" tabindex="-1">`, "</main>"), `datetime="`+at.UTC().Format(time.RFC3339)+`"`); n != 2 {
-		t.Errorf("the card and the history row show %d times the instant, want both", n)
+	if n := strings.Count(between(page, `<main id="main" tabindex="-1">`, "</main>"), `datetime="`+at.UTC().Format(time.RFC3339)+`"`); n != 1 {
+		t.Errorf("the instant is shown %d times, want once on the card", n)
 	}
 }
 
@@ -545,5 +569,236 @@ func TestTransactionsHistoryIsATableWithTheResultInItsOwnColumn(t *testing.T) {
 		if !strings.Contains(between(row, `data-label="Result">`, `</td>`), `class="bdg t-`) {
 			t.Errorf("%s: the result badge is not in the cell labelled Result: %s", id, row)
 		}
+	}
+}
+
+// failedTxn is a transaction of three devices of which the second failed with a reason the engine stored twice: on the
+// job and on the ending event (ota/engine.go apply: a terminal row always carries the reason).
+func failedTxn(j *fakeJobs, reason string) {
+	now := time.Now()
+	j.jobs = []model.Job{
+		{ID: 1, BatchID: 7, DeviceID: 1, State: model.JobSucceeded, TargetRelease: "16.1.0", CreatedAt: now},
+		{ID: 2, BatchID: 7, DeviceID: 2, State: model.JobFailed, TargetRelease: "16.1.0", LastError: reason, CreatedAt: now, UpdatedAt: now},
+		{ID: 3, BatchID: 7, DeviceID: 3, State: model.JobFailed, TargetRelease: "16.1.0", LastError: "another reason", CreatedAt: now, UpdatedAt: now},
+	}
+	j.events = map[model.JobID][]model.JobEvent{
+		2: {
+			{JobID: 2, At: now, From: model.JobQueued, To: model.JobPreflight, Event: "start"},
+			{JobID: 2, At: now.Add(time.Minute), From: model.JobAwaitReboot, To: model.JobFailed, Event: "timeout", Detail: reason},
+		},
+	}
+}
+
+// logTexts are the texts of the log lines of the page, in order.
+func logTexts(body string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`<span class="upd-log-t">(.*?)</span></span>`).FindAllStringSubmatch(between(body, `id="log-lines"`, "</section>"), -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// Why (#1147): why a device failed was only in a log the person had to open, and the log said it twice (the ending
+// event stores the reason, and the page appended the job's error again: "Timeout device did not come back", then
+// "Error: device did not come back"). The row of a failed device shows the reason, and the log opens with it, once.
+func TestFailedDeviceRowShowsItsErrorAndTheLogOpensWithItOnce(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "device did not come back")
+	_, body := e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	row := between(body, `id="job-2"`, "</div>")
+	if !strings.Contains(row, `<span class="upd-row-err">device did not come back</span>`) {
+		t.Errorf("the failed row does not say why: %s", row)
+	}
+	if strings.Contains(between(body, `id="job-1"`, "</div>"), "upd-row-err") {
+		t.Errorf("a device that succeeded shows an error line")
+	}
+	lines := logTexts(body)
+	if len(lines) != 2 || lines[0] != "Error: device did not come back" || !strings.HasPrefix(lines[1], "Start:") {
+		t.Errorf("the log opens with the error, once, then what happened: %q", lines)
+	}
+	if n := strings.Count(between(body, `id="log-lines"`, "</section>"), "device did not come back"); n != 1 {
+		t.Errorf("the reason stands %d times in the log, want once", n)
+	}
+	// the line is dropped for what the event stored, not for how it reads: an ending event with another detail stays
+	failedTxn(j, "device did not come back")
+	j.events[2][1].Detail = "the device said something else"
+	_, body = e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	if lines := logTexts(body); len(lines) != 3 || lines[0] != "Error: device did not come back" {
+		t.Errorf("an event that says something else is not a duplicate: %q", lines)
+	}
+	// most failure paths store the error as withErr(reason, err) = "reason: err" and the ending event's detail as err
+	failedTxn(j, "preflight failed: HTTP 401")
+	j.events[2][1].Event, j.events[2][1].Detail = "command_failed", "HTTP 401"
+	_, body = e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	if lines := logTexts(body); len(lines) != 2 || lines[0] != "Error: preflight failed: HTTP 401" || !strings.HasPrefix(lines[1], "Start:") {
+		t.Errorf("the reason stands twice when the ending event holds only the tail of the error: %q", lines)
+	}
+}
+
+// Why (#1147): the error is the reason a device FAILED. A device cancelled during a retry still carries the error of the
+// try before in LastError; the row must not show it in red as if it were why the person's stop ended it, and its log
+// opens with what happened, the old error stays at the end where it happened.
+func TestCancelledDeviceDoesNotShowItsOldErrorAsTheReason(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "device did not come back")
+	j.jobs[1].State = model.JobCancelled
+	j.events[2][1] = model.JobEvent{JobID: 2, At: time.Now(), From: model.JobPreflight, To: model.JobCancelled, Event: "cancel", Detail: "Cancelled by admin"}
+	_, body := e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	if strings.Contains(between(body, `id="job-2"`, "</div>"), "upd-row-err") {
+		t.Errorf("a cancelled device shows an old error as its reason")
+	}
+	if lines := logTexts(body); len(lines) == 0 || strings.HasPrefix(lines[0], "Error:") {
+		t.Errorf("the log of a cancelled device opens with an old error: %q", lines)
+	}
+}
+
+// Why (#1147): a job that is still running keeps its error where it happened (at the end of its log): only a job that
+// has ended repeats its reason on the ending event, and the log of a running job must not start with an old error.
+func TestRunningDevicesErrorStaysAtTheEndOfItsLog(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "x")
+	j.jobs[1].State, j.jobs[1].LastError = model.JobAwaitReboot, "device busy again"
+	j.events[2] = j.events[2][:1] // it has not ended: no ending event
+	_, body := e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	lines := logTexts(body)
+	if len(lines) != 2 || lines[1] != "Error: device busy again" || strings.Contains(between(body, `id="job-2"`, "</div>"), "upd-row-err") {
+		t.Errorf("a running device's error: %q", lines)
+	}
+}
+
+// Why (#1147): a refusal of a scheduled start is worded once, for the row and the log alike, so the two never differ.
+func TestScheduledRefusalIsWordedTheSameOnTheRowAndInTheLog(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "the device was not free for the whole window")
+	_, body := e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	want := "Device was busy for the whole window"
+	if !strings.Contains(between(body, `id="job-2"`, "</div>"), `<span class="upd-row-err">`+want+`</span>`) || logTexts(body)[0] != "Error: "+want {
+		t.Errorf("the row and the log word the refusal differently: %q", logTexts(body))
+	}
+}
+
+// Why (#1147): "1 failed" is the way to the failed device: it links to the first failed row (the page opens on it).
+func TestFailedCountLinksTheFirstFailedRow(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "device did not come back")
+	_, body := e.do(t, "GET", "/transactions/7?job=1", "operator", nil)
+	sum := between(body, `id="batch-summary"`, "</section>")
+	if !strings.Contains(sum, `<a class="upd-failed" href="/tf/transactions/7?job=2"><b class="upd-bad">2</b> failed</a>`) {
+		t.Errorf("the failed count does not link the first failed row: %s", sum)
+	}
+	j.jobs = j.jobs[:1]
+	_, body = e.do(t, "GET", "/transactions/7", "operator", nil)
+	if strings.Contains(between(body, `id="batch-summary"`, "</section>"), "upd-failed") {
+		t.Errorf("nothing failed, nothing to link")
+	}
+}
+
+// Why (#1243): a row is a container with two links and no link inside a link (invalid HTML, and two things to press):
+// the stretched selection link opens the log, the device's name opens the device. A device that is gone has no page,
+// so its name is no link.
+func TestRowHasASelectionLinkAndTheDeviceLinkWithoutNesting(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "device did not come back")
+	j.jobs = append(j.jobs, model.Job{ID: 4, BatchID: 7, DeviceID: 99, State: model.JobSucceeded, TargetRelease: "16.1.0", CreatedAt: time.Now()})
+	_, body := e.do(t, "GET", "/transactions/7?job=2", "operator", nil)
+	rows := regexp.MustCompile(`(?s)<div class="upd-row"[^>]*>(.*?)</div>`).FindAllStringSubmatch(body, -1)
+	if len(rows) != 4 {
+		t.Fatalf("%d rows, want 4: %s", len(rows), body)
+	}
+	for _, r := range rows {
+		if n := strings.Count(r[1], "<a "); n < 1 || n > 2 || regexp.MustCompile(`(?s)<a [^>]*>[^<]*<a `).MatchString(r[1]) {
+			t.Errorf("a row has %d links, or a link inside a link: %s", n, r[1])
+		}
+	}
+	if !strings.Contains(rows[0][1], `<a class="upd-row-pick" href="/tf/transactions/7?job=1" aria-label="Log of kitchen"></a>`) || !strings.Contains(rows[0][1], `<a class="upd-row-dev" href="/tf/devices/1">kitchen</a>`) {
+		t.Errorf("the row lacks its selection link or the link to the device: %s", rows[0][1])
+	}
+	if !strings.Contains(rows[1][0], `aria-current="true"`) || !strings.Contains(rows[1][1], `upd-row-pick" href="/tf/transactions/7?job=2" aria-label="Log of`) || !strings.Contains(between(rows[1][1], "upd-row-pick", ">"), `aria-current="true"`) {
+		t.Errorf("the selected row does not say it is current on the focusable link, where a screen reader reads it: %s", rows[1][0])
+	}
+	if strings.Contains(rows[0][1], "aria-current") {
+		t.Errorf("a row that is not selected says it is current")
+	}
+	if strings.Contains(rows[3][1], "upd-row-dev") || !strings.Contains(rows[3][1], "upd-row-pick") {
+		t.Errorf("a device that is gone is a link to a page that is not there: %s", rows[3][1])
+	}
+}
+
+// Why (#1147): on a phone the log of the selected device opens directly under its row, and the document says so (the
+// order a screen reader and the Tab key follow): the rows down to the selected one, its log, the rest.
+func TestLogStandsUnderTheSelectedRow(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "device did not come back")
+	for _, c := range []struct{ job, before, after string }{
+		{"1", `id="job-1"`, `id="job-2"`},
+		{"2", `id="job-2"`, `id="job-3"`},
+		{"3", `id="job-3"`, `id="txn-rows-b"`},
+	} {
+		_, body := e.do(t, "GET", "/transactions/7?job="+c.job, "operator", nil)
+		row, log, rest := strings.Index(body, c.before), strings.Index(body, `id="log-lines"`), strings.Index(body, c.after)
+		if row < 0 || log < row || rest < log {
+			t.Errorf("job %s: row %d, log %d, next %d: the log is not directly under its row", c.job, row, log, rest)
+		}
+	}
+}
+
+// Why (#1076): the live region says the counts in words and is one element outside everything a refresh swaps, so a
+// screen reader hears a change of the counts and nothing else; the answer of the refresh carries the same sentence.
+func TestLiveRegionIsOneStatusLineOutsideTheSwappedBody(t *testing.T) {
+	e, _, j, _ := setupOTA(t)
+	failedTxn(j, "device did not come back")
+	_, body := e.do(t, "GET", "/transactions/7", "operator", nil)
+	live := `<div id="txn-live" class="sr-only" role="status" aria-atomic="true">1 of 3 done, 2 failed</div>`
+	if !strings.Contains(body, live) || strings.Index(body, live) > strings.Index(body, `<div id="txn"`) {
+		t.Errorf("the live region is not the counts sentence before #txn: %s", between(body, `id="txn-live"`, "</div>"))
+	}
+	if txn := between(body, `<div id="txn"`, "</main>"); strings.Contains(txn, `role="status"`) || strings.Contains(txn, "aria-live") {
+		t.Errorf("a live region inside the swapped body is rebuilt on every refresh and read again")
+	}
+	_, live2 := e.do(t, "GET", "/transactions/7/live?job=3", "operator", nil)
+	if !strings.Contains(live2, live) || !strings.Contains(live2, `id="txn-top"`) || !strings.Contains(live2, `id="log-lines"`) {
+		t.Errorf("the refresh does not answer with the live region and the parts: %s", live2)
+	}
+}
+
+// Why (#1076): the sentence follows the counts and says nothing about what is not a count (a progress bar, a step);
+// the same counts give the same sentence, so a refresh that changes none changes nothing for a screen reader.
+func TestTxnLiveText(t *testing.T) {
+	for _, c := range []struct {
+		p    txnPage
+		want string
+	}{
+		{txnPage{Total: 18, Done: 4, Failed: 1}, "4 of 18 done, 1 failed"},
+		{txnPage{Total: 3, Done: 3}, "3 of 3 done"},
+		{txnPage{Total: 3, Done: 1, Canceled: 2}, "1 of 3 done, 2 cancelled"},
+		{txnPage{Total: 3, Done: 2, Failed: 1, Template: true}, "2 of 3 applied, 1 failed"},
+		{txnPage{Total: 2, NeverRan: true}, "2 devices cancelled"},
+		{txnPage{Total: 1, NeverRan: true}, "1 device cancelled"},
+		{txnPage{Total: 1, Sched: &txnSched{Kind: "notstarted"}}, "1 device not started"},
+		{txnPage{Total: 4, Sched: &txnSched{Kind: "notstarted"}}, "4 devices not started"},
+		{txnPage{Total: 5, Done: 2, Failed: 1, Canceled: 2}, "2 of 5 done, 1 failed, 2 cancelled"},
+		{txnPage{Total: 2, Waiting: true}, "Waiting for the planned start"},
+		{txnPage{Policy: true, Status: "Changing 2 devices · 1 done"}, "Changing 2 devices · 1 done"},
+	} {
+		if got := txnLiveText(c.p); got != c.want {
+			t.Errorf("txnLiveText(%+v) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}
+
+// Why (#1147): the dialog asks what is cancelled, the devices that have not finished, not the transaction (the ones that
+// are done or failed stay as they are); the trigger has its dots, the verb in the dialog does not. The page without
+// JavaScript has one heading with the question.
+func TestCancelRemainingSaysWhatIsCancelled(t *testing.T) {
+	e, _, _, _ := setupOTA(t)
+	_, body := e.do(t, "GET", "/transactions/7", "operator", nil)
+	opener := tagOf(t, body, `data-dlg-title="Cancel the remaining devices?"`)
+	if !strings.Contains(opener, `data-dlg-verb="Cancel remaining"`) || !strings.Contains(body, ">Cancel remaining…</a>") {
+		t.Errorf("the opener's words: %s", opener)
+	}
+	_, page := e.do(t, "GET", "/transactions/7/cancel", "operator", nil)
+	main := between(page, `<main id="main" tabindex="-1">`, "</main>")
+	if strings.Count(main, ">Cancel the remaining devices?<") != 1 || strings.Contains(main, "<h2") || strings.Contains(main, "Cancel TX-0007?") {
+		t.Errorf("the confirmation page repeats its heading or keeps the old title: %s", main)
 	}
 }

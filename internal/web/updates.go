@@ -1029,6 +1029,10 @@ type logLine struct {
 	At   time.Time
 	Text string
 	Err  bool // the event reports a failure
+	// To and Detail are the event's own target state and detail, as stored: the log of a failed device drops the
+	// ending event that only says again what its error line says (selectedLog), judged on these, never on the text.
+	To     model.JobState
+	Detail string
 }
 
 type batchPage struct {
@@ -1091,7 +1095,7 @@ func (h *handler) jobViews(r *http.Request, f store.JobFilter) ([]jobView, bool,
 				if t, ok := oldImageLegText(e, j, eventStageMinimal(evs, i, j)); ok && loader == legOldImage {
 					text = t
 				}
-				v.Log = append(v.Log, logLine{At: e.At, Text: text, Err: errEvents[e.Event] || e.To == model.JobFailed})
+				v.Log = append(v.Log, logLine{At: e.At, Text: text, Err: errEvents[e.Event] || e.To == model.JobFailed, To: e.To, Detail: e.Detail})
 				switch {
 				case e.Event == "start_due":
 					v.StartedAt = e.At
@@ -1186,7 +1190,7 @@ func (h *handler) batchLive(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := txnBody(p).Render(r.Context(), w); err != nil {
+	if err := txnLiveBody(p).Render(r.Context(), w); err != nil {
 		h.log.WarnContext(r.Context(), "render transaction", "err", err)
 	}
 }
@@ -1300,6 +1304,15 @@ func (h *handler) txnPageData(w http.ResponseWriter, r *http.Request) (txnPage, 
 			continue
 		}
 		row := txnRow{JobID: j.Job.ID, Name: j.Device, Href: b.Base + "/transactions/" + bid(b.Batch) + "?job=" + jid(j.Job.ID), Selected: sel != nil && sel.Job.ID == j.Job.ID && !noLog}
+		if j.Device != "" { // a device that is gone has no page to open
+			row.DeviceHref = b.Base + "/devices/" + strconv.FormatInt(int64(j.Job.DeviceID), 10)
+		}
+		if j.Job.State == model.JobFailed {
+			row.Err = jobErrorText(j.Job) // why it failed, where the person looks (#1147); a cancelled job's old error is not its end
+		}
+		if j.Job.State == model.JobFailed && p.FirstFailed == 0 {
+			p.FirstFailed = j.Job.ID
+		}
 		row.Badge, row.Tone = jobBadge(j.Job)
 		if j.Job.IsUpdate() {
 			row.Upload = j.Job.Delivery == model.DeliveryPush
@@ -1319,17 +1332,83 @@ func (h *handler) txnPageData(w http.ResponseWriter, r *http.Request) (txnPage, 
 	if sel != nil && !p.Policy && !p.Template && !noLog {
 		s := &txnSel{JobID: sel.Job.ID, DeviceID: sel.Job.DeviceID, Name: sel.Device,
 			CanCancel: sel.Active && !sel.Job.CancelRequested, CanRetry: sel.CanRetry && !b.Active}
-		s.Log = append(s.Log, sel.Log...)
-		if sel.Job.LastError != "" {
-			text := sel.Job.LastError
-			if t, ok := scheduledRefusalText(text); ok {
-				text = t
-			}
-			s.Log = append(s.Log, logLine{At: sel.Job.UpdatedAt, Text: "Error: " + text, Err: true})
-		}
+		s.Log = selectedLog(*sel)
 		p.Sel = s
 	}
+	p.Live = txnLiveText(p)
 	return p, true
+}
+
+// selectedLog is the log of the open device. A job that has failed opens its log with its error, once: the engine
+// stores the reason on the ending event as well, and that event would say it a second time ("Timeout device did not
+// come back", then "Error: device did not come back"). The ending event is recognised by what it stored (its target
+// state is the job's state, its detail the job's error or the tail of it), never by its words: the machine stores the
+// error either as it is, or as withErr(reason, err) = "reason: err" next to the event's Detail err (ota/machine.go).
+// A job that has not failed keeps its error at the end of the log, where it happened: a running one has no ending
+// yet, and a cancelled one may carry an error of an earlier try that is not why it ended.
+func selectedLog(j jobView) []logLine {
+	reason := jobErrorText(j.Job)
+	if reason == "" {
+		return append([]logLine(nil), j.Log...)
+	}
+	if j.Job.State != model.JobFailed {
+		return append(append([]logLine(nil), j.Log...), logLine{At: j.Job.UpdatedAt, Text: "Error: " + reason, Err: true})
+	}
+	end := -1
+	for i := len(j.Log) - 1; i >= 0; i-- {
+		d := j.Log[i].Detail
+		if j.Log[i].To == j.Job.State && d != "" && (d == j.Job.LastError || strings.HasSuffix(j.Job.LastError, ": "+d)) {
+			end = i
+			break
+		}
+	}
+	first := logLine{At: j.Job.UpdatedAt, Text: "Error: " + reason, Err: true}
+	out := make([]logLine, 0, len(j.Log)+1)
+	if end >= 0 {
+		first.At = j.Log[end].At
+	}
+	out = append(out, first)
+	for i, l := range j.Log {
+		if i != end {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// txnLiveText is the sentence the page's live region carries: the counts of the transaction in words. A screen reader
+// hears it when the counts change; the device rows and the log are not announced.
+func txnLiveText(p txnPage) string {
+	one := p.Total == 1
+	switch {
+	case p.Policy:
+		return p.Status
+	case p.Sched != nil && p.Sched.Kind == "notstarted":
+		if one {
+			return "1 device not started"
+		}
+		return fmt.Sprintf("%d devices not started", p.Total)
+	case p.NeverRan:
+		if one {
+			return "1 device cancelled"
+		}
+		return fmt.Sprintf("%d devices cancelled", p.Total)
+	case p.Waiting && p.Failed == 0:
+		return "Waiting for the planned start"
+	}
+	done := "done"
+	if p.Template {
+		done = "applied"
+	}
+	switch {
+	case p.Failed > 0 && p.Canceled > 0:
+		return fmt.Sprintf("%d of %d %s, %d failed, %d cancelled", p.Done, p.Total, done, p.Failed, p.Canceled)
+	case p.Failed > 0:
+		return fmt.Sprintf("%d of %d %s, %d failed", p.Done, p.Total, done, p.Failed)
+	case p.Canceled > 0:
+		return fmt.Sprintf("%d of %d %s, %d cancelled", p.Done, p.Total, done, p.Canceled)
+	}
+	return fmt.Sprintf("%d of %d %s", p.Done, p.Total, done)
 }
 
 // cancelText is what "Cancel remaining" does, in the dialog and on its page without JavaScript.
@@ -1645,9 +1724,10 @@ func (h *handler) transactionsPage(w http.ResponseWriter, r *http.Request) {
 		res, tone = schedResult(res, tone, schedCounts{Total: t.Total, Planned: t.Planned, Running: t.Running, Queued: t.Queued, NotStarted: t.NotStarted, Early: t.Early})
 		at := txBeganAt(t, began[t.ID])
 		if t.Running+t.Queued > 0 {
-			// The card says when it started with the instant its history row below shows.
+			// A running transaction is its card, not a history row as well: the history holds what has ended (#1147).
 			p.Running = append(p.Running, ui.TxnData{ID: t.ID.TxID(), Title: t.Title, State: res, StateTone: tone, Summary: t.RunSummary(),
 				Href: href, OK: t.Done, Failed: t.Failed, Active: t.Running, Total: t.Total, Started: at, StartedText: ui.StampRelativeText(now, at)})
+			continue
 		}
 		row := txHistRow{ID: t.ID.TxID(), Title: t.Title, Devices: plural(t.Total, "device"), Result: res, Tone: tone,
 			By: h.pr.Text(t.By), When: ui.StampRelativeText(now, at), At: at.Format(time.RFC3339), Href: href}

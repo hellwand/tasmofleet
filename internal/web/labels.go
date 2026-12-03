@@ -242,6 +242,16 @@ func eventText(e model.JobEvent, j model.Job, pr *principalDir, minimal bool) st
 	return strings.TrimSpace(label(e.Event) + " " + e.Detail)
 }
 
+// jobErrorText is the reason a job gives, in words: its last error, the engine's refusal of a scheduled start
+// worded (scheduledRefusalText). The device row of an ended job shows it under the version and the log opens with it;
+// the one place that words the reason, so the two never differ (#1147).
+func jobErrorText(j model.Job) string {
+	if t, ok := scheduledRefusalText(j.LastError); ok {
+		return t
+	}
+	return j.LastError
+}
+
 // updatePathText says which way an update job reaches its device, from what the job stored at Submit (Transport,
 // Delivery and ViaSafeboot never change afterwards): the sentence of its path, the one the preview and the device page
 // show (transport.Path.Describe). The mapping is the inverse of ota's choosePath (mqttpath.go), which turns the chosen
