@@ -11998,6 +11998,27 @@ a.bk-namelink:hover {
   color: var(--color-text-2);
   overflow-wrap: anywhere;
 }
+/* "Show reply" (#1131): the device's raw answer behind the words of a result row; the summary is a target of at least
+   --ctl, like the other folds of the bulk pages */
+.bk-reply > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--ctl);
+  width: fit-content;
+  font: 400 var(--fs-meta) var(--font-sans);
+  color: var(--color-accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.bk-reply > summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--r-mark);
+}
+.bk-reply-v {
+  padding-bottom: var(--sp-6);
+}
 /* ==== page: System settings (design v2, WP P8) ==== */
 /* the prototype keeps 14 px between the page header and the tabs */
 .pghead:has(+ .utabs[aria-label="Settings sections"]) {

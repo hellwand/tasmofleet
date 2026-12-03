@@ -139,8 +139,9 @@ test("device list: the bulk bar offers switching, asks first for several devices
   await expect(page.getByRole("button", { name: "Power off 2 devices" })).toBeVisible(); // the scope page: nothing sent yet
   await page.getByRole("button", { name: "Power off 2 devices" }).click();
   await expect(page.getByRole("heading", { name: "Power off finished", level: 1 })).toBeVisible();
-  await expect(page.locator(".bk-rrow").filter({ hasText: "lamp-1m" })).toContainText("Succeeded");
-  await expect(page.locator(".bk-rrow").filter({ hasText: "plug-4m-http" })).toContainText("Succeeded");
+  // #1131: a row says what the relays are now, and carries no Succeeded badge (the tile counts it)
+  await expect(page.locator(".bk-rrow").filter({ hasText: "lamp-1m" })).toContainText("Power is off");
+  await expect(page.locator(".bk-rrow").filter({ hasText: "plug-4m-http" })).toContainText("Power is off");
   await page.goto(app.url + "/devices");
   await deviceBox(page, "lamp-1m").check();
   await bar.getByRole("button", { name: "Clear", exact: true }).click();

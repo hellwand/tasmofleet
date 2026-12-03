@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,8 +72,8 @@ func TestBulkResultCountsAndListsEveryDevice(t *testing.T) {
 	if n := strings.Count(body, ">attic<"); n != 1 {
 		t.Errorf("a skipped device is listed once, an unknown id not at all: %d", n)
 	}
-	if strings.Index(body, ">attic<") > strings.Index(body, ">kitchen<") {
-		t.Error("the devices keep the order they were posted in")
+	if strings.Index(body, ">kitchen<") > strings.Index(body, ">attic<") {
+		t.Error("a finished result lists what failed before what was skipped (#1339); the posted order is only kept while it runs")
 	}
 	if strings.Contains(between(body, `<main id="main" tabindex="-1">`, "</main>"), "hx-trigger") { // the status bar outside <main> refreshes itself
 		t.Error("a finished result does not reload itself")
@@ -299,33 +301,46 @@ func TestBulkResultRowGroupIsSetWithTheCount(t *testing.T) {
 }
 
 // Why (#993): a backup run starts its devices in name order and the jobs are created in that order, but "Back up all
-// now" posts the ids in device ID order and "Back up selected" in the list's sort. The result page must show the
-// order the run started in (the job order), not the posted one, or the page contradicts the run. A posted device
-// that got no job (Skipped) follows the started ones. A command batch keeps the posted order: that rule is only for
-// backups.
+// now" posts the ids in device ID order and "Back up selected" in the list's sort. While the run goes the result
+// page must show the order the run started in (the job order), not the posted one, or the page contradicts the run.
+// A posted device that got no job (Skipped) follows the started ones. A command batch keeps the posted order: that
+// rule is only for backups. Once the run is over the start order says nothing any more and the list follows the
+// outcome rule of #1339 (checked here as well, because it replaces this order at that moment).
 func TestBackupResultListsDevicesInStartOrderNotPostedOrder(t *testing.T) {
 	now := time.Now()
-	jobs := func(kind model.JobKind, cmd string, batch model.BatchID) []model.Job {
-		// attic (device 2) was started first, kitchen (device 1) second
+	jobs := func(kind model.JobKind, cmd string, last model.JobState) []model.Job {
+		// attic (device 2) was started first, kitchen (device 1) second; the last one is still going while running
 		return []model.Job{
-			{ID: 1, BatchID: batch, DeviceID: 2, Kind: kind, Commands: cmd, State: model.JobSucceeded, CreatedAt: now, UpdatedAt: now},
-			{ID: 2, BatchID: batch, DeviceID: 1, Kind: kind, Commands: cmd, State: model.JobSucceeded, CreatedAt: now, UpdatedAt: now},
+			{ID: 1, BatchID: 7, DeviceID: 2, Kind: kind, Commands: cmd, State: model.JobSucceeded, CreatedAt: now, UpdatedAt: now},
+			{ID: 2, BatchID: 7, DeviceID: 1, Kind: kind, Commands: cmd, State: last, CreatedAt: now, UpdatedAt: now},
 		}
 	}
-	e := resultEnv(t, jobs(model.KindBackup, model.BackupMarker, 7)...)
+	order := func(rows string, names ...string) []int {
+		var at []int
+		for _, n := range names {
+			at = append(at, strings.Index(rows, ">"+n+"<"))
+		}
+		return at
+	}
+	e := resultEnv(t, jobs(model.KindBackup, model.BackupMarker, model.JobApplying)...)
 	e.inv.devs[3] = model.Device{ID: 3, Name: "zebra", Address: "10.0.0.3"}
 	_, body := e.do(t, "GET", "/devices/bulk/result/7?id=3&id=1&id=2", "admin", nil)
-	rows := between(body, `aria-label="Result per device"`, "</section>")
-	at, ki, ze := strings.Index(rows, ">attic<"), strings.Index(rows, ">kitchen<"), strings.Index(rows, ">zebra<")
-	if at < 0 || ki < 0 || ze < 0 || at > ki || ki > ze {
-		t.Errorf("a backup result lists the started devices in job order, then the skipped one: attic %d, kitchen %d, zebra %d\n%s", at, ki, ze, rows)
+	rows := resultList(body)
+	if at := order(rows, "attic", "kitchen", "zebra"); at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] > at[1] || at[1] > at[2] {
+		t.Errorf("a running backup lists the started devices in job order, then the skipped one: %v\n%s", at, rows)
+	}
+	e = resultEnv(t, jobs(model.KindBackup, model.BackupMarker, model.JobSucceeded)...)
+	e.inv.devs[3] = model.Device{ID: 3, Name: "zebra", Address: "10.0.0.3"}
+	_, body = e.do(t, "GET", "/devices/bulk/result/7?id=3&id=1&id=2", "admin", nil)
+	if at := order(resultList(body), "zebra", "attic", "kitchen"); at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] > at[1] || at[1] > at[2] {
+		t.Errorf("a finished backup lists the skipped device first, then the succeeded ones by name: %v", at)
 	}
 
-	e = resultEnv(t, jobs(model.KindCommand, "Power1 ON", 7)...)
+	e = resultEnv(t, jobs(model.KindCommand, "Power1 ON", model.JobApplying)...)
 	_, body = e.do(t, "GET", "/devices/bulk/result/7?id=1&id=2", "admin", nil)
-	rows = between(body, `aria-label="Result per device"`, "</section>")
-	if at, ki := strings.Index(rows, ">attic<"), strings.Index(rows, ">kitchen<"); at < 0 || ki < 0 || ki > at {
-		t.Errorf("a command result keeps the posted order: attic %d, kitchen %d", at, ki)
+	rows = resultList(body)
+	if at := order(rows, "attic", "kitchen"); at[0] < 0 || at[1] < 0 || at[1] > at[0] {
+		t.Errorf("a running command result keeps the posted order: %v", at)
 	}
 	if strings.Contains(rows, "bk-devid") {
 		t.Error("only a backup run shows the device ID")
@@ -396,5 +411,233 @@ func TestBulkScopeListsDevicesByName(t *testing.T) {
 				at = i
 			}
 		}
+	}
+}
+
+// doneEvents makes every job of jobs report reply as the device's answer, the way the engine stores it (the last
+// event of a succeeded command job is "done" with the compacted reply as its detail).
+func doneEvents(jobs []model.Job, replies map[model.JobID]string) func(*Deps) {
+	return func(d *Deps) {
+		ev := map[model.JobID][]model.JobEvent{}
+		for _, j := range jobs {
+			if r, ok := replies[j.ID]; ok {
+				ev[j.ID] = []model.JobEvent{{Event: "done", Detail: r}}
+			}
+		}
+		d.Jobs = &fakeJobs{jobs: jobs, events: ev}
+	}
+}
+
+// resultList is the device list of a result page, without the header and the tiles.
+func resultList(body string) string {
+	return between(body, `aria-label="Result per device"`, "</section>")
+}
+
+// Why (#1131): a person who sent "Backlog SetOption19 0; TelePeriod 300" could not tell what happened: every row
+// said Succeeded next to the device's raw answer, "{}". The row now says what happened in words, and the raw reply
+// is one click away, because an expert still wants to see it. The word follows what the command IS (cmdpolicy), not
+// the shape of the reply: Restart 1 answers {"Restart":"Restarting"} and still just "Done", and a query's reply
+// is the answer the person asked for, so it stays visible instead of hiding behind a button.
+func TestBulkCommandResultSaysWhatHappened(t *testing.T) {
+	now := time.Now()
+	job := func(id model.JobID, cmd string) model.Job {
+		return model.Job{ID: id, BatchID: model.BatchID(id), DeviceID: 1, Kind: model.KindCommand, Commands: cmd, State: model.JobSucceeded, CreatedAt: now, UpdatedAt: now}
+	}
+	jobs := []model.Job{
+		job(1, "Backlog SetOption19 0; TelePeriod 300"),
+		job(2, "TelePeriod 300"),
+		job(3, "Status 2"),
+		job(4, "Restart 1"),
+		job(5, "Status 0"),
+		job(6, "Power1 off"),
+		job(7, "Backlog Power1 off; Delay 10; Power1 on"),
+		job(8, "Backlog Status 5; Status 11"),
+	}
+	e := resultEnvWith(t, doneEvents(jobs, map[model.JobID]string{
+		1: `{}`, 2: `{"TelePeriod":300}`, 3: `{"StatusFWR":{"Version":"15.0.0"}}`,
+		4: `{"Restart":"Restarting"}`, 5: `{"Status":{"Module":1},"StatusNET":{"IPAddress":"10.0.0.1"}}`, 6: `{"POWER1":"OFF"}`,
+		7: `{"POWER1":"ON"}`, 8: `{"StatusNET":{"IPAddress":"10.0.0.1"}}`,
+	}), jobs...)
+	rows := func(batch string) string {
+		t.Helper()
+		resp, body := e.do(t, "GET", "/devices/bulk/result/"+batch, "admin", nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("batch %s: %d %s", batch, resp.StatusCode, body)
+		}
+		return resultList(body)
+	}
+	if r := rows("1"); !strings.Contains(r, "Done") || strings.Contains(r, "{}") || strings.Contains(r, "Show reply") {
+		t.Errorf("a reply without values reads Done, shows no {} and has nothing to show: %s", r)
+	}
+	if r := rows("2"); !strings.Contains(r, "Settings changed") || !strings.Contains(r, "Show reply") || !strings.Contains(r, "TelePeriod") {
+		t.Errorf("a reply with the values that were set reads Settings changed, the raw reply behind Show reply: %s", r)
+	} else if strings.Index(r, "TelePeriod") < strings.Index(r, "Show reply") {
+		t.Errorf("the raw reply sits inside the Show reply disclosure, not beside the word: %s", r)
+	}
+	if r := rows("3"); strings.Contains(r, "Settings changed") || strings.Contains(r, "Show reply") || !strings.Contains(r, "StatusFWR") {
+		t.Errorf("a query's reply is the answer: visible, no word: %s", r)
+	}
+	if r := rows("4"); !strings.Contains(r, "Done") || strings.Contains(r, "Settings changed") {
+		t.Errorf("Restart 1 is an action, its reply has a value but nothing was set: %s", r)
+	}
+	if r := rows("5"); strings.Contains(r, "Settings changed") || !strings.Contains(r, "StatusNET") {
+		t.Errorf("Status 0 only reads, whatever class its confirmation gives it: %s", r)
+	}
+	if r := rows("6"); !strings.Contains(r, "Done") || strings.Contains(r, "Settings changed") {
+		t.Errorf("Power1 off is an operator action: %s", r)
+	}
+	// cmdpolicy classes every Backlog as a change, and the device answers one with the merged replies of its parts.
+	// The form's own example only switches a relay, and a Backlog of queries only reads: neither changed settings.
+	for _, batch := range []string{"7", "8"} {
+		if r := rows(batch); !strings.Contains(r, "Done") || strings.Contains(r, "Settings changed") {
+			t.Errorf("a Backlog does not say which part changed a setting, so it reads Done (batch %s): %s", batch, r)
+		}
+	}
+}
+
+// Why (#1131): while the batch still runs the page reloads itself every 3 s (outerHTML), which would close an
+// opened disclosure under the person's finger. So the raw reply is offered only once the run has finished and the
+// reload has stopped.
+func TestBulkResultOffersTheReplyOnlyWhenFinished(t *testing.T) {
+	now := time.Now()
+	jobs := []model.Job{
+		{ID: 1, BatchID: 7, DeviceID: 1, Kind: model.KindCommand, Commands: "TelePeriod 300", State: model.JobSucceeded, CreatedAt: now, UpdatedAt: now},
+		{ID: 2, BatchID: 7, DeviceID: 2, Kind: model.KindCommand, Commands: "TelePeriod 300", State: model.JobApplying, CreatedAt: now, UpdatedAt: now},
+	}
+	e := resultEnvWith(t, doneEvents(jobs, map[model.JobID]string{1: `{"TelePeriod":300}`}), jobs...)
+	_, body := e.do(t, "GET", "/devices/bulk/result/7", "admin", nil)
+	if r := resultList(body); !strings.Contains(r, "Settings changed") || strings.Contains(r, "Show reply") {
+		t.Errorf("a running batch reloads itself: the word is there, the disclosure is not: %s", r)
+	}
+	jobs[1].State = model.JobSucceeded
+	e = resultEnvWith(t, doneEvents(jobs, map[model.JobID]string{1: `{"TelePeriod":300}`, 2: `{"TelePeriod":300}`}), jobs...)
+	_, body = e.do(t, "GET", "/devices/bulk/result/7", "admin", nil)
+	if n := strings.Count(resultList(body), "Show reply"); n != 2 {
+		t.Errorf("a finished batch offers the reply of each row: %d", n)
+	}
+}
+
+// Why (#1131): the audit counted the same news five times: the title, the state badge, the tiles and a badge per
+// row. Succeeded stays where it counts (the tile), a badge stays where it is an exception: a Failed, Skipped or
+// Cancelled row, and a state badge only when something failed. A run in which nothing failed and nothing succeeded
+// (every device skipped) must not claim Succeeded either.
+func TestBulkResultNamesTheOutcomeOnce(t *testing.T) {
+	now := time.Now()
+	ok := model.Job{ID: 1, BatchID: 7, DeviceID: 1, Kind: model.KindCommand, Commands: "TelePeriod 300", State: model.JobSucceeded, CreatedAt: now, UpdatedAt: now}
+	e := resultEnv(t, ok)
+	_, body := e.do(t, "GET", "/devices/bulk/result/7?id=1&id=2", "admin", nil)
+	main := between(body, `<main id="main" tabindex="-1">`, "</main>")
+	if strings.Contains(main, "Succeeded</span>") {
+		t.Errorf("no badge says Succeeded: the title and the tile already do: %s", main)
+	}
+	if !strings.Contains(main, "Succeeded</div>") || !strings.Contains(main, "Skipped</span>") {
+		t.Errorf("the tile counts Succeeded and the skipped row keeps its badge: %s", main)
+	}
+	bad := ok
+	bad.ID, bad.DeviceID, bad.State = 2, 2, model.JobFailed
+	e = resultEnv(t, ok, bad)
+	_, body = e.do(t, "GET", "/devices/bulk/result/7", "admin", nil)
+	main = between(body, `<main id="main" tabindex="-1">`, "</main>")
+	if n := strings.Count(main, "Failed</span>"); n != 1 {
+		t.Errorf("the exception keeps its badge: %d\n%s", n, main)
+	}
+	if tone, state := (bulkResultView{Skipped: 3}).State(); state != "" {
+		t.Errorf("nothing ran, so no state: %q (%s)", state, tone)
+	}
+	if _, state := (bulkResultView{Failed: 2, Cancelled: 2}).State(); state != "Cancelled" {
+		t.Errorf("a cancelled run keeps its state: %q", state)
+	}
+}
+
+// Why (#1131): the option texts named Tasmota commands and features ("Relay 1 only (POWER1)", "Restart 1 saves the
+// settings", "Use Backlog"), and the restart page warned twice. The labels are plain, each help says what the
+// option does, and there is one warning.
+func TestBulkOptionsSpeakPlainly(t *testing.T) {
+	e, _, _ := actionEnv(t)
+	_, body := e.do(t, "POST", "/devices/bulk/restart", "admin", bulkForm("id", "1"))
+	aside := between(body, `<aside class="bk-aside"`, "</aside>")
+	for _, want := range []string{"Restart a few at a time", "Lower is gentler on your network", "Save settings first"} {
+		if !strings.Contains(aside, want) {
+			t.Errorf("restart options lack %q: %s", want, aside)
+		}
+	}
+	for _, bad := range []string{"Restart 1 saves", "Devices at a time", "Save settings before restarting"} {
+		if strings.Contains(aside, bad) {
+			t.Errorf("restart options still say %q", bad)
+		}
+	}
+	if n := strings.Count(body, "switch off for a few seconds"); n != 1 {
+		t.Errorf("the consequence is said once, in the banner: %d", n)
+	}
+	_, body = e.do(t, "POST", "/devices/bulk/power", "admin", bulkForm("id", "1", "action", "ON"))
+	for _, want := range []string{"First relay only", "Switch on one after the other (1 s apart)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("power options lack %q", want)
+		}
+	}
+	if strings.Contains(body, "POWER1") || strings.Contains(body, "Stagger") {
+		t.Error("the power options name no Tasmota keyword")
+	}
+	e2 := setupWith(t, func(d *Deps) { d.DeviceCmd = &fakeCmd{}; d.CommandBatch = &fakeBatch{} })
+	_, body = e2.do(t, "POST", "/devices/bulk/command", "admin", bulkForm("id", "1"))
+	for _, want := range []string{`placeholder="e.g. Power1 off"`, "Several commands: Backlog Power1 off; Delay 10; Power1 on", "Clear command history"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("command form lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "Use Backlog") {
+		t.Error("the old jargon help is gone")
+	}
+}
+
+// Why (#1339): a run of 48 devices buried the three that need attention somewhere in the middle. Once the batch is
+// over the list opens with what failed (a cancelled device is counted as failed, like its tile), then what was
+// skipped, then what worked; inside a group by name, so the list stays steady and findable. While it runs the
+// order stays the posted one: rows jumping around under a person who watches progress would be worse than any
+// order.
+func TestBulkResultSortsByOutcomeOnceFinished(t *testing.T) {
+	now := time.Now()
+	devs := map[model.DeviceID]string{1: "kitchen", 2: "attic", 3: "zebra", 4: "boiler", 5: "cellar", 6: "Ägir"}
+	mk := func(id model.DeviceID, st model.JobState) model.Job {
+		return model.Job{ID: model.JobID(id), BatchID: 7, DeviceID: id, Kind: model.KindCommand, Commands: "TelePeriod 300", State: st, CreatedAt: now, UpdatedAt: now}
+	}
+	finished := []model.Job{mk(1, model.JobSucceeded), mk(3, model.JobFailed), mk(4, model.JobSucceeded), mk(5, model.JobCancelled), mk(6, model.JobSucceeded)}
+	order := func(jobs []model.Job, query string) []string {
+		t.Helper()
+		e := resultEnv(t, jobs...)
+		for id, n := range devs {
+			e.inv.devs[id] = model.Device{ID: id, Name: n, Address: "10.0.1." + strconv.Itoa(int(id))}
+		}
+		_, body := e.do(t, "GET", "/devices/bulk/result/7?"+query, "admin", nil)
+		rows := resultList(body)
+		type at struct {
+			i int
+			n string
+		}
+		var found []at
+		for _, n := range devs {
+			if i := strings.Index(rows, ">"+n+"<"); i >= 0 {
+				found = append(found, at{i, n})
+			}
+		}
+		slices.SortFunc(found, func(a, b at) int { return a.i - b.i })
+		var out []string
+		for _, f := range found {
+			out = append(out, f.n)
+		}
+		return out
+	}
+	// device 2 (attic, offline) is posted without a job: Skipped
+	got := order(finished, "id=1&id=2&id=3&id=4&id=5&id=6")
+	want := []string{"cellar", "zebra", "attic", "Ägir", "boiler", "kitchen"}
+	if !slices.Equal(got, want) {
+		t.Errorf("finished: failed (cancelled too) by name, skipped, succeeded by name: %v, want %v", got, want)
+	}
+	running := append([]model.Job{}, finished...)
+	running[0].State = model.JobApplying
+	got = order(running, "id=6&id=5&id=4&id=3&id=2&id=1")
+	want = []string{"Ägir", "cellar", "boiler", "zebra", "attic", "kitchen"}
+	if !slices.Equal(got, want) {
+		t.Errorf("running: the posted order, whatever the outcome: %v, want %v", got, want)
 	}
 }

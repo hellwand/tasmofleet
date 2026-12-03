@@ -109,7 +109,7 @@ func (h *handler) bulkRestartPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	sv.Parallel = 3 // the prototype's default "Devices at a time"; a redraw keeps the choice
+	sv.Parallel = 3 // the prototype's default "Restart a few at a time"; a redraw keeps the choice
 	if n, err := strconv.Atoi(r.PostFormValue("parallel")); err == nil && slices.Contains(bulkParallels3, n) {
 		sv.Parallel = n
 	}

@@ -67,7 +67,7 @@ templ bulkScopePage(v bulkScopeView) {
 				case bulkCmd:
 					<label class="bk-field">
 						Command
-						<textarea name="command" data-history-input rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" required
+						<textarea name="command" data-history-input rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" placeholder="e.g. Power1 off" required
 							if v.CommandError != "" {
 								aria-invalid="true"
 								aria-describedby="bk-cmd-err"
@@ -76,10 +76,10 @@ templ bulkScopePage(v bulkScopeView) {
 						if v.CommandError != "" {
 							<span class="ufield-err" id="bk-cmd-err">{ v.CommandError }</span>
 						} else {
-							<span class="bk-help">Use Backlog to send several commands in one go.</span>
+							<span class="bk-help">Several commands: Backlog Power1 off; Delay 10; Power1 on</span>
 						}
 					</label>
-					<a href="#" class="bk-histlink" data-history-clear hidden>Clear history</a>
+					<a href="#" class="bk-histlink" data-history-clear hidden>Clear command history</a>
 					@bulkCheck("wait", "Wait up to 5 s for each response", "", v.Wait, false)
 					@bulkCheck("serial", "One device at a time", "", v.Serial, false)
 				case bulkBackup:
@@ -95,14 +95,15 @@ templ bulkScopePage(v bulkScopeView) {
 					}
 					<div class="bk-warn" role="status"><span class="bk-warn-dot" aria-hidden="true"></span><span>Relays switch off for a few seconds. Connected lights will flicker.</span></div>
 					<label class="bk-field">
-						Devices at a time
+						Restart a few at a time
 						<select name="parallel">
 							for _, n := range bulkParallels3 {
 								<option value={ strconv.Itoa(n) } selected?={ n == v.Parallel }>{ strconv.Itoa(n) }</option>
 							}
 						</select>
+						<span class="bk-help">Lower is gentler on your network</span>
 					</label>
-					@bulkCheck("", "Save settings before restarting", "Restart 1 saves the settings", true, true)
+					@bulkCheck("", "Save settings first", "Always done before a restart", true, true)
 				default:
 					<input type="hidden" name="action" value={ v.Action }/>
 					<input type="hidden" name="confirm" value="1"/>
@@ -110,12 +111,12 @@ templ bulkScopePage(v bulkScopeView) {
 						Relays
 						<select name="relay">
 							<option value="all" selected?={ v.Relay == "all" }>All relays</option>
-							<option value="1" selected?={ v.Relay == "1" }>Relay 1 only (POWER1)</option>
+							<option value="1" selected?={ v.Relay == "1" }>First relay only</option>
 						</select>
 						<span class="bk-help">Devices that are already in that state are left alone.</span>
 					</label>
 					if v.Kind == bulkOn {
-						@bulkCheck("stagger", "Stagger by 1 s to avoid an inrush spike", "", v.Stagger, false)
+						@bulkCheck("stagger", "Switch on one after the other (1 s apart)", "", v.Stagger, false)
 					}
 			}
 			<div class="bk-sum">{ v.Summary() }</div>
@@ -125,7 +126,7 @@ templ bulkScopePage(v bulkScopeView) {
 	</form>
 }
 
-// bulkParallels3 are the "Devices at a time" choices in the prototype's order (3 first).
+// bulkParallels3 are the "Restart a few at a time" choices in the prototype's order (3 first).
 var bulkParallels3 = []int{3, 1, 5}
 
 // bulkCheck is a checkbox row of the aside (40 px high); a disabled one explains itself in a
@@ -151,12 +152,10 @@ templ bulkCheck(name, text, help string, checked, disabled bool) {
 }
 
 // bulkResultPage is the prototype's bulk result: state, Succeeded / Failed / Skipped tiles and a
-// row per device. While the transaction runs, the block reloads itself on job events (and every
+// row per device. A succeeded row carries no badge (the tile counts it, and the title says the run
+// is over); a badge marks the exceptions (#1131). While the transaction runs, the block reloads itself on job events (and every
 // few seconds as a fallback) until it is finished.
 templ bulkResultPage(v bulkResultView) {
-	if v.Toast != "" {
-		@ui.Banner(ui.BannerData{Tone: ui.Tone(v.ToastTone()), Text: v.Toast, Flash: true})
-	}
 	<div
 		id="bk-result"
 		if v.Self != "" {
@@ -171,7 +170,9 @@ templ bulkResultPage(v bulkResultView) {
 				<div class="bk-titlerow">
 					<h1>{ v.Title() }</h1>
 					{{ tone, state := v.State() }}
-					@ui.BadgeOf(ui.BadgeData{Tone: tone, Label: state, Class: "bk-state"})
+					if state != "" {
+						@ui.BadgeOf(ui.BadgeData{Tone: tone, Label: state, Class: "bk-state"})
+					}
 				</div>
 				<p class="pghead-sub">
 					if v.Running {
@@ -228,14 +229,22 @@ templ bulkResultPage(v bulkResultView) {
 						<span class="bk-meta" data-visual-mask>{ r.Addr }</span>
 					</span>
 					<span class="bk-rbadge">
-						@ui.Badge(r.Tone, r.Label)
+						if r.Group != bulkGroupOK {
+							@ui.Badge(r.Tone, r.Label)
+						}
 					</span>
-					<span class="bk-detail">
+					<div class="bk-detail">
 						@ui.SoftJSON(r.Detail)
 						if r.SetPWHref != "" {
 							{ " " }@setPasswordLink(r.SetPWHref, r.Name)
 						}
-					</span>
+						if r.Reply != "" {
+							<details class="bk-reply">
+								<summary>Show reply</summary>
+								<div class="bk-reply-v">@ui.SoftJSON(r.Reply)</div>
+							</details>
+						}
+					</div>
 				</div>
 			}
 			if v.Filter != "" && len(v.ShownRows()) == 0 {

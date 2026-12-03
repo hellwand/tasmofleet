@@ -151,7 +151,8 @@ test("tour animation", async ({ browser }) => {
       await expect(prep).toHaveURL(/\/devices\/bulk\/result\/\d+/);
       // the result page's title says "Backups finished" only when the run is over; the row says how it ended
       await expect(prep.getByRole("heading", { name: "Backups finished" })).toBeVisible({ timeout: 120_000 });
-      await expect(prep.getByRole("region", { name: "Result per device" })).toContainText("Succeeded");
+      // a succeeded row carries no badge (#1131); its detail says the backup was taken, which a skipped row never does
+      await expect(prep.getByRole("region", { name: "Result per device" })).toContainText("Backup taken");
     }
     // a skipped backup must fail the run, not leave a thinner list on camera
     await prep.goto(`${stack.app.url}/devices/${id}/backups`);

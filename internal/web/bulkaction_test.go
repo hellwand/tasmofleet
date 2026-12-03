@@ -145,7 +145,7 @@ func TestBulkBackupListsEngineRefusals(t *testing.T) {
 func TestBulkRestartScopeNamesTheConsequenceThenRuns(t *testing.T) {
 	e, _, fb := actionEnv(t)
 	resp, body := e.do(t, "POST", "/devices/bulk/restart", "admin", bulkForm("id", "1", "id", "2"))
-	if resp.StatusCode != 200 || !strings.Contains(body, "Relays switch off for a few seconds") || !strings.Contains(body, "Restart 1 device") || !strings.Contains(body, "Restart 1 saves the settings") {
+	if resp.StatusCode != 200 || !strings.Contains(body, "Relays switch off for a few seconds") || !strings.Contains(body, "Restart 1 device") || !strings.Contains(body, "Save settings first") {
 		t.Fatalf("scope: %d %s", resp.StatusCode, body)
 	}
 	if len(fb.reqs) != 0 {

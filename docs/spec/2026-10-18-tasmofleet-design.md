@@ -2229,7 +2229,7 @@ power (operators; `POST /devices/bulk/power`). "Send command" is admin only: one
 a `Backlog` included, goes to every selected device. The command passes the same `cmdpolicy`
 verdict, confirmation texts and redaction as the console, and the preview is the confirmation: a
 token bound to the command line and the device list. The send runs as a `command` transaction (per-device
-result, "Retry failed", audit). "Devices at a time" is 1, 3 (default) or 5. There is no configurable
+result, "Retry failed", audit). The options are "Wait up to 5 s for each response" and "One device at a time". There is no configurable
 allowlist: `bulk.DefaultAllowlist` is a leftover that nothing uses (design change; the policy of
 the console decides).
 
@@ -2241,8 +2241,17 @@ Planned as named command sets applied to tagged devices. Not built: the policy r
 ### 14.3 Restart
 
 `Restart 1` as a bulk action ("Restart" in the selection bar, admin) with a confirmation page, run
-as a `command` transaction with the same "Devices at a time" choice. A single device has its own
+as a `command` transaction with a "Restart a few at a time" choice of 1, 3 (default) or 5 (help "Lower is gentler on your network"). A single device has its own
 Restart (device page).
+
+The result page of a bulk action (#1131, #1339) says per device what happened in words, not as the raw reply:
+"Done" (the reply has no values, or the command was an operator action such as Power or `Restart 1`, or a `Backlog`, whose merged reply says nothing about which part changed a setting),
+"Settings changed" (any other command whose reply has values), "Power is on" / "Power is off". A query
+(`cmdpolicy.ReportsOnly`, and `Status 0`) shows its answer as it is. The device's raw reply sits behind "Show
+reply", offered once the run has finished (the page reloads itself while it runs). A succeeded row has no badge
+(the tile counts it) and a run in which nothing failed has no state badge beside the title; Failed, Skipped and
+Cancelled rows keep theirs. Once the run is over the rows are sorted failed (cancelled included), skipped,
+succeeded, each by name; while it runs they keep the posted order (a backup: its start order).
 
 ### 14.4 Policy and drift view
 

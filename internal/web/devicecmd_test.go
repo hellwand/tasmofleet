@@ -733,12 +733,19 @@ func TestBulkPowerAsksFirstThenSwitchesReachableDevices(t *testing.T) {
 	if len(f.powers) != 2 || !strings.HasPrefix(f.powers[0], "test:operator|1|1|ON") || !strings.HasPrefix(f.powers[1], "test:operator|1|3|ON") {
 		t.Fatalf("relays 1 and 3 of device 1 (2 is on already), none of device 2: %v", f.powers)
 	}
-	for _, want := range []string{"Power on finished", "Succeeded", "Has never answered. Not attempted.", "was already on", "Power on finished · 1 succeeded"} {
+	for _, want := range []string{"Power on finished", "Has never answered. Not attempted.", "Power is on"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("result page lacks %q: %s", want, body)
 		}
 	}
-	// "Relay 1 only (POWER1)"
+	// #1131: the row says what the relays are now, in words, not the keys the device answered with, and the
+	// finished run is announced once (the title), not again in a toast
+	for _, bad := range []string{"POWER1 =", "was already on", "1 succeeded", "Succeeded</span>"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("result page still says %q: %s", bad, body)
+		}
+	}
+	// Relay 1 only
 	f.powers = nil
 	form.Set("action", "OFF")
 	form.Set("relay", "1")
@@ -752,7 +759,42 @@ func TestBulkPowerAsksFirstThenSwitchesReachableDevices(t *testing.T) {
 	}
 }
 
-// Why: "Stagger by 1 s" keeps the inrush currents of many loads from adding up: switching on
+// Why (#1131, #1339): the power result said "POWER1 = ON" (a Tasmota key and the device's own spelling) in a list
+// that put the device needing attention anywhere. Each row now says what the relays are NOW in words: "Power is on"
+// when every relay is, "Relay 1 is on" when only the first was asked (the others were not touched, so "Power is
+// on" would be a half-truth), and a relay that answered another state is named with it, because the person asked
+// for on and the device did not follow. The skipped device comes before the succeeded ones, though its name sorts
+// after theirs.
+func TestBulkPowerResultSaysWhatTheRelaysAreNow(t *testing.T) {
+	f := &fakeCmd{state: "ON"}
+	e := cmdEnv(t, f)
+	e.inv.devs[3] = model.Device{ID: 3, Name: "aaa-fridge", Address: "10.0.0.3"}
+	e.health[1] = model.Health{DeviceID: 1, State: model.HealthOnline, Power: map[string]string{"POWER1": "OFF", "POWER2": "OFF"}}
+	e.health[2] = model.Health{DeviceID: 2, State: model.HealthOffline}
+	e.health[3] = model.Health{DeviceID: 3, State: model.HealthOnline, Power: map[string]string{"POWER1": "OFF"}}
+	post := func(relay string) string {
+		t.Helper()
+		_, body := e.do(t, "POST", "/devices/bulk/power", "operator", url.Values{"csrf": {"tok"}, "action": {"ON"}, "id": {"1", "2", "3"}, "confirm": {"1"}, "relay": {relay}})
+		return resultList(body)
+	}
+	rows := post("all")
+	if n := strings.Count(rows, "Power is on"); n != 2 {
+		t.Errorf("every relay of both online devices is on: %d\n%s", n, rows)
+	}
+	if at, fr := strings.Index(rows, ">attic<"), strings.Index(rows, ">aaa-fridge<"); at < 0 || fr < 0 || at > fr {
+		t.Errorf("the skipped device comes before the succeeded one (#1339): attic %d, aaa-fridge %d", at, fr)
+	}
+	e.health[1] = model.Health{DeviceID: 1, State: model.HealthOnline, Power: map[string]string{"POWER1": "OFF", "POWER2": "OFF"}}
+	if rows = post("1"); strings.Count(rows, "Relay 1 is on") != 2 || strings.Contains(rows, "Power is on") {
+		t.Errorf("only the first relay was asked: %s", rows)
+	}
+	f.state = "OFF" // the device answers another state than the one asked for
+	if rows = post("all"); !strings.Contains(rows, "Relay 1 is off") || strings.Contains(rows, "Power is on") {
+		t.Errorf("a relay that did not follow is named with its state: %s", rows)
+	}
+}
+
+// Why: "Switch on one after the other (1 s apart)" keeps the inrush currents of many loads from adding up: switching on
 // waits between two devices; without it (and always for Power off) nothing waits.
 func TestBulkPowerStaggersSwitchingOn(t *testing.T) {
 	f := &fakeCmd{state: "ON"}
@@ -949,6 +991,27 @@ func TestConsoleTitleNamesTheTransports(t *testing.T) {
 	} {
 		if got := consoleVia(tc.f, tc.p, tc.ok); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Why (#1131): the words are whole sentences chosen by state, never a firmware word spliced into a template, so a
+// translation stays mechanical; a state that is neither ON nor OFF is shown in quotes, as the device sent it.
+func TestPowerWordsAreWholeSentences(t *testing.T) {
+	for _, tc := range []struct {
+		relays    []relayState
+		action    string
+		firstOnly bool
+		want      string
+	}{
+		{[]relayState{{N: 1, State: "ON"}, {N: 2, State: "ON"}}, "ON", false, "Power is on"},
+		{[]relayState{{N: 1, State: "OFF"}}, "OFF", true, "Relay 1 is off"},
+		{[]relayState{{N: 1, State: "ON"}, {N: 2, State: "OFF"}}, "ON", false, "Relay 2 is off"},
+		{[]relayState{{N: 1, State: ""}}, "ON", false, "Relay 1 did not report its state"},
+		{[]relayState{{N: 1, State: "TOGGLE"}}, "ON", false, `Relay 1 reports "TOGGLE"`},
+	} {
+		if got := powerWords(tc.relays, tc.action, tc.firstOnly); got != tc.want {
+			t.Errorf("powerWords(%v, %s, %v) = %q, want %q", tc.relays, tc.action, tc.firstOnly, got, tc.want)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/cmdpolicy"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/transport"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
@@ -37,7 +38,7 @@ const (
 var bulkWords = map[bulkKind][4]string{
 	bulkCmd:     {"Send a console command", "Runs the command on each device and collects every response.", "Send to", "Command finished"},
 	bulkBackup:  {"Back up devices", "Downloads each device’s configuration and stores it with a label.", "Back up", "Backups finished"},
-	bulkRestart: {"Restart devices", "Each device reboots. Relays switch off for a few seconds.", "Restart", "Restart finished"},
+	bulkRestart: {"Restart devices", "Each device reboots.", "Restart", "Restart finished"},
 	bulkOn:      {"Power on", "Switches the relays of each device on.", "Switch on", "Power on finished"},
 	bulkOff:     {"Power off", "Switches the relays of each device off.", "Power off", "Power off finished"},
 }
@@ -302,7 +303,10 @@ type bulkResultRow struct {
 	DeviceID                  model.DeviceID // shown as a muted #N after the name on a backup run (#993)
 	Href                      string         // the device's page; "" when the device no longer exists
 	Group                     string         // the tile the row is counted in (bulkGroup*); "" while queued or running
-	Tone                      ui.Tone
+	// Reply is the device's raw answer, offered behind "Show reply" next to the words of Detail (#1131); "" when
+	// there is nothing to add to the words, or while the batch runs (the page reloads itself then).
+	Reply string
+	Tone  ui.Tone
 	// SetPWHref is the device's MQTT password form on a failed backup while only a usable MQTT password would let MQTT
 	// carry it (#997); "" otherwise.
 	SetPWHref string
@@ -332,7 +336,6 @@ type bulkResultView struct {
 	Rows                []bulkResultRow
 	CanRetry            bool
 	HideAudit           bool   // Simple mode (#1051) leaves out the Audit log button
-	Toast               string // power: the toast of the finished run
 	Filter              string // the group the list shows ("" all of them)
 	TilePath            string // the page's own path for the tile links; "" (power: a POST) makes plain tiles
 	TileQuery           url.Values
@@ -392,7 +395,9 @@ func (v bulkResultView) Title() string {
 	return bulkWords[v.Kind][3]
 }
 
-// State is the badge beside the title.
+// State is the badge beside the title. A run in which nothing failed has none: the title says it is over and the
+// tiles count what happened, so "Succeeded" there would be the same news a third time (#1131), and a run that only
+// skipped devices must not claim it.
 func (v bulkResultView) State() (ui.Tone, string) {
 	switch {
 	case v.Running:
@@ -404,15 +409,7 @@ func (v bulkResultView) State() (ui.Tone, string) {
 	case v.Failed > 0:
 		return ui.ToneDanger, resultCounts(v.OK, v.Failed-v.Cancelled, v.Cancelled)
 	}
-	return ui.ToneOK, label(model.JobSucceeded)
-}
-
-// ToastTone is the tone of the finished run's toast.
-func (v bulkResultView) ToastTone() string {
-	if v.Failed > 0 {
-		return "danger"
-	}
-	return "ok"
+	return ui.ToneOK, ""
 }
 
 // resultURL is the result page of a bulk transaction. It carries the posted devices in their
@@ -538,6 +535,7 @@ func (h *handler) bulkResult(w http.ResponseWriter, r *http.Request) {
 		rv.Rows = append(rv.Rows, bulkResultRow{Name: d.Name, DeviceID: id, Addr: d.Address, Href: v.Base + "/devices/" + devStr(id), Label: "Skipped", Group: bulkGroupSkipped, Tone: ui.ToneNeutral, Detail: skippedReason(h.d.Health.Get(id))})
 		rv.Skipped++
 	}
+	sortResultRows(rv.Rows, !rv.Running)
 	v.Title, v.Crumbs, v.Live = bulkTitle, bulkCrumbs, true
 	h.show(w, r, http.StatusOK, "bulk_result", v, bulkResultPage(rv))
 }
@@ -545,11 +543,13 @@ func (h *handler) bulkResult(w http.ResponseWriter, r *http.Request) {
 // jobResultRow is the result row of one device's job; it counts the job in the tiles.
 func (h *handler) jobResultRow(r *http.Request, j jobView, rv *bulkResultView) bulkResultRow {
 	row := bulkResultRow{Name: j.Device, DeviceID: j.Job.DeviceID}
+	reply := ""
 	if evs, err := h.d.Jobs.JobEvents(r.Context(), j.Job.ID); err == nil && len(evs) > 0 {
 		last := evs[len(evs)-1]
 		row.Detail = eventText(last, j.Job, h.pr, eventStageMinimal(evs, len(evs)-1, j.Job))
 		if last.Detail != "" && last.Event != "cancel" { // a cancel's detail is a subject id; eventText names the person
 			row.Detail = last.Detail // the device's reply or the reason, without the step's name
+			reply = last.Detail
 		}
 	}
 	if d, err := h.d.Inventory.Get(r.Context(), j.Job.DeviceID); err == nil {
@@ -559,6 +559,13 @@ func (h *handler) jobResultRow(r *http.Request, j jobView, rv *bulkResultView) b
 	case model.JobSucceeded:
 		row.Label, row.Tone, row.Group = "Succeeded", ui.ToneOK, bulkGroupOK
 		rv.OK++
+		if j.Job.IsCommand() { // a backup's detail is already a sentence
+			var raw string
+			row.Detail, raw = commandResultText(j.Job.Commands, reply)
+			if !rv.Running { // a running page reloads itself every few seconds and would close the disclosure
+				row.Reply = raw
+			}
+		}
 	case model.JobFailed:
 		row.Label, row.Tone, row.Group = "Failed", ui.ToneDanger, bulkGroupFailed
 		rv.Failed++
@@ -582,6 +589,64 @@ func (h *handler) jobResultRow(r *http.Request, j jobView, rv *bulkResultView) b
 		}
 	}
 	return row
+}
+
+// The words a succeeded command or restart row says about what the device did (#1131).
+const (
+	wordDone            = "Done"
+	wordSettingsChanged = "Settings changed"
+)
+
+// commandResultText turns the device's reply to cmd into the row's detail in words, and gives back the raw reply
+// when it adds something behind "Show reply". What the command IS decides, not the shape of the reply: a query
+// (cmdpolicy.ReportsOnly; Status 0 is one in effect, only its confirmation makes it an admin command) shows the
+// answer the person asked for as it is; a reply without values, or any answer to an operator action (Power,
+// Restart 1, which answers {"Restart":"Restarting"}), reads "Done"; any other command answered with values
+// changed settings. A Backlog also reads "Done": the device answers it with the merged replies of its parts
+// (mqttcmd/backlog.go), cmdpolicy classes every Backlog as a change whatever its parts do, and "Backlog Power1
+// off; Delay 10; Power1 on" changed no setting. Its merged reply is behind "Show reply". cmdpolicy reads the
+// command, so this does not parse it a second time (P7). Known limit: a Status 12 or higher is classed as a
+// change by cmdpolicy and reads "Settings changed"; the reply behind "Show reply" is the answer.
+func commandResultText(cmd, reply string) (detail, raw string) {
+	reply = strings.TrimSpace(reply)
+	if reply == "" || reply == "{}" {
+		return wordDone, ""
+	}
+	if cmdpolicy.ReportsOnly(cmd) || cmdpolicy.RunsStatus0(cmd) {
+		return reply, ""
+	}
+	if v, err := cmdpolicy.Classify(cmd); err == nil && (v.Class == cmdpolicy.ClassOperator || strings.EqualFold(v.Name, "Backlog")) {
+		return wordDone, reply
+	}
+	return wordSettingsChanged, reply
+}
+
+// outcomeRank orders the rows of a finished result: what needs attention first (#1339). A cancelled device is
+// counted as failed, like its tile; a row without a group (still queued or running) goes last.
+func outcomeRank(group string) int {
+	switch group {
+	case bulkGroupFailed:
+		return 0
+	case bulkGroupSkipped:
+		return 1
+	case bulkGroupOK:
+		return 2
+	}
+	return 3
+}
+
+// sortResultRows lists a finished result's rows failed, skipped, succeeded, each by name (scopeKey, #1188), so a
+// run of 48 devices does not bury the three that need attention. While the batch runs the rows keep the order they
+// have (posted, or the start order of a backup): rows that jump around under a person who watches progress are
+// worse than any order. Stable, so equal names keep their order.
+func sortResultRows(rows []bulkResultRow, finished bool) {
+	if !finished {
+		return
+	}
+	key := func(r bulkResultRow) string { return scopeKey.Replace(strings.ToLower(r.Name)) }
+	slices.SortStableFunc(rows, func(a, b bulkResultRow) int {
+		return cmp.Or(cmp.Compare(outcomeRank(a.Group), outcomeRank(b.Group)), strings.Compare(key(a), key(b)))
+	})
 }
 
 // verbKind is the run button's kind: danger-solid for an action that interrupts devices, else primary.

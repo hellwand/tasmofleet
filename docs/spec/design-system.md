@@ -895,7 +895,8 @@ Results, ids and dates (one word per thing; #1105 and #1104 bring the app in lin
 
 | Thing | Write | Never |
 | --- | --- | --- |
-| A finished success | Succeeded | ok, OK, Done, Completed, Success |
+| A finished success | Succeeded | ok, OK, Completed, Success; "Done" only as in the next row |
+| What a device answered, in the detail of a bulk result row (#1131) | Done (the answer has no values), Settings changed (it has the values that were set), Power is on / Power is off; the raw reply behind "Show reply". Badges and tiles keep Succeeded; a succeeded row carries no badge, the exceptions do | the raw reply as the row's text (`{}`, `POWER1 = OFF`) |
 | A failure | Failed | failed, error, bad |
 | Not done on purpose | Skipped / Cancelled | Canceled |
 | In progress | Running; waiting: Waiting | in progress (as a badge) |

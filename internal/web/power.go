@@ -221,7 +221,7 @@ func busyHolder(err error) string {
 // bulkLimit bounds how many devices one bulk switch may touch.
 const bulkLimit = 50
 
-// bulkStagger is the pause between two devices switched on with "Stagger by 1 s".
+// bulkStagger is the pause between two devices switched on with "Switch on one after the other (1 s apart)".
 const bulkStagger = time.Second
 
 // devicesBulkPower is Power on / Power off of the bulk bar. The first post shows the scope page
@@ -305,6 +305,8 @@ func (h *handler) devicesBulkPower(w http.ResponseWriter, r *http.Request) {
 		}
 		res.Label, res.Tone = "Succeeded", ui.ToneOK
 		var done []string
+		now := make([]relayState, 0, len(todo)+len(already)) // every relay asked about, as it is now
+		now = append(now, already...)
 		for _, rl := range todo {
 			state, perr := h.d.DeviceCmd.Power(r.Context(), actor(r), row.ID, rl.N, action)
 			if perr != nil {
@@ -315,10 +317,10 @@ func (h *handler) devicesBulkPower(w http.ResponseWriter, r *http.Request) {
 				res.Label, res.Tone, done = "Failed", ui.ToneDanger, []string{fmt.Sprintf("Relay %d: %s", rl.N, msg)}
 				break
 			}
-			done = append(done, fmt.Sprintf("POWER%d = %s", rl.N, state))
+			now = append(now, relayState{N: rl.N, State: state})
 		}
-		if res.Label == "Succeeded" && len(already) > 0 {
-			done = append(done, "was already "+strings.ToLower(label(action)))
+		if res.Label == "Succeeded" {
+			done = []string{powerWords(now, action, sv.Relay == "1")}
 		}
 		res.Detail = strings.Join(done, " · ")
 		if res.Label == "Failed" {
@@ -330,10 +332,40 @@ func (h *handler) devicesBulkPower(w http.ResponseWriter, r *http.Request) {
 		}
 		rv.Rows = append(rv.Rows, res)
 	}
-	rv.Toast = fmt.Sprintf("%s · %d succeeded", bulkWords[kind][3], rv.OK)
-	if rv.Failed > 0 {
-		rv.Toast += fmt.Sprintf(", %d failed", rv.Failed)
-	}
+	sortResultRows(rv.Rows, true) // nothing runs in the background here: the result is final
 	v.Title, v.Crumbs = bulkTitle, bulkCrumbs
 	h.show(w, r, http.StatusOK, "bulk_power", v, bulkResultPage(rv))
+}
+
+// powerWords says what the relays of one device are now, in words (#1131), not in the keys the device answered
+// with. Every relay asked about is in the wanted state: "Power is on" (or off); with "First relay only" only the
+// first relay was asked, so it says "Relay 1 is on". A relay that reports another state is named with it, and
+// one that reported nothing says so.
+func powerWords(relays []relayState, action string, firstOnly bool) string {
+	on := strings.EqualFold(action, "on")
+	var odd []string
+	for _, rl := range relays {
+		switch {
+		case rl.State == "":
+			odd = append(odd, fmt.Sprintf("Relay %d did not report its state", rl.N))
+		case strings.EqualFold(rl.State, action):
+		case strings.EqualFold(rl.State, "on"):
+			odd = append(odd, fmt.Sprintf("Relay %d is on", rl.N))
+		case strings.EqualFold(rl.State, "off"):
+			odd = append(odd, fmt.Sprintf("Relay %d is off", rl.N))
+		default:
+			odd = append(odd, fmt.Sprintf("Relay %d reports %q", rl.N, rl.State))
+		}
+	}
+	switch {
+	case len(odd) > 0:
+		return strings.Join(odd, " · ")
+	case firstOnly && on:
+		return "Relay 1 is on"
+	case firstOnly:
+		return "Relay 1 is off"
+	case on:
+		return "Power is on"
+	}
+	return "Power is off"
 }

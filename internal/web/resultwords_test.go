@@ -205,7 +205,7 @@ func TestBulkResultHeaderNamesCancelledApartFromFailed(t *testing.T) {
 		{bulkResultView{Failed: 2, Cancelled: 2}, "Cancelled"},
 		{bulkResultView{Failed: 2, Cancelled: 1}, "1 failed · 1 cancelled"},
 		{bulkResultView{Failed: 2}, "Failed"},
-		{bulkResultView{OK: 3}, "Succeeded"},
+		{bulkResultView{OK: 3}, ""}, // #1131: nothing failed, so the title and the tiles say it all
 	} {
 		if _, got := c.v.State(); got != c.want {
 			t.Errorf("State() of %+v = %q, want %q", c.v, got, c.want)

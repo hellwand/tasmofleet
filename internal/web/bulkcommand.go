@@ -221,12 +221,12 @@ func (h *handler) bulkCommandRun(w http.ResponseWriter, r *http.Request) {
 // bulkReplyWait is the "Wait up to 5 s for each response" option.
 const bulkReplyWait = 5 * time.Second
 
-// bulkParallels are the choices of "Devices at a time" on the restart page.
+// bulkParallels are the choices of "Restart a few at a time" on the restart page.
 var bulkParallels = []int{1, 3, 5}
 
 // bulkOptionsOf reads the bulk options of the run form (design v2, N15):
 // wait=1 ("Wait up to 5 s for each response"), serial=1 ("One device at a
-// time") and parallel=1|3|5 ("Devices at a time", restart). Absent fields keep
+// time") and parallel=1|3|5 ("Restart a few at a time", restart). Absent fields keep
 // the defaults. ok is false for a parallel value that is not offered.
 func bulkOptionsOf(r *http.Request) (o ota.BatchOptions, ok bool) {
 	if r.PostFormValue("wait") == "1" {
