@@ -228,7 +228,7 @@ func (h *handler) needBackupPassword(ctx context.Context, ids []model.DeviceID) 
 	if src, ok := h.d.Transport.(AllFactsSource); ok {
 		f, err := src.AllFacts(ctx)
 		if err != nil {
-			h.log.Warn("backups: could not read the transport facts", "err", err)
+			h.log.WarnContext(ctx, "backups: could not read the transport facts", "err", err)
 			return nil
 		}
 		all = f

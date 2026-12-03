@@ -85,7 +85,7 @@ func (h *handler) sysPushOf(r *http.Request, base string) sysPushList {
 	out := sysPushList{On: true, Key: h.d.Push.PublicKey(), Base: base}
 	infos, err := h.d.Push.List(r.Context())
 	if err != nil {
-		h.log.Warn("web push: listing the subscriptions failed", "err", err)
+		h.log.WarnContext(r.Context(), "web push: listing the subscriptions failed", "err", err)
 		out.Err = "The subscribed browsers could not be read."
 		return out
 	}

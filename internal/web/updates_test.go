@@ -32,6 +32,7 @@ type fakeOTA struct {
 	previewReqs []ota.Request
 	submitReqs  []ota.Request
 	submitErr   error
+	afterSubmit func() // test hook: runs when Submit has started the transaction, before the handler's post-commit work
 	items       map[model.DeviceID]ota.PreviewItem
 	cancelled   []model.JobID
 
@@ -52,6 +53,9 @@ func (f *fakeOTA) Preview(_ context.Context, reqs []ota.Request) ([]ota.PreviewI
 }
 func (f *fakeOTA) Submit(_ context.Context, _ string, reqs []ota.Request) (model.BatchID, error) {
 	f.submitReqs = reqs
+	if f.afterSubmit != nil {
+		f.afterSubmit()
+	}
 	return 7, f.submitErr
 }
 func (f *fakeOTA) Cancel(_ context.Context, _ string, id model.JobID) error {

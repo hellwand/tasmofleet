@@ -198,15 +198,18 @@ func (h *handler) customRelease(ctx context.Context, key string) (string, error)
 	return "", errors.New("that custom image no longer exists")
 }
 
-// auditCustomUse records that a transaction installs an uploaded image.
+// auditCustomUse records that a transaction installs an uploaded image. It runs after the transaction has
+// started, so the read does not depend on the browser still waiting (like audit.StoreRecorder.Record): a
+// request that ended must not cost the install its audit row.
 func (h *handler) auditCustomUse(r *http.Request, batch model.BatchID, reqs []ota.Request) {
 	cu, ok := h.customService()
 	if !ok || len(reqs) == 0 {
 		return
 	}
-	imgs, err := cu.CustomImages(r.Context())
+	ctx := context.WithoutCancel(r.Context())
+	imgs, err := cu.CustomImages(ctx)
 	if err != nil {
-		h.log.WarnContext(r.Context(), "custom firmware use not audited: image list unreadable", "err", err)
+		h.log.WarnContext(ctx, "custom firmware use not audited: image list unreadable", "err", err)
 		return
 	}
 	for _, img := range imgs {

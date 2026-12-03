@@ -77,7 +77,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	if hasUsage {
 		// The tile is not worth a failed dashboard: without the numbers it is left out.
 		if err := h.annotateBackups(r.Context(), rows); err != nil {
-			h.log.Warn("dashboard: backup usage", "err", err)
+			h.log.WarnContext(r.Context(), "dashboard: backup usage", "err", err)
 			hasUsage = false
 		}
 	}
@@ -93,7 +93,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	if s.HasBackups && h.d.BackupFleet != nil && h.d.SysConfig != nil {
 		s.BackupPage, s.Now = true, h.d.Clock.Now()
 		if run, ok, err := h.d.BackupFleet.LastRun(r.Context()); err != nil {
-			h.log.Warn("dashboard: last backup run", "err", err)
+			h.log.WarnContext(r.Context(), "dashboard: last backup run", "err", err)
 		} else if ok {
 			s.BackupRun = &run
 		}
@@ -112,7 +112,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		txs = slices.DeleteFunc(txs, func(t txView) bool { return planWaits(t.Planned, t.Running+t.Queued) })
 		// Own read: the list above is capped and says nothing for sure of the plans. A failed read drops the line.
 		if open, err := h.d.Jobs.ListJobs(r.Context(), store.JobFilter{States: openJobStates}); err != nil {
-			h.log.Warn("dashboard: plans", "err", err)
+			h.log.WarnContext(r.Context(), "dashboard: plans", "err", err)
 		} else if plans = planSummary(h.d.Clock.Now(), open); plans.N > 0 {
 			plans.Href = scheduledHref(v.Base)
 		}

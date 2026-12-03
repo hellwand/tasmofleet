@@ -130,12 +130,12 @@ func (h *handler) passwordCardOf(ctx context.Context, v view, filter string) *pw
 	}
 	devs, err := h.d.Inventory.List(ctx)
 	if err != nil {
-		h.log.Warn("password card: could not list the devices", "err", err)
+		h.log.WarnContext(ctx, "password card: could not list the devices", "err", err)
 		return nil
 	}
 	facts, err := h.passwordFacts(ctx, devs)
 	if err != nil {
-		h.log.Warn("password card: could not read the transport facts", "err", err)
+		h.log.WarnContext(ctx, "password card: could not read the transport facts", "err", err)
 		return nil
 	}
 	c := &pwCard{LearnOn: h.learnPasswordsOn(), Filter: pwFilterOf(filter), Base: v.Base, CSRF: v.CSRF, Testing: h.d.PasswordFleet.Testing()}

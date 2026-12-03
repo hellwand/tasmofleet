@@ -149,7 +149,7 @@ func (h *handler) transportOf(ctx context.Context, id model.DeviceID) (transport
 	}
 	f, err := h.d.Transport.Facts(ctx, id)
 	if err != nil {
-		h.log.Warn("transport facts", "device", id, "err", err)
+		h.log.WarnContext(ctx, "transport facts", "device", id, "err", err)
 		return transport.Facts{}, transport.Paths{}, false
 	}
 	// The router's own facts: they carry the tracker's finding that the HTTP API is off (#447), so what the page
@@ -271,7 +271,7 @@ func (h *handler) failingHTTP(ctx context.Context, devs []model.Device) map[mode
 	}
 	m, err := src.FailingHTTP(ctx, ids)
 	if err != nil {
-		h.log.Warn("transport facts for the device list", "err", err)
+		h.log.WarnContext(ctx, "transport facts for the device list", "err", err)
 		return nil
 	}
 	return m

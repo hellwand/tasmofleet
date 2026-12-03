@@ -65,7 +65,7 @@ func (h *handler) topicCheckOf(ctx context.Context, base string) *topicsCard {
 	}
 	c, err := src.TopicCheck(ctx)
 	if err != nil {
-		h.log.Warn("topic check: could not read it", "err", err)
+		h.log.WarnContext(ctx, "topic check: could not read it", "err", err)
 		return &topicsCard{Failed: true, Tone: "danger", Title: "The topic check could not be read",
 			Text: "TasmoFleet could not list the devices. MQTT writes still follow the check on every call."}
 	}

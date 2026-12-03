@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -278,5 +279,76 @@ func TestUpdateWithUnknownCustomKeyIsRefused(t *testing.T) {
 	}
 	if len(o.submitReqs) != 0 {
 		t.Fatalf("submitted %+v", o.submitReqs)
+	}
+}
+
+// postUpdateWhoseClientLeaves posts form to /updates with a request context that is cancelled the moment the
+// transaction has started: the browser left after the person clicked Start. The handler's post-commit work
+// (audit row, remembered build) runs on a request whose context is already done.
+func (e *env) postUpdateWhoseClientLeaves(t *testing.T, o *fakeOTA, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	o.afterSubmit = cancel
+	req := httptest.NewRequest(http.MethodPost, "/tf/updates", strings.NewReader(form.Encode())).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Test-Role", "operator")
+	rec := httptest.NewRecorder()
+	e.srv.Config.Handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// Why: the transaction is already running when the audit row for an uploaded image is written. If the browser
+// leaves in between, the image list read must not die with the request: a custom firmware install without its
+// "firmware.custom.use" row would be untraceable, and the only trace of the gap (a WARN) is dropped at INFO
+// because a cancelled read of a left client is logged at debug (#1498).
+func TestCustomUseIsAuditedWhenTheClientLeavesAfterStart(t *testing.T) {
+	e, o, st := customEnv(t)
+	ct, body := uploadForm(t, goodFields, "x.bin", headerOf(t, "tasmota.bin.gz"))
+	if resp, _ := e.uploadFirmware(t, "admin", ct, body); resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.StatusCode)
+	}
+	arts, _ := st.ListArtifacts(context.Background())
+	form := url.Values{"id": {"1"}, "release": {"custom:" + arts[0].Custom}, "policy": {"reinstall"}}
+	e.postUpdateWhoseClientLeaves(t, o, form)
+	if len(o.submitReqs) != 1 {
+		t.Fatalf("submitted %+v", o.submitReqs)
+	}
+	for _, ev := range e.aud.events {
+		if ev.Action == "firmware.custom.use" && ev.Result == "ok" {
+			return
+		}
+	}
+	t.Fatalf("no firmware.custom.use row after the client left: %+v", e.aud.events)
+}
+
+// ctxBuildMemory fails like a database write does when its context is done.
+type ctxBuildMemory struct{ saved map[model.DeviceID]string }
+
+func (m *ctxBuildMemory) SetBuildMemory(ctx context.Context, id model.DeviceID, build string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.saved[id] = build
+	return nil
+}
+
+// Why: choosing the ESP32-S2 build is remembered once the update has started (#186); a browser that leaves right
+// after Start must not make the person choose the build again next time, and the lost write must not hide at debug.
+func TestRememberedBuildSurvivesTheClientLeavingAfterStart(t *testing.T) {
+	mem := &ctxBuildMemory{saved: map[model.DeviceID]string{}}
+	o := &fakeOTA{items: map[model.DeviceID]ota.PreviewItem{}}
+	e := setupWith(t, func(d *Deps) {
+		d.OTA, d.Jobs, d.Firmware, d.Batches, d.BuildMemory = o, &fakeJobs{}, &fakeFW{}, fakeBatches{}, mem
+	})
+	e.inv.devs[4] = model.Device{ID: 4, Name: "s2-board", Address: "10.0.0.4",
+		Identity: model.Identity{LanguageKnown: true, Family: model.ChipESP32S2, Hardware: "ESP32-S2", Version: "16.0.0", Variant: "unknown"}}
+	form := url.Values{"id": {"4"}, "picked": {"4"}, "release": {"16.1.0"}, "policy": {"only-newer"}, "build_4": {"s2"}}
+	rec := e.postUpdateWhoseClientLeaves(t, o, form)
+	if len(o.submitReqs) != 1 || o.submitReqs[0].Build != "s2" {
+		t.Fatalf("status %d, submitted %+v: %s", rec.Code, o.submitReqs, rec.Body.String())
+	}
+	if mem.saved[4] != "s2" {
+		t.Fatalf("build memory %v: lost when the client left after Start", mem.saved)
 	}
 }

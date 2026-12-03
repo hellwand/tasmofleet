@@ -266,7 +266,10 @@ type handler struct {
 	d          Deps
 	started    time.Time // About: uptime
 	pr         *principalDir
-	log        *slog.Logger
+	// log drops a WARN to debug when its "err" attribute (the record's own, not one added with With) is a
+	// context.Canceled from the request's own context: the browser left, see cancelQuiet (#1498). Log with the
+	// request's context (WarnContext) and name the error attribute "err" for the rule to see it.
+	log *slog.Logger
 }
 
 // Handler returns the UI router (without the auth routes and the global
@@ -294,7 +297,7 @@ func Handler(d Deps) (http.Handler, error) {
 	if d.BackupCooldown == 0 {
 		d.BackupCooldown = time.Minute
 	}
-	h := &handler{d: d, pr: pr, started: d.Clock.Now(), log: slog.Default(), lastBackup: map[model.DeviceID]time.Time{}, sseUsers: map[string]int{}}
+	h := &handler{d: d, pr: pr, started: d.Clock.Now(), log: slog.New(cancelQuiet{slog.Default().Handler()}), lastBackup: map[model.DeviceID]time.Time{}, sseUsers: map[string]int{}}
 	if d.Pages != nil {
 		d.Pages.h = h
 	}
@@ -617,7 +620,7 @@ const statusClientClosed = 499
 // nobody waits for the answer, so it is logged at debug level only (#825). The request's own context must be
 // the cancelled one: a cancellation from anywhere else is still a defect worth an error line.
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+	if clientGone(r.Context(), err) {
 		h.log.DebugContext(r.Context(), "web request cancelled by the client", "path", r.URL.Path)
 		w.WriteHeader(statusClientClosed) // nobody reads it: the client is gone, and it is not a 5xx for the metrics
 		return

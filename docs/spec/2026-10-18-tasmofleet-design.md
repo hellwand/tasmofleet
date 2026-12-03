@@ -2910,7 +2910,9 @@ Accessibility: semantic tables and forms, labels, focus styles, no colour-only s
 - **Logs**: `log/slog` JSON to stdout (`LOG_FORMAT=json`), fields `time, level, msg,
 component, device, job, batch, request_id, remote, user`. No secrets (redactor), no
   device passwords, no backup content. Access logs at info for state-changing requests,
-  debug for GETs.
+  debug for GETs. A page request the browser abandoned (its own context is cancelled) logs its failed
+  read at debug, not WARN: the web handler's logger lowers a WARN whose `err` is `context.Canceled`
+  from the request's context; a deadline and every other error keep their level (#1498).
 - **Metrics** (`/metrics`, contract with `deploy/grafana/tasmofleet.json`): see the package
   doc of `internal/metrics`. Labels have low cardinality: device names only on
   `tasmofleet_backup_last_success_timestamp_seconds` and the optional

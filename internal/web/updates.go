@@ -496,17 +496,19 @@ func (h *handler) applyRememberedBuilds(r *http.Request, reqs []ota.Request, ski
 }
 
 // rememberBuilds stores the build of every device an update was just started with (#186). Starting is
-// the person's confirmation; a failure here is logged, the update is already running.
+// the person's confirmation; a failure here is logged, the update is already running. The write does not
+// depend on the browser still waiting: a request that ended must not lose the choice.
 func (h *handler) rememberBuilds(r *http.Request, reqs []ota.Request) {
 	if h.d.BuildMemory == nil {
 		return
 	}
+	ctx := context.WithoutCancel(r.Context())
 	for _, q := range reqs {
 		if q.Build != "s2" && q.Build != "s2cdc" { // only the ESP32-S2 builds are remembered
 			continue
 		}
-		if err := h.d.BuildMemory.SetBuildMemory(r.Context(), q.DeviceID, q.Build); err != nil {
-			h.log.WarnContext(r.Context(), "remember chip build", "device", q.DeviceID, "err", err)
+		if err := h.d.BuildMemory.SetBuildMemory(ctx, q.DeviceID, q.Build); err != nil {
+			h.log.WarnContext(ctx, "remember chip build", "device", q.DeviceID, "err", err)
 		}
 	}
 }
