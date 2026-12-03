@@ -19,15 +19,16 @@ func before(t *testing.T, body, a, b string) bool {
 	return i < j
 }
 
-// Why (#419-U): the New update page uses the app's column stacks like every other page, so its
-// cards follow the Dashboard's content width instead of carrying their own flex widths. Devices
-// and Options are the wide stack, Release and the Plan the narrow one; the Plan is a plain card
-// (no sticky aside) and the old flex wrapper is gone.
+// Why (#419-U, #1146): the New update page uses the app's column stacks like every other page, so its
+// cards follow the Dashboard's content width instead of carrying their own flex widths. The wide stack is the
+// device list alone; the narrow one reads Release, Options, Summary, so the step numbers 1 to 3 are the reading order
+// on a desktop too (the audit found 1, 3, 2 there). The Summary is a plain card (no sticky aside) and the old flex
+// wrapper is gone.
 func TestUpdateNewPageUsesColumnStacks(t *testing.T) {
 	e, o, _, _ := setupOTA(t)
 	o.items[1] = ota.PreviewItem{DeviceID: 1, Decision: "upgrade", Plan: model.PlanStaged, Filename: "tasmota.bin.gz"}
 	_, body := e.do(t, "GET", "/updates/new?id=1", "operator", nil)
-	for _, want := range []string{`class="cstacks cstacks-3"`, `class="cstack cstack-w2"`, `class="cstack"`, `class="r2 ucard upd-rel"`, `class="r4 ucard upd-aside"`, `<section class="r4 ucard upd-aside"`} {
+	for _, want := range []string{`class="cstacks cstacks-3"`, `class="cstack cstack-w2"`, `class="cstack"`, `class="ucard upd-rel"`, `<section class="ucard upd-aside"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -37,15 +38,17 @@ func TestUpdateNewPageUsesColumnStacks(t *testing.T) {
 			t.Errorf("the flex layout %q is still there", gone)
 		}
 	}
-	// the wide stack comes first and holds devices then options; the narrow stack has release, plan
-	if !before(t, body, `id="dev-h"`, `id="opt-h"`) || !before(t, body, `id="opt-h"`, `id="rel-h"`) || !before(t, body, `id="rel-h"`, `id="plan-h"`) {
-		t.Error("stack order must be Devices, Options | Release, Plan")
+	// the wide stack holds the devices; the narrow stack reads release, options, summary: the document order is the
+	// reading order, so no card needs a phone rank
+	if !before(t, body, `id="dev-h"`, `id="rel-h"`) || !before(t, body, `id="rel-h"`, `id="opt-h"`) || !before(t, body, `id="opt-h"`, `id="plan-h"`) {
+		t.Error("stack order must be Devices | Release, Options, Summary")
 	}
-	// on a phone the reading order is 1 Devices, 2 Release, 3 Options, then the Plan
-	for _, want := range []string{`class="r1 ulist upd-pick"`, `class="r3 ucard upd-opts"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("phone order class %q missing", want)
-		}
+	wide := sliceFrom(t, body, `<div class="cstack cstack-w2">`, `<div class="cstack">`)
+	if strings.Contains(wide, `id="opt-h"`) || strings.Contains(wide, `id="rel-h"`) {
+		t.Errorf("the wide stack holds the device list alone:\n%s", wide)
+	}
+	if strings.Contains(body, `class="r1 `) || strings.Contains(body, `class="r3 `) {
+		t.Error("a card still carries a phone rank, which would reorder the document order again")
 	}
 }
 

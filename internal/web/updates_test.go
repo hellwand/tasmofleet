@@ -1146,7 +1146,7 @@ func TestSharedPathOfThePreview(t *testing.T) {
 func TestNewUpdateOptionsSayWhatTheyDo(t *testing.T) {
 	e, _, _, _ := setupOTA(t)
 	_, body := e.do(t, "GET", "/updates/new", "operator", nil)
-	card := pageSlice(t, body, `class="r3 ucard upd-opts"`, "</section>")
+	card := pageSlice(t, body, `class="ucard upd-opts"`, "</section>")
 	for _, gone := range []string{">Policy<", "Policy\n", "Delivery\n", ">Delivery<", "Variant override", " title="} {
 		if strings.Contains(card, gone) {
 			t.Errorf("the options card still has %q: %s", gone, card)

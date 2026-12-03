@@ -47,6 +47,8 @@ type firmwarePage struct {
 	// selected is the index in Releases of the release the detail card shows: ?release=,
 	// else the newest one.
 	selected int
+	// blocked is why a device cannot be updated right now (updateBlocks), read by the same request that fills the page.
+	blocked map[model.DeviceID]string
 	// Failed says why a file of the selected release could not be downloaded (by release/file):
 	// the answer to its fetch, or a failed item of the running prefetch.
 	Failed map[string]string
@@ -175,8 +177,8 @@ type releaseView struct {
 	Cached      int // of those, already in the cache
 	Missing     []string
 	Below, At   []deviceRef
-	// Updatable is how many of Below can actually be updated: unknown hardware and devices
-	// excluded from OTA are older but need no file. Known counts the devices whose version
+	// Updatable is how many of Below the New update picker preselects (updatableNow): not blocked
+	// (offline, in a job, excluded) and a build can be chosen. Known counts the devices whose version
 	// is known, the base of every figure about this release.
 	Updatable   int
 	Known       int
@@ -321,7 +323,19 @@ func (h *handler) fleetFiles(r *http.Request, p *firmwarePage) ([]model.Artifact
 	var devs []model.Device
 	if h.d.Inventory != nil {
 		var err error
-		if devs, err = h.d.Inventory.List(r.Context()); err != nil {
+		if h.d.Health != nil {
+			// the rows carry the health the New update picker blocks by: both pages count the same devices (#1146)
+			var rows []deviceRow
+			if rows, err = h.rows(r.Context()); err == nil {
+				p.blocked = h.updateBlocks(r.Context(), rows)
+				for _, row := range rows {
+					devs = append(devs, row.Device)
+				}
+			}
+		} else {
+			devs, err = h.d.Inventory.List(r.Context())
+		}
+		if err != nil {
 			p.Error = "The device list could not be read."
 		}
 	}
@@ -433,7 +447,7 @@ func (h *handler) fillFirmwarePage(base string, p *firmwarePage, rels []firmware
 			switch d.Position {
 			case firmware.PosBelow:
 				v.Below = append(v.Below, ref)
-				if d.Skip == "" {
+				if updatableNow(d, p.blocked[d.DeviceID]) {
 					v.Updatable++
 				}
 			case firmware.PosAt:

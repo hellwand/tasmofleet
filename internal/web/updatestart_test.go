@@ -91,8 +91,8 @@ func TestPreviewStartsNowByDefault(t *testing.T) {
 	if !strings.Contains(plain(body), "Starts Now · when you press Start update") {
 		t.Errorf("the plan must say the update starts now: %s", plain(body))
 	}
-	if !strings.Contains(plain(body), "5 · When") {
-		t.Error("the When card is step 5")
+	if !strings.Contains(plain(body), "4 · When") {
+		t.Error("the When card is step 4")
 	}
 }
 
@@ -268,13 +268,13 @@ func TestWithoutJavaScriptTheZoneIsTheServers(t *testing.T) {
 	}
 }
 
-// Why (#604, pitfall 'A UI that differed from the approved mockup'): on a phone the plan sits under the
-// device list, so the order is preview, When, plan, buttons. The buttons are the last thing, not a button row
-// between the cards.
-func TestPhoneOrderIsPreviewWhenPlanButtons(t *testing.T) {
+// Why (#604, #1146): the steps are numbered in reading order, 4 When before 5 Review, so the page reads that way on a
+// phone too: When, the review list, the summary, buttons. The buttons are the last thing in the document, not a button
+// row between the cards (on a phone the row is fixed to the bottom edge, so it is in reach whatever the list length).
+func TestPhoneOrderIsWhenReviewSummaryButtons(t *testing.T) {
 	e, _, _, _ := setupOTAAt(t, fixedClock{friday})
 	_, body := e.do(t, "POST", "/updates/preview", "operator", startForm(nil))
-	order := []string{`id="prev-h"`, `id="when-h"`, `id="what-h"`, `class="upd-go"`}
+	order := []string{`id="when-h"`, `id="prev-h"`, `id="what-h"`, `class="upd-go"`}
 	last := -1
 	for _, m := range order {
 		i := strings.Index(body, m)

@@ -48,6 +48,9 @@ func (o updateOption) ChipVersion() string {
 		parts = append(parts, v)
 	}
 	if len(parts) == 0 {
+		if o.Blocked == "Never answered" {
+			return "" // the row's reason says it; "Unknown" beside it would say it twice
+		}
 		return "Unknown"
 	}
 	return strings.Join(parts, " · ")
@@ -75,6 +78,9 @@ type updateForm struct {
 	Delivery string
 	Error    string
 	Notice   string
+	// CannotUpdate sums up the disabled rows by reason ("8 can't be updated: 5 Offline, 3 In a running job"), "" when
+	// there are none (#1146).
+	CannotUpdate string
 
 	Base      string
 	RelOpts   []ui.Option // the release cards: the newest two upstream releases and the uploads
@@ -243,46 +249,39 @@ func (h *handler) updateFormData(r *http.Request, selected []model.DeviceID, mod
 	for _, id := range selected {
 		sel[id] = true
 	}
-	// A device in a running transaction is refused by the engine; the picker says so up front.
-	busy := map[model.DeviceID]bool{}
-	planned := map[model.DeviceID]model.BatchID{} // a plan holds its device too (#604), but it is not "running"
-	if h.d.Jobs != nil {
-		if act, err := h.d.Jobs.ListJobs(r.Context(), store.JobFilter{States: activeJobStates}); err == nil {
-			for _, j := range act {
-				busy[j.DeviceID] = true
-			}
+	blocks := h.updateBlocks(r.Context(), rows)
+	// Which devices an update to the release would take: the one rule the Firmware page counts with too (#1146). An
+	// uploaded image is no release to compare against, so it preselects nothing.
+	var needs map[model.DeviceID]firmware.DeviceNeed
+	if f.Release != "" && !strings.HasPrefix(f.Release, customReleasePrefix) {
+		devs := make([]model.Device, len(rows))
+		for i, row := range rows {
+			devs[i] = row.Device
 		}
-		if act, err := h.d.Jobs.ListJobs(r.Context(), store.JobFilter{States: []model.JobState{model.JobScheduled}}); err == nil {
-			for _, j := range act {
-				planned[j.DeviceID] = j.BatchID
-			}
+		needs = map[model.DeviceID]firmware.DeviceNeed{}
+		for _, n := range firmware.FleetNeeds(firmware.Release{Version: f.Release}, devs).Devices {
+			needs[n.DeviceID] = n
 		}
 	}
 	fams := map[string]int{}
+	whyNot := map[string]int{}
 	for _, row := range rows {
 		d := row.Device
-		blocked := blockedReason(d, row.Health.State)
-		if blocked == "" && row.PollsFailed { // shown Unknown, tracker Offline: a version read over MQTT is no answer (#1132)
-			blocked = "Never answered"
-		}
-		if blocked == "" && row.Health.APIOff() {
-			blocked = h.apiOffBlock(r.Context(), d.ID, transport.ActUpdate) // online, but its HTTP API is off and MQTT cannot update it (#447)
-		}
-		if blocked == "" && busy[d.ID] {
-			blocked = "In a running job"
-		}
-		if b, ok := planned[d.ID]; blocked == "" && ok {
-			blocked = "Planned in " + b.TxID()
-		}
+		blocked := blocks[d.ID]
+		n, known := needs[d.ID]
 		o := updateOption{Device: d, Health: row.Health.State, Blocked: blocked,
-			Update: f.Release != "" && versionOlder(d.Identity.Version, f.Release),
+			Update: known && updatableNow(n, blocked),
 			Status: label(row.Health.State), Dot: healthDot(row.Health.State), File: upstreamFile(d.Identity, f.Release)}
 		o.Selected = o.Blocked == "" && (sel[d.ID] || (mode != "" && filter.match(row) && mode.picks(o)))
 		f.Options = append(f.Options, o)
 		if d.Identity.Family != model.ChipUnknown && o.Blocked == "" {
 			fams[string(d.Identity.Family)]++
 		}
+		if blocked != "" {
+			whyNot[blockedGroup(blocked)]++
+		}
 	}
+	f.CannotUpdate = cannotUpdateSummary(whyNot)
 	for fam, n := range fams {
 		f.Families = append(f.Families, familyGroup{Family: fam, Count: n})
 	}
@@ -290,43 +289,95 @@ func (h *handler) updateFormData(r *http.Request, selected []model.DeviceID, mod
 	return f, nil
 }
 
-// versionOlder reports whether the dotted numeric version have is older than
-// want. Anything that does not parse (empty, "unknown") is not "older": the
-// picker must not pre-select devices it cannot judge.
-func versionOlder(have, want string) bool {
-	a, b := versionNums(have), versionNums(want)
-	if a == nil || b == nil {
-		return false
+// updateBlocks says per device why it cannot be updated right now, "" when it can. It is the one block rule of the
+// New update picker and of the Firmware page's "Update N devices" count (#1146): a count that two pages work out
+// separately drifts, and the person sees two numbers for the same thing. Everything it reads is the stored device
+// record, the health tracker through rows (shownHealth) and the job lists; nothing is cached, so a restart or a removed
+// device shows on the next request. A job list that cannot be read blocks nothing (the engine refuses a busy device
+// itself; this only says so up front).
+func (h *handler) updateBlocks(ctx context.Context, rows []deviceRow) map[model.DeviceID]string {
+	// A device in a running transaction is refused by the engine; the picker says so up front.
+	busy := map[model.DeviceID]bool{}
+	planned := map[model.DeviceID]model.BatchID{} // a plan holds its device too (#604), but it is not "running"
+	if h.d.Jobs != nil {
+		if act, err := h.d.Jobs.ListJobs(ctx, store.JobFilter{States: activeJobStates}); err == nil {
+			for _, j := range act {
+				busy[j.DeviceID] = true
+			}
+		}
+		if act, err := h.d.Jobs.ListJobs(ctx, store.JobFilter{States: []model.JobState{model.JobScheduled}}); err == nil {
+			for _, j := range act {
+				planned[j.DeviceID] = j.BatchID
+			}
+		}
 	}
-	for i := 0; i < len(a) || i < len(b); i++ {
-		var x, y int
-		if i < len(a) {
-			x = a[i]
+	out := make(map[model.DeviceID]string, len(rows))
+	for _, row := range rows {
+		d := row.Device
+		blocked := blockedReason(d, row.Health.State)
+		if blocked == "" && row.PollsFailed { // shown Unknown, tracker Offline: a version read over MQTT is no answer (#1132)
+			blocked = "Never answered"
 		}
-		if i < len(b) {
-			y = b[i]
+		if blocked == "" && row.Health.APIOff() {
+			blocked = h.apiOffBlock(ctx, d.ID, transport.ActUpdate) // online, but its HTTP API is off and MQTT cannot update it (#447)
 		}
-		if x != y {
-			return x < y
+		if blocked == "" && busy[d.ID] {
+			blocked = "In a running job"
 		}
-	}
-	return false
-}
-
-func versionNums(v string) []int {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if i := strings.IndexAny(v, "-+( "); i >= 0 {
-		v = v[:i]
-	}
-	var out []int
-	for _, p := range strings.Split(v, ".") {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return nil
+		if b, ok := planned[d.ID]; blocked == "" && ok {
+			blocked = "Planned in " + b.TxID()
 		}
-		out = append(out, n)
+		if blocked != "" {
+			out[d.ID] = blocked
+		}
 	}
 	return out
+}
+
+// updatableNow is the one rule for "an update to this release would take this device now" (#1146): it runs an older
+// version, it is not blocked (updateBlocks) and a build can be chosen. A device that only needs a choice counts: the
+// preview asks for the language or the build of an ESP32-S2 (#686). Unknown hardware does not: nothing can be chosen
+// for it until the person names a build (Build override), so it is selectable but never preselected or counted.
+func updatableNow(n firmware.DeviceNeed, blocked string) bool {
+	return blocked == "" && n.Position == firmware.PosBelow && (n.Skip == "" || n.NeedsChoice)
+}
+
+// blockedGroup is the key under which a block reason is counted in the picker's summary: the plan a device is
+// planned in does not split the line.
+func blockedGroup(reason string) string {
+	if strings.HasPrefix(reason, "Planned in ") {
+		return "Planned in an update"
+	}
+	return reason
+}
+
+// cannotUpdateSummary is "8 can't be updated: 5 Offline, 3 In a running job" for the picker, "" when every device is
+// selectable. The most common reason comes first.
+func cannotUpdateSummary(byReason map[string]int) string {
+	type kv struct {
+		why string
+		n   int
+	}
+	var list []kv
+	total := 0
+	for why, n := range byReason {
+		list = append(list, kv{why, n})
+		total += n
+	}
+	if total == 0 {
+		return ""
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].n != list[j].n {
+			return list[i].n > list[j].n
+		}
+		return list[i].why < list[j].why
+	})
+	parts := make([]string, len(list))
+	for i, e := range list {
+		parts[i] = strconv.Itoa(e.n) + " " + e.why
+	}
+	return strconv.Itoa(total) + " can't be updated: " + strings.Join(parts, ", ")
 }
 
 // updateForm is the new-transaction page. GET takes a preselection from the query (links), POST
@@ -718,7 +769,7 @@ type previewPage struct {
 }
 
 // SharedPath is the update path sentence that most rows going ahead share (the first of them wins a tie), "" when no
-// row goes ahead. The preview says it once in What happens and a row prints its own only where it differs (#1134), so
+// row goes ahead. The preview says it once in the Summary and a row prints its own only where it differs (#1134), so
 // 18 devices on one path do not read it 18 times. The wording stays the chooser's (#987): this only groups it.
 func (p previewPage) SharedPath() string {
 	count, first := map[string]int{}, map[string]int{}

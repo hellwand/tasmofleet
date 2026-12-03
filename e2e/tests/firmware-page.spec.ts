@@ -116,6 +116,22 @@ test("release page from the firmware card: notes, changes since the oldest versi
   await expect(page).toHaveURL(/\/firmware\/releases\/16\.1\.0$/);
 });
 
+// Why (#1146): "Update N devices…" is a promise about the picker it opens. The Firmware page counted every device with an
+// older version and a build, the picker also left out the offline and the busy ones, so a person saw 14 on one page and 11
+// ticked on the next. Both count through one rule now; the picker's own line names the rest.
+test("Update N devices on the Firmware page is what the picker preselects", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await expect(async () => {
+    await openFirmware(page);
+    const link = page.locator("#release").getByRole("link", { name: /^Update \d+ devices?…$/ });
+    const n = Number((await link.innerText()).match(/\d+/)![0]);
+    await link.click();
+    await expect(page).toHaveURL(/\/updates\/new\?release=/);
+    await expect(page.locator("label.upd-pick-row input:checked")).toHaveCount(n, { timeout: 1000 });
+    await expect(page.locator("[data-select-n]")).toHaveText(`${n} selected`);
+  }).toPass({ timeout: 30_000 });
+});
+
 // Why (#1136): a row of "Changes since" had a 68 px label column that cut "Changelog" to "Changel..." and left an empty
 // gap in the rows without a label. The chip now stands in front of the text in the row's own line: no chip is cut, and
 // every row starts at one x. The release notes come from the GitHub-style feed of the devenv (the default upstream above

@@ -1,0 +1,5 @@
+---
+section: Changed
+user: The new update page has fewer steps to get through, and Firmware and the picker now count the same devices.
+---
+The New update page has no scroll boxes inside the page any more: the device list and the review grow with the page, the "N selected" head sticks under the header, and a filter above the list narrows it by name, chip or version (select all and Quick select act on the shown rows only, and the count says how many selected devices the filter hides). The steps now read in order: 1 Devices, 2 Release, 3 Options, then on the preview 4 When and 5 Review, with one Summary card and one pair of buttons (Review update, Start update). On a phone the buttons stay at the bottom edge, "Change" is gone (Back stays), and a device row keeps its version on the name line. The Firmware page's "Update N devices" and the picker's preselection use one rule, so the numbers agree, and the picker says what it left out ("8 can't be updated: 5 Offline, 3 In a running job"); a device on unknown hardware is no longer preselected or counted (#1146)

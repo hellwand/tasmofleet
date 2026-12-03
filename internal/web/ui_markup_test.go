@@ -43,7 +43,7 @@ type markupBlock struct {
 // converts; the owning issue deletes its whole block.
 var markupExemptions = []markupBlock{
 	{Name: "#1092 buttons: updates", Files: map[string]map[string]int{
-		"transactions.templ": {"btn": 16},
+		"transactions.templ": {"btn": 15},
 	}},
 	{Name: "#1092 buttons: firmware", Files: map[string]map[string]int{
 		"firmware.templ":        {"btn": 6},

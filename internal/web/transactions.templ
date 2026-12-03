@@ -515,7 +515,7 @@ templ schedWhen(s *txnSched) {
 // updateNewPage is /updates/new: 1 · Devices and 3 · Options in the wide stack, 2 · Release and the
 // Plan in the narrow one; the form posts to the preview (step 4). Without JavaScript the plan shows the server's selection.
 templ updateNewPage(f updateForm, csrf string) {
-	@ui.PageHeader("New firmware update", "Pick devices and a release, check the plan, then start.")
+	@ui.PageHeader("New firmware update", "Pick devices and a release, then review the update.")
 	if f.Error != "" {
 		@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: f.Error, Alert: true})
 	}
@@ -523,28 +523,41 @@ templ updateNewPage(f updateForm, csrf string) {
 		<input type="hidden" name="csrf" value={ csrf }/>
 		@ui.CardStacks(3) {
 			@ui.CardStack(2) {
-				<section class={ ui.StackRank(1), "ulist", "upd-pick" } aria-labelledby="dev-h">
-					<div class="ulist-head">
-						<h2 id="dev-h">1 · Devices</h2>
-						<span class="upd-head-r">
-							<span class="upd-n" data-select-n>{ strconv.Itoa(f.SelectedN()) } selected</span>
-							if len(f.Options) > 0 {
-								<details class="umenu upd-quick">
-									<summary class="btn btn-link btn-sm">Quick select</summary>
-									<div class="menu-panel" role="group" aria-label="Quick selection">
-										<a class="menu-item" href={ templ.SafeURL(f.QuickHref("all")) } data-pick="all" data-picker="picker">Devices that can be updated</a>
-										if f.Release != "" {
-											<a class="menu-item" href={ templ.SafeURL(f.QuickHref("update")) } data-pick="update" data-picker="picker">All with an update to { f.Release }</a>
-										}
-										for _, fam := range f.Families {
-											<a class="menu-item" href={ templ.SafeURL(f.QuickHref("family:" + fam.Family)) } data-pick={ "family:" + fam.Family } data-picker="picker">All { chipNameOf(fam.Family) } ({ strconv.Itoa(fam.Count) })</a>
-										}
-										<a class="menu-item" href={ templ.SafeURL(f.QuickHref("none")) } data-pick="none" data-picker="picker">None</a>
-									</div>
-								</details>
-							}
-						</span>
+				<section class="ulist upd-pick" aria-labelledby="dev-h">
+					// The head stays in view while the list scrolls with the page (#1146): the count, Quick select and the filter
+					// are always at hand, and no box inside the card scrolls on its own.
+					<div class="upd-pick-head">
+						<div class="ulist-head">
+							<h2 id="dev-h">1 · Devices</h2>
+							<span class="upd-head-r">
+								<span class="upd-n" data-select-n>{ strconv.Itoa(f.SelectedN()) } selected</span>
+								if len(f.Options) > 0 {
+									<details class="umenu upd-quick">
+										<summary class="btn btn-link btn-sm">Quick select</summary>
+										<div class="menu-panel" role="group" aria-label="Quick selection">
+											<a class="menu-item" href={ templ.SafeURL(f.QuickHref("all")) } data-pick="all" data-picker="picker">Devices that can be updated</a>
+											if f.Release != "" {
+												<a class="menu-item" href={ templ.SafeURL(f.QuickHref("update")) } data-pick="update" data-picker="picker">All with an update to { f.Release }</a>
+											}
+											for _, fam := range f.Families {
+												<a class="menu-item" href={ templ.SafeURL(f.QuickHref("family:" + fam.Family)) } data-pick={ "family:" + fam.Family } data-picker="picker">All { chipNameOf(fam.Family) } ({ strconv.Itoa(fam.Count) })</a>
+											}
+											<a class="menu-item" href={ templ.SafeURL(f.QuickHref("none")) } data-pick="none" data-picker="picker">None</a>
+										</div>
+									</details>
+								}
+							</span>
+						</div>
+						if len(f.Options) > 0 {
+							// Hidden until select.js runs: without it the filter would do nothing and every row stays shown.
+							<div class="upd-pick-find">
+								<input type="search" class="upd-pick-q" placeholder="Filter by name, chip or version" aria-label="Filter devices" autocomplete="off" data-select-filter hidden/>
+							</div>
+						}
 					</div>
+					if f.CannotUpdate != "" {
+						<p class="upd-pick-skip">{ f.CannotUpdate }</p>
+					}
 					if len(f.Options) == 0 {
 						<p class="upd-none">No devices.</p>
 					} else {
@@ -564,16 +577,35 @@ templ updateNewPage(f updateForm, csrf string) {
 									<input type="checkbox" name="id" value={ strconv.FormatInt(int64(o.Device.ID), 10) } aria-label={ "Select " + o.Device.Name } checked?={ o.Selected } disabled?={ o.Blocked != "" }/>
 									<span class={ "upd-dot", "t-" + string(o.Dot) } aria-hidden="true"></span>
 									<span class="upd-pick-name">{ o.Device.Name }</span>
+									if o.ChipVersion() != "" {
+										<small class="upd-pick-fw">{ o.ChipVersion() }</small>
+									}
 									if o.Blocked != "" && o.Blocked != o.Status {
 										<small class="upd-pick-why">{ o.Blocked }</small>
 									}
-									<small class="upd-pick-fw">{ o.ChipVersion() }</small>
 								</label>
 							}
 						</div>
+						<p class="upd-none" data-select-empty hidden>No device matches the filter.</p>
 					}
 				</section>
-				@ui.CardOf(ui.CardData{Title: "3 · Options", Rank: 3, Class: "upd-opts", LabelledBy: "opt-h"}) {
+			}
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "2 · Release", Class: "upd-rel", LabelledBy: "rel-h"}) {
+					if len(f.RelOpts) > 0 {
+						@ui.RadioCards("Release", "release", f.RelOpts)
+					}
+					if len(f.OlderRels) > 0 {
+						<details class="upd-older">
+							<summary class="btn btn-link btn-sm">Older releases ({ strconv.Itoa(len(f.OlderRels)) })</summary>
+							@ui.RadioCards("Older releases", "release", f.OlderRels)
+						</details>
+					}
+					if len(f.RelOpts) == 0 {
+						<p class="upd-none">No release is known yet. Open Firmware to check for releases.</p>
+					}
+				}
+				@ui.CardOf(ui.CardData{Title: "3 · Options", Class: "upd-opts", LabelledBy: "opt-h"}) {
 					<input type="hidden" name="backup_shown" value="1"/>
 					<label class="upd-opt"><input type="checkbox" name="backup" value="1" checked?={ !f.SkipBackup }/>Back up each device before flashing</label>
 					<details class="fold upd-adv" open?={ f.AdvancedOpen() }>
@@ -611,23 +643,7 @@ templ updateNewPage(f updateForm, csrf string) {
 						</div>
 					</details>
 				}
-			}
-			@ui.CardStack(1) {
-				@ui.CardOf(ui.CardData{Title: "2 · Release", Rank: 2, Class: "upd-rel", LabelledBy: "rel-h"}) {
-					if len(f.RelOpts) > 0 {
-						@ui.RadioCards("Release", "release", f.RelOpts)
-					}
-					if len(f.OlderRels) > 0 {
-						<details class="upd-older">
-							<summary class="btn btn-link btn-sm">Older releases ({ strconv.Itoa(len(f.OlderRels)) })</summary>
-							@ui.RadioCards("Older releases", "release", f.OlderRels)
-						</details>
-					}
-					if len(f.RelOpts) == 0 {
-						<p class="upd-none">No release is known yet. Open Firmware to check for releases.</p>
-					}
-				}
-				@ui.CardOf(ui.CardData{Title: "Plan", Rank: 4, Class: "upd-aside", LabelledBy: "plan-h"}) {
+				@ui.CardOf(ui.CardData{Title: "Summary", Class: "upd-aside", LabelledBy: "plan-h"}) {
 					<dl class="upd-facts">
 						<dt>Devices</dt><dd data-plan-devices>{ strconv.Itoa(f.SelectedN()) }</dd>
 						<dt>Firmware files</dt><dd data-plan-files>{ strconv.Itoa(f.FileCount()) }</dd>
@@ -639,7 +655,9 @@ templ updateNewPage(f updateForm, csrf string) {
 						<li>Wait for each device to come back and confirm the version</li>
 					</ol>
 					<p class="upd-hint" role="status" data-push-hint hidden></p>
-					@ui.Button(ui.Btn{Label: "Review update", Kind: "primary", Tall: true, Type: "submit"})
+					<div class="upd-go">
+						@ui.Button(ui.Btn{Label: "Review update", Kind: "primary", Tall: true, Type: "submit"})
+					</div>
 				}
 			}
 		}
@@ -655,17 +673,17 @@ templ optHelp(opts []ui.Option) {
 	</ul>
 }
 
-// updatePreviewPage is the answer to "Review update" (step 4): what each device gets and what
-// happens, then Start update. It is a page of its own, so it also works without JavaScript.
+// updatePreviewPage is the answer to "Review update": when to start (step 4), what each device gets (step 5) and
+// the summary, then Start update. It is a page of its own, so it also works without JavaScript.
 templ updatePreviewPage(p previewPage, csrf string) {
 	{{ sharedPath := p.SharedPath() }}
-	@ui.PageHeader("New firmware update", "Pick devices and a release, check the plan, choose when to start.")
+	@ui.PageHeader("New firmware update", "Choose when to start, review the devices, then start the update.")
 	<div class="upd-split upd-split-prev">
 		<div class="upd-main">
+		@whenCard(p.When)
 		<section class="ulist upd-prev" aria-labelledby="prev-h">
 			<div class="ulist-head">
-				<h2 id="prev-h">4 · Preview · { plural(p.Upgrades(), "device") }</h2>
-				<button type="submit" class="btn btn-link btn-sm" form="change">Change</button>
+				<h2 id="prev-h">5 · Review · { plural(p.Upgrades(), "device") }</h2>
 			</div>
 			<div class="upd-prev-list">
 				for _, r := range p.Rows {
@@ -755,9 +773,8 @@ templ updatePreviewPage(p previewPage, csrf string) {
 				</div>
 			}
 		</section>
-		@whenCard(p.When)
 		</div>
-		@ui.CardOf(ui.CardData{Title: "What happens", Tag: "aside", Class: "upd-aside upd-what", LabelledBy: "what-h"}) {
+		@ui.CardOf(ui.CardData{Title: "Summary", Tag: "aside", Class: "upd-aside upd-what", LabelledBy: "what-h"}) {
 			<dl class="upd-facts upd-facts-wide">
 				<dt>Target</dt><dd><b>{ p.ReleaseText }</b></dd>
 				<dt>Starts</dt>
@@ -861,11 +878,11 @@ templ updatePreviewPage(p previewPage, csrf string) {
 	}
 }
 
-// whenCard is "5 · When" of the preview: Start now (the default) or Start at a chosen time with the quick picks
+// whenCard is "4 · When" of the preview: Start now (the default) or Start at a chosen time with the quick picks
 // and the fields of Other time. Its inputs belong to the form "start", so they travel with Start update.
 // static/updatestart.js recomputes the picks in the browser's zone and keeps the plan's "Starts" row in step.
 templ whenCard(w whenState) {
-	@ui.CardOf(ui.CardData{Title: "5 · When", Class: "upd-when", LabelledBy: "when-h", Attrs: w.cardAttrs()}) {
+	@ui.CardOf(ui.CardData{Title: "4 · When", Class: "upd-when", LabelledBy: "when-h", Attrs: w.cardAttrs()}) {
 		<fieldset class="rcards">
 			<legend class="sr-only">When does the update start?</legend>
 			<label class="rcard"><input type="radio" name="when" id="when-now" value="now" form="start" checked?={ !w.At }/><span class="rcard-body"><b>Start now</b><span>The update starts as soon as you press Start update.</span></span></label>

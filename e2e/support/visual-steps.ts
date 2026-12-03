@@ -382,7 +382,7 @@ const customSteps: Record<string, (page: Page, vars: StepVars) => Promise<void>>
   // step 4 of the new update: the preselected devices (every outdated one) through "Review update"
   "update-preview": async (page) => {
     await page.getByRole("button", { name: "Review update" }).click();
-    await page.getByRole("heading", { name: /^4 · Preview/ }).waitFor({ timeout: 90_000 });
+    await page.getByRole("heading", { name: /^5 · Review/ }).waitFor({ timeout: 90_000 });
   },
   // the page in the moment after "Check for new releases now" (firmware.js): the form submission is
   // cancelled after the page has reacted to it, so the state stays (a held request would block the

@@ -66,6 +66,10 @@ type DeviceNeed struct {
 	// Skip is set.
 	Files []string
 	Skip  string // why the device needs nothing: excluded, or no build can be chosen
+	// NeedsChoice is set when Skip is a choice the update preview asks the person for: the language build of a device
+	// that never reported it (#686), or one of the two builds of an ESP32-S2 (#1076). Such a device is no dead end like
+	// unknown hardware: the update goes ahead once the person has chosen (#1146).
+	NeedsChoice bool
 }
 
 // ReleaseNeeds is the fleet's view of one release.
@@ -100,6 +104,7 @@ func FleetNeeds(rel Release, devs []model.Device) ReleaseNeeds {
 			n.Skip = "excluded from OTA"
 		case err != nil:
 			n.Skip = err.Error()
+			n.NeedsChoice = errors.Is(err, errLanguageChoice) || errors.Is(err, fwselect.ErrBuildChoiceNeeded)
 		default:
 			n.Files = files
 			for _, f := range files {
@@ -117,6 +122,9 @@ func FleetNeeds(rel Release, devs []model.Device) ReleaseNeeds {
 	return out
 }
 
+// errLanguageChoice is why a device with no known language build has no file yet.
+var errLanguageChoice = errors.New("language choice needed")
+
 func deviceFiles(release string, d model.Device) ([]string, error) {
 	id := d.Identity
 	c := fwselect.Choice{Release: release, Policy: model.PolicyOnlyNewer}
@@ -125,7 +133,7 @@ func deviceFiles(release string, d model.Device) ([]string, error) {
 	}
 	sel, err := fwselect.Select(id, c)
 	if errors.Is(err, fwselect.ErrLanguageUnknown) {
-		return nil, errors.New("language choice needed")
+		return nil, errLanguageChoice
 	}
 	if err != nil {
 		return nil, fmt.Errorf("no build can be chosen: %w", err)

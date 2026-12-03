@@ -88,7 +88,7 @@ test("update picker: outdated preselected, quick selection, the plan counts alon
   await quickPick(page, "Devices that can be updated");
   await page.locator(".upd-rel label.rcard", { hasText: "Tasmota 16.1.0" }).click();
   await page.getByRole("button", { name: "Review update" }).click();
-  await expect(page.getByRole("heading", { name: /^4 · Preview/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^5 · Review/ })).toBeVisible();
   await expect(page.locator(".upd-prow")).toHaveCount(total);
 });
 

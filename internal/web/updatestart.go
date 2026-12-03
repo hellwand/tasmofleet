@@ -13,7 +13,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
-// The "5 · When" card of the update preview (#604): start now (the default) or at a chosen time, with
+// The "4 · When" card of the update preview (#604): start now (the default) or at a chosen time, with
 // quick picks. The server computes the picks and checks the time; static/updatestart.js does the same sums in the
 // browser's zone, because only the browser knows the zone the person means. Without JavaScript the fields are
 // read in the server's zone, and the card says so.

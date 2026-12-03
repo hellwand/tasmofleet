@@ -10150,9 +10150,11 @@ nav.crumbs a {
   gap: var(--sp-14);
   align-items: flex-start;
 }
+/* the card clips its rounded corners; clip, not hidden: hidden makes the card a scroll container, and the sticky head
+   of the picker would stick to the card instead of the window (#1146) */
 .upd-pick,
 .upd-prev {
-  overflow: hidden;
+  overflow: clip;
 }
 .upd-pick .ulist-head,
 .upd-prev .ulist-head {
@@ -10191,18 +10193,52 @@ nav.crumbs a {
 .upd-pick:has(.upd-quick[open]) {
   overflow: visible;
 }
-.upd-pick-list {
-  max-height: 340px;
-  overflow: auto;
+/* The list is part of the page and scrolls with it: no box inside the card scrolls on its own (#1146). Its head with the
+   count, Quick select and the filter is sticky under the page header. */
+.upd-pick-head {
+  position: sticky;
+  top: var(--header-h);
+  z-index: var(--z-sticky);
+  background: var(--color-surface);
+  border-radius: var(--r-card) var(--r-card) 0 0;
 }
+.upd-pick-find {
+  padding: var(--sp-8) var(--sp-14);
+  border-bottom: var(--hair-w) solid var(--color-border);
+}
+.upd-pick-find:has(> input[hidden]) {
+  display: none;
+}
+.upd-pick-q {
+  width: 100%;
+  height: var(--ctl);
+  padding: 0 var(--sp-10);
+  border: var(--hair-w) solid var(--color-control-border);
+  border-radius: var(--r-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 400 var(--fs-ui) var(--font-sans);
+}
+.upd-pick-skip {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-14);
+  border-bottom: var(--hair-w) solid var(--color-border);
+  font-size: var(--fs-meta);
+  color: var(--color-text-2);
+}
+/* A row is a grid at every width: box, dot, name and version on the first line, the reason indented under the name */
 .upd-pick-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--sp-10);
+  column-gap: var(--sp-10);
   min-height: 44px;
   padding: var(--sp-6) var(--sp-16);
   border-bottom: var(--hair-w) solid var(--color-border);
   cursor: pointer;
+}
+.upd-pick-row[hidden] {
+  display: none;
 }
 .upd-pick-row input {
   flex: none;
@@ -10217,26 +10253,12 @@ nav.crumbs a {
   margin-top: 0;
 }
 .upd-pick-name {
-  flex: 1;
   min-width: 0;
   font-size: var(--fs-ui);
   overflow-wrap: anywhere;
 }
-/* below 75rem (phone, and the half-width card of two balanced stacks): the name gets a line of its
-   own width and the chip and version drop under it when they do not fit beside it, instead of
-   squeezing a normal name into a 4 rem column */
-@media (max-width: 74.99rem) {
-  .upd-pick-row {
-    flex-wrap: wrap;
-  }
-  .upd-pick-name {
-    flex: 1 1 12rem;
-  }
-  .upd-pick-fw {
-    margin-left: auto;
-  }
-}
 .upd-pick-why {
+  grid-column: 3 / -1;
   font-size: var(--fs-small);
   color: var(--color-text-3);
 }
@@ -10426,10 +10448,6 @@ nav.crumbs a {
   height: 28px;
   padding: 0 var(--sp-10);
 }
-.upd-prev-list {
-  max-height: 420px;
-  overflow: auto;
-}
 .upd-prow {
   display: flex;
   flex-wrap: wrap;
@@ -10508,6 +10526,27 @@ nav.crumbs a {
 }
 .upd-go .btn-primary {
   flex: 1;
+}
+/* On a phone the action row sticks to the window's bottom edge above the status bar, like the device list's bulk bar, so
+   Review update and Start update are never a ~3000 px scroll away (#1146). fixed, not sticky: the row lives in the
+   Summary card, which on a phone sits below the whole list. The page keeps room for it. */
+@media (max-width: 44.99rem) {
+  .upd-go {
+    position: fixed;
+    right: 0;
+    bottom: var(--sb-h);
+    left: 0;
+    z-index: var(--z-sticky);
+    margin: 0;
+    padding: var(--sp-10) var(--page-pad, 12px);
+    border-top: var(--hair-w) solid var(--color-border);
+    background: var(--color-surface);
+  }
+  body:has(.upd-go) {
+    padding-bottom: calc(
+      var(--sb-h) + var(--ctl) + var(--sp-4) + 2 * var(--sp-10) + var(--sp-16)
+    );
+  }
 }
 /* update preview: the devices and the "5 · When" card in one column, "What happens" beside it (#604) */
 .upd-main {
@@ -10629,12 +10668,10 @@ html:has(dialog#dlg-txn:modal) body {
   width: 100%;
   min-width: 0;
 }
-/* Options in the wide stack (#419): the three fields in two columns, the checkbox row across both,
-   each label above its control */
+/* Options sit in the narrow stack under Release (#1146): the fields in one column, each label above its control */
 .cstack .upd-opts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: var(--sp-24);
+  grid-template-columns: minmax(0, 1fr);
   row-gap: var(--sp-10);
   align-content: start;
 }
@@ -10647,21 +10684,16 @@ html:has(dialog#dlg-txn:modal) body {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-4);
 }
-/* below 75rem the stacks are one or two balanced columns, so the card is half the page or less */
-@media (max-width: 74.99rem) {
-  .cstack .upd-opts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 /* Devices in the wide stack: two columns of rows, the names are short; only from 75rem, where the
    wide stack spans two columns */
 @media (min-width: 75rem) {
+  /* the divider is the list's own background, not a border on every odd row: a filter hides rows, and the odd ones
+     would stop being the left column */
   .cstack .upd-pick-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .cstack .upd-pick-list .upd-pick-row:nth-child(odd) {
-    border-right: var(--hair-w) solid var(--color-border);
+    background: linear-gradient(var(--color-border), var(--color-border)) center
+      / var(--hair-w) 100% no-repeat;
   }
 }
 @media (max-width: 44.99rem) {

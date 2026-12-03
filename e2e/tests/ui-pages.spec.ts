@@ -190,7 +190,7 @@ for (const m of modes) {
     await page.getByLabel("Select esp32-dimmer").check();
     await page.getByLabel("Select esp32c3-sensor").check();
     await page.getByRole("button", { name: "Review update" }).click();
-    await expect(page.getByRole("heading", { name: /^4 · Preview/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^5 · Review/ })).toBeVisible();
     await look("updates-preview");
     // A running update, seen at several moments: the first mode starts it, the
     // others look at the same batch (finished by then).

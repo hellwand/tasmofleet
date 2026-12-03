@@ -4,7 +4,7 @@ import { pickForUpdate } from "../support/updates";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 import type { Page } from "@playwright/test";
 
-// The "5 · When" card of the update preview (#604): start now or at a chosen time, the plan's Starts row and
+// The "4 · When" card of the update preview (#604): start now or at a chosen time, the plan's Starts row and
 // the rule, in the browser's zone, and the server's refusal of a time that is not in the future.
 let app: App;
 let env: Devenv;
@@ -44,7 +44,7 @@ async function preview(page: Page): Promise<void> {
   await pickForUpdate(page, app.url, ["lamp-1m"]);
   await page.locator(".upd-rel label.rcard", { hasText: "Tasmota 16.1.0" }).click();
   await page.getByRole("button", { name: "Review update" }).click();
-  await expect(page.getByRole("heading", { name: "5 · When" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "4 · When" })).toBeVisible();
   await expect(goButton(page)).toBeVisible(); // the device goes ahead: there is something to start
 }
 
@@ -166,24 +166,37 @@ test("a time in the past is refused by the page and by the server", async ({ pag
 
   await goButton(page).click();
   await expect(page).toHaveURL(/\/updates$/);
-  await expect(page.getByRole("heading", { name: "5 · When" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "4 · When" })).toBeVisible();
   await expect(page.locator("#when-err")).toBeVisible();
   await expect(page.locator("#when-err")).toContainText("Choose a time in the future. It is now ");
   await expect(startsRow(page)).toContainText("Not set: the time is in the past");
   await expect(dateField(page)).toHaveValue("2020-01-02"); // the input stays
   await expect(timeField(page)).toHaveValue("08:00");
-  await expect(page.getByRole("heading", { name: /^4 · Preview/ })).toBeVisible(); // the devices are still there
+  await expect(page.getByRole("heading", { name: /^5 · Review/ })).toBeVisible(); // the devices are still there
 });
 
-// Why: on a phone the plan sits under the devices; the buttons are the last thing, and nothing runs off the
-// page's side.
-test("on a phone the order is preview, When, plan, buttons", async ({ page }) => {
+// Why (#1146, A4-007/A4-009): the steps read 4 When, 5 Review in the document, so a phone reads them in that order too,
+// with the summary after them. Start update is not "the last thing after a ~3000 px page" any more: on a phone the
+// action row is fixed to the bottom edge above the status bar, so the person can start (or go back) from the top of the
+// page. Nothing runs off the page's side.
+test("on a phone the order is When, review, summary, and Start update is in reach", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await preview(page);
-  const top = async (sel: string) => (await page.locator(sel).first().boundingBox())!.y;
-  const ys = [await top("#prev-h"), await top("#when-h"), await top("#what-h"), await top(".upd-go button[form=start]")];
-  expect(ys).toEqual([...ys].sort((a, b) => a - b));
-  expect(new Set(ys).size).toBe(4);
+  const inOrder = await page.evaluate((sels) => {
+    const els = sels.map((s) => document.querySelector(s)!);
+    return els.every((el, i) => i === 0 || !!(els[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+  }, ["#when-h", "#prev-h", "#what-h", ".upd-go button[form=start]"]);
+  expect(inOrder).toBe(true);
+  // at the top of the page, before any scrolling
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(goButton(page)).toBeInViewport({ ratio: 1 });
+  // above the status bar, not under it
+  const sb = (await page.locator("footer.sb").boundingBox())!;
+  const go = (await goButton(page).boundingBox())!;
+  expect(go.y + go.height).toBeLessThanOrEqual(sb.y + 1);
+  // one way back: the Back button; the head's Change link is gone
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Change", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

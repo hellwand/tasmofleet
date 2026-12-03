@@ -2,7 +2,7 @@ import { test, expect } from "../support/fixtures";
 import { contrast } from "../support/contrast";
 import { menuFloatProblem } from "../support/layout";
 import { hitBox } from "../support/target";
-import { openAdvanced, pickForUpdate, sendToDevices, txnState } from "../support/updates";
+import { openAdvanced, pickForUpdate, quickPick, sendToDevices, txnState } from "../support/updates";
 import type { Page } from "@playwright/test";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
@@ -56,21 +56,108 @@ test("push where possible with an ESP8266 selected: the form says it downloads i
   await expect(hint).toBeHidden();
 });
 
-// Why: the device list scrolls inside its card (at most 340 px, as in the prototype), so the
-// release, the options and "Review update" stay within reach on a phone however large the fleet is.
-test("the update picker's device list scrolls in its own card on a phone", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+/** scrollBoxes names the elements inside the roots that scroll on their own: overflow auto or scroll together with a
+ *  computed max-height (the quick-select menu is a floating panel, not a box in the flow). */
+const scrollBoxes = (page: Page, roots: string) =>
+  page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const root of document.querySelectorAll(sel)) {
+      for (const el of [root, ...root.querySelectorAll("*")]) {
+        if (el.closest(".menu-panel")) continue;
+        const cs = getComputedStyle(el);
+        if (/(auto|scroll)/.test(cs.overflowY) && cs.maxHeight !== "none") out.push(`${el.tagName}.${el.className}`);
+      }
+    }
+    return out;
+  }, roots);
+
+// Why (#1146, A4-003): the picker was capped at 340 px and the review at 420 px, each a scroll box inside a page that
+// scrolls too. With 41 devices it cut the eleventh row in half, there was no cue what was hidden, and on a phone the
+// boxes trapped the page scroll. The page scrolls; no element of the picker or the review has overflow auto with a
+// max-height, and every row of the list is whole.
+for (const vp of [{ width: 1280, height: 800 }, { width: 375, height: 812 }]) {
+  test(`the update picker and the review have no box that scrolls inside the page at ${vp.width} px`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await page.setExtraHTTPHeaders(admin);
+    await page.goto(app.url + "/updates/new");
+    expect(await scrollBoxes(page, ".upd-pick, .upd-prev")).toEqual([]);
+    const list = page.locator(".upd-pick-list");
+    expect(await list.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true); // nothing is cut
+    // a row is one tap target: the whole row ticks its device
+    const row = page.locator("label.upd-pick-row", { hasText: "esp32-dimmer" });
+    const before = await row.locator("input").isChecked();
+    await row.locator(".upd-pick-name").click();
+    expect(await row.locator("input").isChecked()).toBe(!before);
+    await page.getByRole("button", { name: "Review update" }).click();
+    await expect(page.getByRole("heading", { name: /^5 · Review/ })).toBeVisible();
+    expect(await scrollBoxes(page, ".upd-pick, .upd-prev")).toEqual([]);
+    const prev = page.locator(".upd-prev-list");
+    expect(await prev.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  });
+}
+
+// Why (#1146): "N selected" and the filter are the controls of a long list, so they stay in view while the list scrolls
+// with the page, under the page header.
+test("the update picker's head sticks under the page header while the list scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
   await page.setExtraHTTPHeaders(admin);
   await page.goto(app.url + "/updates/new");
-  const list = page.locator(".upd-pick-list");
-  const box = await list.evaluate((el) => ({ max: getComputedStyle(el).maxHeight, overflow: getComputedStyle(el).overflowY, h: el.getBoundingClientRect().height }));
-  expect(box).toMatchObject({ max: "340px", overflow: "auto" });
-  expect(box.h).toBeLessThanOrEqual(340);
-  // a row is one tap target: the whole row ticks its device
-  const row = page.locator("label.upd-pick-row", { hasText: "esp32-dimmer" });
-  const before = await row.locator("input").isChecked();
-  await row.locator(".upd-pick-name").click();
-  expect(await row.locator("input").isChecked()).toBe(!before);
+  await page.evaluate(() => window.scrollTo(0, 500));
+  const header = (await page.locator("header.top").boundingBox())!;
+  const head = (await page.locator(".upd-pick-head").boundingBox())!;
+  expect(Math.abs(head.y - (header.y + header.height))).toBeLessThanOrEqual(1.5);
+  await expect(page.locator("[data-select-n]")).toBeInViewport();
+});
+
+// Why (#1146, A4-004): with every outdated device preselected and 40 rows, the only way to narrow was the menu. The
+// filter hides rows by name, chip or version; select all and the quick picks act on the shown rows only (a pick that
+// also changed rows the person cannot see would be a surprise), and the count says how many selected rows the filter
+// hides, because those still go to the review. Enter in the filter must not submit the form.
+test("the update picker filters the list and picks only what it shows", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await expect(async () => {
+    // the picker offers a device once the first health poll has seen it
+    await page.goto(app.url + "/updates/new");
+    for (const n of ["esp32-dimmer", "plug-4m-http", "plug-4m"]) await expect(page.getByLabel(`Select ${n}`, { exact: true })).toBeEnabled({ timeout: 1000 });
+  }).toPass({ timeout: 30_000 });
+  const filter = page.getByRole("searchbox", { name: "Filter devices" });
+  await expect(filter).toBeVisible();
+  const rows = page.locator("label.upd-pick-row");
+  const shown = page.locator("label.upd-pick-row:not([hidden])");
+  const total = await rows.count();
+  expect(total).toBeGreaterThan(4);
+  const count = page.locator("[data-select-n]");
+  await quickPick(page, "Devices that can be updated");
+  const all = Number((await count.innerText()).split(" ")[0]);
+  expect(all).toBeGreaterThan(2);
+  // by name, and a second word narrows further
+  await filter.fill("plug-4m");
+  await expect(shown).toHaveCount(2);
+  await filter.fill("plug-4m http");
+  await expect(shown).toHaveCount(1);
+  // Enter does not submit
+  await filter.press("Enter");
+  await expect(page).toHaveURL(/\/updates\/new$/);
+  // None clears only the shown row; the rest keeps its tick and the count says so
+  await quickPick(page, "None");
+  await expect(page.getByLabel("Select plug-4m-http", { exact: true })).not.toBeChecked();
+  await expect(count).toHaveText(`${all - 1} selected (${all - 1} hidden by the filter)`);
+  await filter.fill("");
+  await expect(shown).toHaveCount(total);
+  await expect(count).toHaveText(`${all - 1} selected`);
+  // a pick acts on the shown rows: only the dimmer comes back after None on everything
+  await quickPick(page, "None");
+  await filter.fill("dimmer");
+  await expect(shown).toHaveCount(1);
+  await quickPick(page, "Devices that can be updated");
+  await expect(count).toHaveText("1 selected");
+  await filter.fill("");
+  await expect(count).toHaveText("1 selected");
+  await expect(page.getByLabel("Select esp32-dimmer", { exact: true })).toBeChecked();
+  // a filter that matches nothing says so
+  await filter.fill("no such device");
+  await expect(shown).toHaveCount(0);
+  await expect(page.getByText("No device matches the filter.")).toBeVisible();
 });
 
 // Why: the "Select" quick selection is a menu like the row menus. In the preview review

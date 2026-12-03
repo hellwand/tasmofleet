@@ -146,3 +146,33 @@ func TestFleetNeedsSkipsAnUnreadLanguageWithAReadableReason(t *testing.T) {
 		t.Errorf("c3 needs no page: skip %q files %v", got["mqtt-c3"].Skip, got["mqtt-c3"].Files)
 	}
 }
+
+// Why (#1146): the update picker and the Firmware page count the devices an update takes. A device that only lacks its
+// language build, or the build of an ESP32-S2, is one the preview asks about (#686), unlike unknown hardware, where
+// nothing can be chosen until a build is named; all have a Skip text, so the flag is what tells them apart (a string
+// compare in the web package would be a second copy of this wording).
+func TestFleetNeedsFlagsOnlyTheChoicesThePreviewAsks(t *testing.T) {
+	rel := Release{Version: "16.1.0", Files: []string{"tasmota.bin.gz", "tasmota-minimal.bin.gz"}}
+	devs := []model.Device{
+		dev(1, "mqtt-lamp", model.Identity{Family: model.ChipESP8266, Version: "16.0.0", Image: "release-tasmota", Variant: "tasmota"}),
+		dev(2, "mystery", model.Identity{Family: model.ChipUnknown, Version: "16.0.0"}),
+		dev(4, "s2", model.Identity{Family: model.ChipESP32S2, Version: "16.0.0", Image: "release-tasmota32", Variant: "tasmota", LanguageKnown: true}),
+		dev(3, "known", model.Identity{LanguageKnown: true, Family: model.ChipESP8266, Version: "16.0.0", Image: "release-tasmota", Variant: "tasmota"}),
+	}
+	got := map[string]DeviceNeed{}
+	for _, d := range FleetNeeds(rel, devs).Devices {
+		got[d.Name] = d
+	}
+	if !got["mqtt-lamp"].NeedsChoice {
+		t.Errorf("an unread language is a choice the preview resolves: %+v", got["mqtt-lamp"])
+	}
+	if got["mystery"].Skip == "" || got["mystery"].NeedsChoice {
+		t.Errorf("unknown hardware is a dead end, not a language choice: %+v", got["mystery"])
+	}
+	if !got["s2"].NeedsChoice {
+		t.Errorf("the two builds of an S2 are a choice the preview resolves: %+v", got["s2"])
+	}
+	if got["known"].Skip != "" || got["known"].NeedsChoice {
+		t.Errorf("a device with a build needs no choice: %+v", got["known"])
+	}
+}

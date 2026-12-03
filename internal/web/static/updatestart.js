@@ -1,4 +1,4 @@
-// The "5 · When" card of the update preview (#604). The server offers the quick picks in its own zone; only the
+// The "4 · When" card of the update preview (#604). The server offers the quick picks in its own zone; only the
 // browser knows the zone the person means, so this file does the same sums in the browser's zone: it moves the
 // picks to their next occurrence here, turns the chosen pick or the typed date and time into one instant (RFC 3339
 // with the browser's offset, in the hidden field start_at, which the server prefers over its own reading of the

@@ -137,7 +137,7 @@ test("a plan is listed, shown as planned, cancelled, and planned again", { tag: 
   // "Start now": its main button would start the update at once (#825)
   await page.goto(app.url + txn);
   await page.getByRole("button", { name: "Plan again…" }).click();
-  await expect(page.getByRole("heading", { name: "5 · When" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "4 · When" })).toBeVisible();
   await expect(page.getByLabel("Start now")).not.toBeChecked();
   await expect(page.getByLabel("Start at a chosen time")).toBeChecked();
   await expect(page.getByLabel("Other time")).toBeChecked();

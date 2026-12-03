@@ -48,9 +48,18 @@
       }
     });
   }
+  // A row the filter hides carries hidden (the contract of [data-select-filter], below). Select all and the quick picks act
+  // on shown rows only, so a pick made on a filtered list never ticks or clears a row the person cannot see; the
+  // rows hidden by the filter keep whatever they had, and the count names the selected ones among them.
+  function shown(b) {
+    var r = rowOf(b);
+    return !(r && r.hidden);
+  }
   function setAll(form, checked) {
     allBoxes(form).forEach(function (b) {
-      b.checked = checked;
+      if (shown(b)) {
+        b.checked = checked;
+      }
     });
   }
   function sync(form) {
@@ -58,9 +67,13 @@
     var n = list.filter(function (b) {
       return b.checked;
     }).length;
+    var inView = list.filter(shown);
+    var nView = inView.filter(function (b) {
+      return b.checked;
+    }).length;
     form.querySelectorAll("[data-select-all]").forEach(function (all) {
-      all.checked = list.length > 0 && n === list.length;
-      all.indeterminate = n > 0 && n < list.length;
+      all.checked = inView.length > 0 && nView === inView.length;
+      all.indeterminate = nView > 0 && nView < inView.length;
     });
     document.querySelectorAll("[data-select-count]").forEach(function (c) {
       c.textContent = n + " of " + list.length + " selected";
@@ -89,8 +102,14 @@
     form.querySelectorAll("[data-select-suffix]").forEach(function (c) {
       c.textContent = n === 0 ? "" : " (" + n + ")";
     });
+    // Selected rows the filter hides still post: the count says so, and the plan below counts them too.
     form.querySelectorAll("[data-select-n]").forEach(function (c) {
-      c.textContent = n + " selected";
+      var hid = n - nView;
+      c.textContent =
+        n + " selected" + (hid > 0 ? " (" + hid + " hidden by the filter)" : "");
+    });
+    form.querySelectorAll("[data-select-empty]").forEach(function (c) {
+      c.hidden = list.length === 0 || inView.length > 0;
     });
     // the plan of a new update: devices, the different firmware files, the estimated time
     form.querySelectorAll("[data-plan-devices]").forEach(function (el) {
@@ -246,6 +265,10 @@
   );
   function syncAll() {
     markDown(document);
+    document.querySelectorAll("[data-select-filter]").forEach(function (input) {
+      input.hidden = false; // only useful with this script
+      applyFilter(input);
+    });
     document.querySelectorAll("[data-plan-devices]").forEach(function (p) {
       var f = picker(p);
       if (f) {
@@ -340,6 +363,41 @@
     }
   });
 
+  // [data-select-filter]: a text input above a list of picker rows (#1146). It hides each row whose text (name, chip,
+  // version and the reason a row is disabled) lacks one of the typed words, by setting hidden on the row. The input
+  // itself carries hidden in the markup and is shown here: without this script it does nothing, and every row stays
+  // shown. Enter must not submit the form (the first submit button would start the next step).
+  function applyFilter(input) {
+    var form = picker(input);
+    if (!form) {
+      return;
+    }
+    var words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    form.querySelectorAll("[data-family]").forEach(function (row) {
+      var text = (row.textContent || "").toLowerCase();
+      row.hidden = !words.every(function (w) {
+        return text.indexOf(w) >= 0;
+      });
+    });
+    sync(form);
+  }
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (t instanceof HTMLInputElement && t.hasAttribute("data-select-filter")) {
+      applyFilter(t);
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    var t = e.target;
+    if (
+      e.key === "Enter" &&
+      t instanceof HTMLInputElement &&
+      t.hasAttribute("data-select-filter")
+    ) {
+      e.preventDefault();
+    }
+  });
+
   document.addEventListener("click", function (e) {
     var btn =
       e.target instanceof Element ? e.target.closest("[data-pick]") : null;
@@ -357,8 +415,10 @@
     }
     var mode = btn.getAttribute("data-pick");
     boxes(form).forEach(function (b) {
-      b.checked = wants(mode, rowOf(b));
-      twin(form, b);
+      if (shown(b)) {
+        b.checked = wants(mode, rowOf(b));
+        twin(form, b);
+      }
     });
     sync(form);
   });
