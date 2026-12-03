@@ -203,10 +203,10 @@ func TestSettingsOfADeviceOnLimitedFirmwareAreNeitherReadNorWritten(t *testing.T
 		t.Run(variant, func(t *testing.T) {
 			e, fs, _ := safebootEnv(t, variant)
 			form := url.Values{"csrf": {"tok"}, "TelePeriod": {"60"}, "orig.TelePeriod": {"300"}}
-			for _, c := range []struct{ name, method, path string }{
-				{"tab with a remembered reading", "GET", "/devices/1/settings"},
-				{"live form", "GET", "/devices/1/settings/form"},
-				{"save", "POST", "/devices/1/settings"},
+			for _, c := range []struct{ name, method, path, nothing string }{
+				{"tab with a remembered reading", "GET", "/devices/1/settings", "Nothing was read."},
+				{"live form", "GET", "/devices/1/settings/form", "Nothing was read."},
+				{"save", "POST", "/devices/1/settings", "Nothing was written."},
 			} {
 				var f url.Values
 				if c.method == "POST" {
@@ -218,6 +218,20 @@ func TestSettingsOfADeviceOnLimitedFirmwareAreNeitherReadNorWritten(t *testing.T
 				}
 				if strings.Contains(body, "settings/form") {
 					t.Errorf("%s: the page still fetches the live form", c.name)
+				}
+				// The whole text stands in one place (#1465, #1476): the closing sentence is what tells a person the way
+				// on, and the link back to the device (under the base path, here /tf) is the way itself. The function
+				// is pinned to the sentence, so a dropped or swapped piece fails here and not on a person's screen.
+				want := "The device runs " + variant + " firmware, which cannot read or change settings. " + c.nothing +
+					" Its settings can be changed once the normal firmware is back."
+				if got := msgSettingsLimited(variant, c.nothing); got != want {
+					t.Errorf("%s: msgSettingsLimited = %q, want %q", c.name, got, want)
+				}
+				if !strings.Contains(visibleText(body), want) {
+					t.Errorf("%s: the page does not say the whole sentence %q:\n%s", c.name, want, visibleText(body))
+				}
+				if !regexp.MustCompile(`<a [^>]*href="/tf/devices/1"[^>]*>Back to kitchen</a>`).MatchString(body) {
+					t.Errorf("%s: no link back to the device:\n%s", c.name, body)
 				}
 			}
 			// no remembered reading: the loading state would fetch the form at once

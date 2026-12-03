@@ -132,6 +132,9 @@ test("a device in safeboot says so, greys what cannot work and comes back with i
   expect(settings.status()).toBe(409);
   expect(await settings.text()).toContain("runs safeboot firmware");
   await page.goto(`${app.url}/devices/${id}/settings`);
+  // the whole sentence reads to its end and the way on is the device page (#1476)
+  await expect(page.locator("main")).toContainText("Its settings can be changed once the normal firmware is back.");
+  await expect(page.getByRole("link", { name: `Back to ${name}` })).toHaveAttribute("href", /\/devices\/\d+$/);
   await shoot(page, "settings-safeboot");
   await open(page, "/backups");
   await shoot(page, "backups-safeboot");

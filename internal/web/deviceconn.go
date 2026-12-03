@@ -378,8 +378,7 @@ func (h *handler) refuseLimited(w http.ResponseWriter, r *http.Request, d model.
 		return false
 	}
 	// The way on is the device page: its banner says how the device leaves this firmware and links the update (#1470).
-	text := "The device runs " + limitedName(variant) + ", which cannot read or change settings. " + nothing +
-		" Its settings can be changed once the normal firmware is back."
+	text := msgSettingsLimited(variant, nothing)
 	h.message(w, r, http.StatusConflict, h.deviceMessageView(r, d, title, messageData{Text: text, LinkText: "Back to " + d.Name, Link: devPath(d.ID, ""), LinkPrimary: true}))
 	return true
 }

@@ -52,6 +52,13 @@ func limitedReason(variant string) string {
 // limitedName is the variant as a noun phrase: "safeboot firmware", "minimal firmware".
 func limitedName(variant string) string { return variant + " firmware" }
 
+// msgSettingsLimited is the whole refusal of a page or action that reads or writes the settings of a device on limited
+// firmware (#1476). One template, so a translator or a reviewer sees the sentence as it is read (ground-rules.md,
+// "Text shown to people", #1465). nothing is the caller's own sentence: what was not read or not written.
+func msgSettingsLimited(variant, nothing string) string {
+	return fmt.Sprintf("The device runs %s, which cannot read or change settings. %s Its settings can be changed once the normal firmware is back.", limitedName(variant), nothing)
+}
+
 // limitedBannerTitle and limitedBannerText are the overview's banner of a device on limited firmware. A plain restart
 // starts safeboot again; a firmware upload or an update leaves it (docs/research/tasmota-minimal-and-ota.md); minimal is
 // the first step of a two-step update, and finishing the update brings the normal firmware back.
