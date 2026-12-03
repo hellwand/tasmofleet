@@ -77,7 +77,7 @@ for (const width of [375, 1280]) {
 
       // one online and the dead one: the actions work and the note says who is left out
       await deviceBox(page, online).check();
-      await expect(bar.locator("[data-bar-note]")).toHaveText(/1 not reachable now, will be skipped$/);
+      await expect(bar.locator("[data-bar-note]")).toHaveText(/1 of them is not reachable now and will be skipped$/);
       for (const b of await acts.all()) await expect(b).toBeEnabled();
       await expectNoOverflow(page, "bar, one skipped");
       await shot(page, `offline-bar-some-${width}-${scheme}`);

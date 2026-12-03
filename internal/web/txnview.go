@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"hash/fnv"
 	"html"
 	"io"
@@ -22,6 +23,27 @@ import (
 
 // The wording and view helpers of the Updates pages (design v2, WP P4): transaction ids, titles,
 // results, the short state of a device row and the "when" of a history row.
+
+// txnLiveFormats are the whole sentences of the live region once devices have run, per kind of transaction
+// (done: updates and commands, applied: a template) and per kind of trouble. The arguments are the counts in the
+// order done, total, failed, cancelled, each sentence taking only the ones it names.
+var txnLiveFormats = map[string]map[string]string{
+	"done": {
+		"plain":     "%[1]d of %[2]d done",
+		"failed":    "%[1]d of %[2]d done, %[3]d failed",
+		"cancelled": "%[1]d of %[2]d done, %[4]d cancelled",
+		"both":      "%[1]d of %[2]d done, %[3]d failed, %[4]d cancelled",
+	},
+	"applied": {
+		"plain":     "%[1]d of %[2]d applied",
+		"failed":    "%[1]d of %[2]d applied, %[3]d failed",
+		"cancelled": "%[1]d of %[2]d applied, %[4]d cancelled",
+		"both":      "%[1]d of %[2]d applied, %[3]d failed, %[4]d cancelled",
+	},
+}
+
+// msgLogError is the line that opens the log of a failed job, or ends the log of a job that kept an error.
+func msgLogError(reason string) string { return fmt.Sprintf("Error: %s", reason) }
 
 // txTitle names what a transaction does: "Update to Tasmota 14.3.0", "Make compliant · TelePeriod",
 // "Back up 58 devices", "Send Status 5". The command is the redacted text (it may hold a secret).

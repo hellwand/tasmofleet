@@ -1352,7 +1352,7 @@ func selectedLog(j jobView) []logLine {
 		return append([]logLine(nil), j.Log...)
 	}
 	if j.Job.State != model.JobFailed {
-		return append(append([]logLine(nil), j.Log...), logLine{At: j.Job.UpdatedAt, Text: "Error: " + reason, Err: true})
+		return append(append([]logLine(nil), j.Log...), logLine{At: j.Job.UpdatedAt, Text: msgLogError(reason), Err: true})
 	}
 	end := -1
 	for i := len(j.Log) - 1; i >= 0; i-- {
@@ -1362,7 +1362,7 @@ func selectedLog(j jobView) []logLine {
 			break
 		}
 	}
-	first := logLine{At: j.Job.UpdatedAt, Text: "Error: " + reason, Err: true}
+	first := logLine{At: j.Job.UpdatedAt, Text: msgLogError(reason), Err: true}
 	out := make([]logLine, 0, len(j.Log)+1)
 	if end >= 0 {
 		first.At = j.Log[end].At
@@ -1396,19 +1396,20 @@ func txnLiveText(p txnPage) string {
 	case p.Waiting && p.Failed == 0:
 		return "Waiting for the planned start"
 	}
-	done := "done"
+	kind := "done"
 	if p.Template {
-		done = "applied"
+		kind = "applied"
 	}
+	trouble := "plain"
 	switch {
 	case p.Failed > 0 && p.Canceled > 0:
-		return fmt.Sprintf("%d of %d %s, %d failed, %d cancelled", p.Done, p.Total, done, p.Failed, p.Canceled)
+		trouble = "both"
 	case p.Failed > 0:
-		return fmt.Sprintf("%d of %d %s, %d failed", p.Done, p.Total, done, p.Failed)
+		trouble = "failed"
 	case p.Canceled > 0:
-		return fmt.Sprintf("%d of %d %s, %d cancelled", p.Done, p.Total, done, p.Canceled)
+		trouble = "cancelled"
 	}
-	return fmt.Sprintf("%d of %d %s", p.Done, p.Total, done)
+	return fmt.Sprintf(txnLiveFormats[kind][trouble], p.Done, p.Total, p.Failed, p.Canceled)
 }
 
 // cancelText is what "Cancel remaining" does, in the dialog and on its page without JavaScript.

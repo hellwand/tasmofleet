@@ -34,13 +34,23 @@ const (
 )
 
 // bulkWords are the prototype's words per action (KM in design/v2/template.html): page title,
-// subtitle, the run button's verb, the title of the finished result.
-var bulkWords = map[bulkKind][4]string{
-	bulkCmd:     {"Send a console command", "Runs the command on each device and collects every response.", "Send to", "Command finished"},
-	bulkBackup:  {"Back up devices", "Downloads each device’s configuration and stores it with a label.", "Back up", "Backups finished"},
-	bulkRestart: {"Restart devices", "Each device reboots.", "Restart", "Restart finished"},
-	bulkOn:      {"Power on", "Switches the relays of each device on.", "Switch on", "Power on finished"},
-	bulkOff:     {"Power off", "Switches the relays of each device off.", "Power off", "Power off finished"},
+// subtitle, the title of the finished result.
+var bulkWords = map[bulkKind][3]string{
+	bulkCmd:     {"Send a console command", "Runs the command on each device and collects every response.", "Command finished"},
+	bulkBackup:  {"Back up devices", "Downloads each device’s configuration and stores it with a label.", "Backups finished"},
+	bulkRestart: {"Restart devices", "Each device reboots.", "Restart finished"},
+	bulkOn:      {"Power on", "Switches the relays of each device on.", "Power on finished"},
+	bulkOff:     {"Power off", "Switches the relays of each device off.", "Power off finished"},
+}
+
+// bulkVerbs are the run button's whole labels per action: the sentence for one device, and the format (the count
+// as its one placeholder) for any other number.
+var bulkVerbs = map[bulkKind][2]string{
+	bulkCmd:     {"Send to 1 device", "Send to %d devices"},
+	bulkBackup:  {"Back up 1 device", "Back up %d devices"},
+	bulkRestart: {"Restart 1 device", "Restart %d devices"},
+	bulkOn:      {"Switch on 1 device", "Switch on %d devices"},
+	bulkOff:     {"Power off 1 device", "Power off %d devices"},
 }
 
 // bulkRunning is the result's title while the transaction still runs.
@@ -88,7 +98,12 @@ func (v bulkScopeView) Title() string { return bulkWords[v.Kind][0] }
 func (v bulkScopeView) Sub() string   { return bulkWords[v.Kind][1] }
 
 // Verb is the run button: "Send to 6 devices".
-func (v bulkScopeView) Verb() string { return bulkWords[v.Kind][2] + " " + plural(v.RunN, "device") }
+func (v bulkScopeView) Verb() string {
+	if v.RunN == 1 {
+		return bulkVerbs[v.Kind][0]
+	}
+	return fmt.Sprintf(bulkVerbs[v.Kind][1], v.RunN)
+}
 
 // Destructive says whether the run button is danger-solid: Restart and Power off interrupt what the devices do
 // (#1093); sending a command, backing up and powering on are not.
@@ -409,7 +424,7 @@ func (v bulkResultView) Title() string {
 	if v.Running {
 		return bulkRunning[v.Kind]
 	}
-	return bulkWords[v.Kind][3]
+	return bulkWords[v.Kind][2]
 }
 
 // State is the badge beside the title. A run in which nothing failed has none: the title says it is over and the

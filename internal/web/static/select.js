@@ -165,7 +165,9 @@
             ? n === 1
               ? "it is not online"
               : "none of them is online"
-            : down + " not reachable now, will be skipped";
+            : down === 1
+              ? "1 of them is not reachable now and will be skipped"
+              : down + " of them are not reachable now and will be skipped";
     });
     form
       .querySelectorAll("[data-bulkbar] [data-needs-device]")
