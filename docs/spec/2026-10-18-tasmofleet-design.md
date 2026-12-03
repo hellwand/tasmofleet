@@ -2245,8 +2245,8 @@ as a `command` transaction with a "Restart a few at a time" choice of 1, 3 (defa
 Restart (device page).
 
 The result page of a bulk action (#1131, #1339) says per device what happened in words, not as the raw reply:
-"Done" (the reply has no values, or the command was an operator action such as Power or `Restart 1`, or a `Backlog`, whose merged reply says nothing about which part changed a setting),
-"Settings changed" (any other command whose reply has values), "Power is on" / "Power is off". A query
+"Done" (the reply has no values, or no part of the command sets a value: an action such as Power or Restart, a Status, a Delay, a bare query),
+"Settings changed" (`cmdpolicy.ChangesSettings`: a command with an argument, any part of a `Backlog` counting on its own, #1492; the reply has values), "Power is on" / "Power is off". A query
 (`cmdpolicy.ReportsOnly`, and `Status 0`) shows its answer as it is. The device's raw reply sits behind "Show
 reply", offered once the run has finished (the page reloads itself while it runs). A succeeded row has no badge
 (the tile counts it) and a run in which nothing failed has no state badge beside the title; Failed, Skipped and

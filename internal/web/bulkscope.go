@@ -617,13 +617,11 @@ const (
 // commandResultText turns the device's reply to cmd into the row's detail in words, and gives back the raw reply
 // when it adds something behind "Show reply". What the command IS decides, not the shape of the reply: a query
 // (cmdpolicy.ReportsOnly; Status 0 is one in effect, only its confirmation makes it an admin command) shows the
-// answer the person asked for as it is; a reply without values, or any answer to an operator action (Power,
-// Restart 1, which answers {"Restart":"Restarting"}), reads "Done"; any other command answered with values
-// changed settings. A Backlog also reads "Done": the device answers it with the merged replies of its parts
-// (mqttcmd/backlog.go), cmdpolicy classes every Backlog as a change whatever its parts do, and "Backlog Power1
-// off; Delay 10; Power1 on" changed no setting. Its merged reply is behind "Show reply". cmdpolicy reads the
-// command, so this does not parse it a second time (P7). Known limit: a Status 12 or higher is classed as a
-// change by cmdpolicy and reads "Settings changed"; the reply behind "Show reply" is the answer.
+// answer the person asked for as it is; a reply without values reads "Done"; a command that sets a value
+// (cmdpolicy.ChangesSettings, each part of a Backlog on its own) reads "Settings changed"; any other answer, to an
+// action (Power, Restart, which answers {"Restart":"Restarting"}) or to a Backlog whose parts only act, read or pace
+// (Delay), reads "Done" (#1492). The device answers a Backlog with the merged replies of its parts (mqttcmd/backlog.go);
+// the reply is behind "Show reply". cmdpolicy reads the command, so this does not parse it a second time (P7).
 func commandResultText(cmd, reply string) (detail, raw string) {
 	reply = strings.TrimSpace(reply)
 	if reply == "" || reply == "{}" {
@@ -632,10 +630,10 @@ func commandResultText(cmd, reply string) (detail, raw string) {
 	if cmdpolicy.ReportsOnly(cmd) || cmdpolicy.RunsStatus0(cmd) {
 		return reply, ""
 	}
-	if v, err := cmdpolicy.Classify(cmd); err == nil && (v.Class == cmdpolicy.ClassOperator || strings.EqualFold(v.Name, "Backlog")) {
-		return wordDone, reply
+	if cmdpolicy.ChangesSettings(cmd) {
+		return wordSettingsChanged, reply
 	}
-	return wordSettingsChanged, reply
+	return wordDone, reply
 }
 
 // outcomeRank orders the rows of a finished result: what needs attention first (#1339). A cancelled device is

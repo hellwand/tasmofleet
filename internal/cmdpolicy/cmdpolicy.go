@@ -490,6 +490,38 @@ func SetsIdentityValue(cmd string) bool {
 	return bad == "" && setsIdentityIn(p)
 }
 
+// ChangesSettings reports whether cmd sets a value on the device, for the words a bulk result says: "Settings changed"
+// or "Done" (#1492). A Backlog counts when any of its parts does. A command sets a value when it comes with an
+// argument: Tasmota stores only when data arrives, a bare command only answers. Status only reads, Power and Restart
+// are actions and Delay only paces a Backlog, so none of them counts, with or without an argument. Known limits: other
+// actions (Event, Publish, Upgrade) and queries that take an argument (GPIO 255) count as settings, because only the
+// names the policy already rules on are listed. The answer decides wording only, never routing or authorisation (that
+// stays with Classify, Authorize and ReportsOnly). It reads the command exactly like Classify, so callers never parse
+// commands themselves.
+func ChangesSettings(cmd string) bool {
+	p, bad := parse(cmd)
+	return bad == "" && changesSettingsIn(p)
+}
+
+func changesSettingsIn(p parsed) bool {
+	switch p.base {
+	case "status", "power", "restart", "delay":
+		return false
+	case "backlog":
+		for _, part := range strings.Split(p.args, ";") {
+			part = stripBacklogPrefix(part)
+			if part == "" {
+				continue
+			}
+			if sub, bad := parse(part); bad == "" && changesSettingsIn(sub) {
+				return true
+			}
+		}
+		return false
+	}
+	return p.args != ""
+}
+
 func setsIdentityIn(p parsed) bool {
 	switch p.base {
 	case "otaurl", "grouptopic", "topic", "devicename", "friendlyname", "hostname":
