@@ -531,3 +531,143 @@ test("the Deviate view makes the rule's deviating devices compliant and Cancel r
   await expect(page.locator("#dev-pick input[name=pick]").first()).toBeVisible();
   await shot(page, "rule-deviate-make-compliant-phone-check");
 });
+
+// The rule editor's flow (#1140, #1076): Save stays in reach, leaving with edits warns, one polite line says what the
+// preview found. A rule is created through the form (template Local timezone) and opened on its own page.
+async function savedTimezoneRule(page: Page, command?: string, want?: string): Promise<string> {
+  await page.setExtraHTTPHeaders(admin);
+  await page.goto(
+    app.url +
+      (command
+        ? "/policy/rules/new?command=" + command
+        : "/policy/rules/new?template=timezone"),
+  );
+  if (want) await page.locator("input[name='want']").fill(want);
+  await page.getByRole("button", { name: "Save rule" }).click();
+  await expect(page).toHaveURL(/\/policy\?ok=saved&rule=r[a-z0-9]{2,15}$/);
+  return savedRuleID(page.url());
+}
+
+test("Save rule stays in view while the long form is edited (#1140)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const id = await savedTimezoneRule(page);
+  await page.goto(app.url + "/policy/rules/" + id);
+  await page.locator("input[name='want']").fill("5");
+  const save = page.getByRole("button", { name: "Save rule" });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  // the bar sits above the status bar and does not cover the form's last field when scrolled to the end
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(save).toBeInViewport({ ratio: 1 });
+  // a keyboard user tabbing down the form: a focused field scrolls clear of the bar, not under it (WCAG 2.4.11). Chromium
+  // centres a focused field, Firefox and Safari scroll it to the nearest edge, which is the bar's: so the field's scroll
+  // margin must be at least the bar's height (a scroll cannot be asserted the same in every engine).
+  const margin = await page
+    .locator("[name='change_note']")
+    .evaluate((el) => parseFloat(getComputedStyle(el).scrollMarginBottom));
+  const bar = await page.locator(".pol-savebar").boundingBox();
+  expect(margin).toBeGreaterThanOrEqual(bar!.height);
+  await shot(page, "rule-edit");
+});
+
+test("a dirty rule form warns before it is left; Save, Cancel and a value typed back do not; Delete says why it waits (#1140)", async ({
+  page,
+}) => {
+  const id = await savedTimezoneRule(page);
+  const dialogs: string[] = [];
+  let answer: "accept" | "dismiss" = "dismiss";
+  page.on("dialog", (d) => {
+    dialogs.push(d.type());
+    void (answer === "accept" ? d.accept() : d.dismiss());
+  });
+  await page.goto(app.url + "/policy/rules/" + id);
+  const delOk = page.locator("[data-delete-ok]");
+  const why = page.getByText("Save or cancel your changes first.");
+  await expect(delOk).toBeVisible();
+  await expect(why).toBeHidden();
+
+  // typing is a real key press: Chromium asks the page before it is left only after a user gesture
+  const note = page.locator("textarea[name='note']");
+  await note.click();
+  await page.keyboard.type("x");
+  await expect(why).toBeVisible();
+  await expect(delOk).toBeHidden();
+  await expect(
+    page.locator("[data-delete-blocked] button[aria-disabled='true']"),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Policy", exact: true }).first().click();
+  await expect.poll(() => dialogs).toEqual(["beforeunload"]);
+  await expect(page).toHaveURL(new RegExp(`/policy/rules/${id}$`)); // dismissed: stays
+
+  // typed back to what the page loaded with: nothing to lose, nothing to warn about
+  await note.click();
+  await page.keyboard.press("Backspace");
+  await expect(delOk).toBeVisible();
+  await expect(why).toBeHidden();
+  dialogs.length = 0;
+  await page.goto(app.url + "/policy");
+  expect(dialogs).toEqual([]);
+
+  // Cancel is leaving on purpose
+  await page.goto(app.url + "/policy/rules/" + id);
+  await note.click();
+  await page.keyboard.type("y");
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/policy$/);
+  expect(dialogs).toEqual([]);
+
+  // and so is Save
+  await page.goto(app.url + "/policy/rules/" + id);
+  await note.click();
+  await page.keyboard.type("z");
+  await page.getByRole("button", { name: "Save rule" }).click();
+  await expect(page).toHaveURL(/\/policy\?ok=saved/);
+  expect(dialogs).toEqual([]);
+});
+
+test("the preview announces one polite line, and typing in the Note says nothing (#1076)", async ({
+  page,
+}) => {
+  // a rule of its own command: an identical earlier rule would shadow it and change the count the line reports
+  const id = await savedTimezoneRule(page, "Sleep", "50");
+  await page.goto(app.url + "/policy/rules/" + id);
+  const line = page.locator("[data-applies-line]");
+  const loaded = (await page.locator("#rule-devices").getAttribute("data-applies"))!;
+  expect(loaded).toMatch(/^Applies to \d+ devices?$/);
+  await expect(line).toHaveAttribute("role", "status");
+  await expect(line).toHaveText("");
+  await page.evaluate(() => {
+    const w = window as unknown as { __live: number };
+    w.__live = 0;
+    new MutationObserver(() => w.__live++).observe(
+      document.querySelector("[data-applies-line]")!,
+      { childList: true, characterData: true, subtree: true },
+    );
+  });
+  const live = () =>
+    page.evaluate(() => (window as unknown as { __live: number }).__live);
+
+  // the Note changes nothing the line reports: the preview runs and the line stays silent
+  const preview = page.waitForResponse((r) =>
+    r.url().includes("/policy/rules/preview"),
+  );
+  await page.locator("textarea[name='note']").click();
+  await page.keyboard.type("hello");
+  await preview;
+  await page.waitForTimeout(150);
+  expect(await live()).toBe(0);
+
+  // a chip family that narrows the scope changes the count: one announcement
+  await page.locator("#rule-scope > summary").click();
+  const preview2 = page.waitForResponse((r) =>
+    r.url().includes("/policy/rules/preview"),
+  );
+  await page.locator("#rule-scope label.chip", { hasText: "ESP32-C61" }).click();
+  await preview2;
+  await expect(line).toHaveText(/^Applies to \d+ devices?$/);
+  await expect(line).not.toHaveText(loaded);
+  expect(await live()).toBe(1);
+});

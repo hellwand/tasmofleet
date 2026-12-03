@@ -1,0 +1,5 @@
+---
+section: Changed
+user: The rule editor is a shorter form with Save always in reach and one way to switch a rule on or off.
+---
+The rule editor (#1140): "Applies to" starts closed with its summary line, "Chip families" is now "Device type" ("Leave empty for all types") with the ESP32 variants under "ESP32 (any)", and the Save bar stays in view while you scroll. The Enable and Disable buttons in the page header are gone, because they duplicated the "Enabled" switch of the form and threw away unsaved edits: the switch is the one place on this page (the rules list keeps its own). Leaving the form with unsaved edits asks first, and Delete waits, with its reason in words, until the edits are saved or cancelled. A duplicate says "This is an unsaved copy of ... Save to create it." The Devices card beside the editor lists the first 5 devices, then "Show all N" (the read-only page keeps 25); the Deviate and Not judged views keep their 25 rows, so "Make compliant" still covers every deviating device it shows.

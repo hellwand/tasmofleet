@@ -370,7 +370,7 @@ test("typing in the rule form during a slow preview still sends the last value",
   });
   const name = page.locator('#rule-form input[name="name"]');
   const form = page.locator("#rule-form");
-  const note = page.locator("#rule-devices .devcard-note");
+  const note = page.locator("#rule-devices .devcard-note").first(); // "updates as you edit"; Show all is a second note (#1140)
   const noteX = (await note.boundingBox())!.x;
   await name.fill("first");
   await expect.poll(() => names.length).toBe(1);

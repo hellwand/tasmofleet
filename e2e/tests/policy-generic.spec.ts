@@ -97,6 +97,7 @@ test("a free command rule: refusals with the reason, then live read, preview and
   const devRow = page.locator("#rule-devices tr").filter({ hasText: "plug-4m-http" });
   await page.getByRole("button", { name: "Check now" }).click();
   await expect(page.getByText("Live check finished")).toBeVisible({ timeout: 60_000 });
+  await page.locator("#rule-devices").getByText(/^Show all \d+$/).click(); // the editor lists 5 devices first (#1140)
   await expect(devRow).toContainText("live ·");
   await expect(page.locator("[data-tile='deviate'] .itile-v")).not.toHaveText("0");
   await shot("preview-flags");

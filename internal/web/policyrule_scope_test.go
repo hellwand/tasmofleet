@@ -6,18 +6,15 @@ import (
 	"testing"
 )
 
-// Why (#235): Applies to is a section of the form, not a fold. A fold hid the scope behind a click
-// and, once open, pushed the Command row down inside the right column. The section sits after
-// "When a device deviates" and before the note, and it carries the pieces of the agreed design.
-func TestRuleFormAppliesToIsAnOpenSectionAfterSeverity(t *testing.T) {
+// Why (#235, #1140): Applies to is a section of the form after "When a device deviates" and before the note, and it
+// carries the pieces of the agreed design. #235 kept it always open; #1140 closes it (a fold whose summary keeps the
+// answer), because the open section pushed Save far down. The fields inside stay plain form fields either way.
+func TestRuleFormAppliesToIsAFoldAfterSeverity(t *testing.T) {
 	e, mem := ruleEnvWith(t, defaultRP())
 	id := ruleSeed(t, e, mem, url.Values{"family": {"esp8266"}, "tag": {}, "tags_extra": {""}, "except": {}})
 	_, body := e.do(t, "GET", "/policy/rules/"+id, "admin", nil)
-	if strings.Contains(body, "<details") && strings.Contains(body, `pol-scope`) && strings.Contains(body, "<summary>Applies") {
-		t.Error("Applies to is still a fold")
-	}
-	if !strings.Contains(body, `<section class="pol-sec pol-scope"`) {
-		t.Error("Applies to is not a section of the form")
+	if !strings.Contains(body, `<details class="fold pol-scope"`) {
+		t.Error("Applies to is not a fold of the form")
 	}
 	at := func(s string) int { return strings.Index(body, s) }
 	order := []string{`name="name"`, `id="rule-command"`, `name="severity"`, `id="scope-summary"`, `name="note"`, `name="state" value="enabled"`}

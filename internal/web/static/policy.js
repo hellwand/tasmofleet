@@ -317,6 +317,24 @@
       initPick(t.id === "dev-pick" ? t : t.querySelector("#dev-pick"));
     }
   });
+  // One polite status line in the rule form's save bar (#1076): "Applies to 56 devices". The devices card carries the
+  // text (data-applies); the title and the tiles swap silently. The line starts empty and is written only when the
+  // text differs from the last one (the card as loaded counts as said), so typing in the Note never announces. A
+  // preview that cannot judge the rule carries an empty text, which empties the line.
+  var appliesLine = document.querySelector("[data-applies-line]");
+  if (appliesLine) {
+    var first = document.querySelector("#rule-devices[data-applies]");
+    var said = first ? first.getAttribute("data-applies") : "";
+    document.body.addEventListener("htmx:load", function (e) {
+      var t = e.target;
+      var card = t instanceof Element ? (t.matches("[data-applies]") ? t : t.querySelector("[data-applies]")) : null;
+      var text = card ? card.getAttribute("data-applies") : null;
+      if (text !== null && text !== said) {
+        said = text;
+        appliesLine.textContent = text;
+      }
+    });
+  }
   var list = document.querySelector("[data-rule-list]");
   if (!list) {
     return;

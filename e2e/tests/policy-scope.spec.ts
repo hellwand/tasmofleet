@@ -1,13 +1,20 @@
 import { join } from "node:path";
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
-// The rule form's "Applies to" section (#235): always open and full width, with a device search over
+// The rule form's "Applies to" section (#235): full width (a closed fold since #1140, the tests open it), with a device search over
 // a fixed-height list, tags with their counts, and exceptions from the same names. Editing the scope
 // moves nothing on the page, and the tiles and the line under the title follow the draft.
 let app: App;
 let env: Devenv;
+
+// Applies to is a closed fold (#1140): open it, whichever state the page is in.
+async function openScope(page: Page) {
+  const fold = page.locator("#rule-scope");
+  if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) await fold.locator("summary").click();
+  await expect(fold).toHaveJSProperty("open", true);
+}
 
 // chipShape is a chip's parts without its text or values: element, classes and, for the input, its type, name and
 // whether it carries data-n. The server (ui.Chip) and policy.js draw the same chip; this tells when they stop doing so.
@@ -52,7 +59,7 @@ test.afterAll(async () => {
 
 const admin = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 
-test("Applies to is an open section: search, chips, tags, exceptions, and nothing shifts", { tag: "@core" }, async ({ page }) => {
+test("Applies to is a section of the form: search, chips, tags, exceptions, and nothing shifts", { tag: "@core" }, async ({ page }) => {
   const shots = process.env.UI_SHOTS_DIR;
   const shot = async (name: string) => {
     if (!shots) return;
@@ -73,6 +80,7 @@ test("Applies to is an open section: search, chips, tags, exceptions, and nothin
   await page.setExtraHTTPHeaders(admin);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(app.url + "/policy/rules/new?command=Timezone");
+  await openScope(page);
   await page.locator("input[name='want']").fill("99");
   await page.locator("input[name='name']").fill("Local timezone");
 
@@ -145,6 +153,7 @@ test("Applies to is an open section: search, chips, tags, exceptions, and nothin
   await expect(page).toHaveURL(/\/policy\?ok=saved/);
   const ruleURL = app.url + "/policy/rules/" + new URL(page.url()).searchParams.get("rule");
   await page.goto(ruleURL);
+  await openScope(page);
   const saved = page.locator("[data-scope]");
   await expect(saved.locator("input[name='family'][value='esp8266']")).toBeChecked();
   await expect(saved.locator("[data-dev-chips] .chip")).toHaveCount(2);
@@ -163,6 +172,7 @@ test("Applies to is an open section: search, chips, tags, exceptions, and nothin
   await page.getByRole("button", { name: "Save rule" }).click();
   await expect(page).toHaveURL(/\/policy\?ok=saved/);
   await page.goto(ruleURL);
+  await openScope(page);
   await expect(page.locator("[data-scope] [data-except-chips] label.chip")).toHaveCount(0);
 });
 
@@ -176,6 +186,7 @@ test("an exception picked from the list keeps a comma in the name; typed commas 
     await route.fulfill({ response: res, body: html });
   });
   await page.goto(app.url + "/policy/rules/new?command=Timezone");
+  await openScope(page);
   const except = page.locator("[data-except-add]");
   const chips = page.locator("[data-except-chips] label.chip input");
   // a pick from the list arrives as an insertReplacementText input event
@@ -200,6 +211,7 @@ test("a known name with a comma stays one exception on Enter and on blur; unknow
     await route.fulfill({ response: res, body: html });
   });
   await page.goto(app.url + "/policy/rules/new?command=Timezone");
+  await openScope(page);
   const except = page.locator("[data-except-add]");
   const chips = page.locator("[data-except-chips] label.chip input");
   await except.fill("Lamp, left");
@@ -221,6 +233,7 @@ test("without JavaScript the section is plain fields and still saves", async ({ 
   const ctx = await browser.newContext({ javaScriptEnabled: false, extraHTTPHeaders: admin });
   const page = await ctx.newPage();
   await page.goto(app.url + "/policy/rules/new?command=Timezone");
+  await openScope(page);
   await page.locator("input[name='want']").fill("99");
   await page.locator("[data-scope] label.chip", { hasText: "ESP8266" }).click();
   await page.locator("[data-scope-list] input").first().check();
@@ -228,6 +241,7 @@ test("without JavaScript the section is plain fields and still saves", async ({ 
   await page.getByRole("button", { name: "Save rule" }).click();
   await expect(page).toHaveURL(/\/policy\?ok=saved/);
   await page.goto(app.url + "/policy/rules/" + new URL(page.url()).searchParams.get("rule"));
+  await openScope(page);
   // the saved exception is a ticked box: unticking it and saving removes it, with no script
   const exc = page.locator("input[name='except'][value='someone']");
   await expect(exc).toBeChecked();

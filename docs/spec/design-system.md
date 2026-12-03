@@ -718,6 +718,20 @@ differs from the STORED value, never from what the page loaded with: the server 
 so a refused save, which draws the typed values, still reads as unsaved and still warns on leaving (#1358). A secret
 carries none, because it is never rendered back.
 
+The rule form (the rule page, #1140) is the third place that decides "unsaved", and it follows a different rule on purpose:
+most of its fields are checkboxes and chips that `policy.js` adds, which have no stored twin to compare with, so
+`form[data-warn-leave]` (`form.js`) compares the form's name/value pairs, sorted, with what the page loaded with (a value
+typed back is no change; csrf, `show_all` and the two add-boxes that hold text not yet turned into a chip are left out). The
+server adds `data-unsaved` to the form when it draws a refused or stale save: that page holds typed values that were never
+stored, so it counts as edited until the person saves or leaves, even when the values are typed back to the stored ones.
+Leaving a dirty form asks first (`beforeunload`); Save and the bar's Cancel are leaving on purpose; nothing is stored, a
+reload starts clean. While the form is dirty, Delete is swapped for its blocked variant with the reason in words ("Save or
+cancel your changes first."), and without JavaScript Delete stays because the version check of `/delete` guards it. The save
+bar of this form is the shared `.savebar` (sticky above the status bar, `--z-sticky`) with Cancel, Save rule and one polite
+status line (#1076, `role="status"`): "Applies to N devices", copied by `policy.js` from the devices card (`data-applies`) after a
+preview swap, only when the text changed; the page title and the four tiles swap silently. Enabled is the form's switch
+only: the page header has no Enable or Disable (the rules list keeps its own routes).
+
 ### Info button, copy button, file drop
 
 The info button (ⓘ) sits after a label and opens a popover with one or two sentences; its hit box is 24 px
@@ -777,6 +791,9 @@ same ring until the page arrives.
   and one "Make compliant… (N selected)" button beside the filter chips that posts the picks to the same plan. The card
   must show the rule as stored, so an edited form, a draft, a disabled rule and the other views have no boxes. Cancel on
   that plan returns to the rule page (marker `from=rule` with the rule's id, accepted only for a rule of the report).
+  In the editor of an admin the default In scope view lists the first 5 devices and "Show all N" (the read-only page of
+  an operator keeps 25); the Deviate and Not judged views keep 25 rows, because Make compliant can only post the rows
+  the server draws (#1140).
 - **Theme.** `ui.Shell` renders `<html data-theme-auto>` unless the user chose Light or Dark (stored
   per user, D11). Dark tokens apply only under `:root[data-theme="dark"]` or, without JavaScript,
   under `prefers-color-scheme: dark` while `data-theme-auto` is present, so "Auto" follows the system
@@ -912,6 +929,7 @@ The prototype's wording is the default (D14); the product name is "TasmoFleet" i
 | Enforce (policy severity) | Required | "Enforce" suggests TasmoFleet writes the value to devices. It never does: a deviation is counted and preselected for Make compliant. |
 | Warn (policy severity) | Advisory | Our `warn` is the stronger level; reusing the word would invert its meaning. |
 | (the policy severity itself) | Level | The column of the rule table, the group of the rule editor and the row of the read-only rule page are all called "Level"; its options are Advisory and Required, and what each means is help text under the control, never part of the option (#1137). |
+| Chip families (the scope's chip field) | Device type | People pick a kind of device, not a "chip family": the field says "Leave empty for all types", ESP8266 and "ESP32 (any)" are the choices and the ESP32 variants hang under the group (#1140). The rules list and the summary line still print the policy package's "ESP32 (all variants)" (one wording to unify when `internal/policy` is next open). |
 | `Status 0` (console quick command and placeholder) | `Status 5` | Safety rule 2: `Status 0` bursts corrupt ESP8266 heap and replies (D9). |
 | "tasmofleet" (product name in text) | TasmoFleet | D15. Identifiers stay lower case. |
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/hellwand/tasmofleet/internal/audit"
+	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/policy"
 	"github.com/hellwand/tasmofleet/internal/settings"
 	"github.com/hellwand/tasmofleet/internal/store"
@@ -92,6 +93,10 @@ type valueControl struct {
 	Invalid  bool // the expected value is the failing field of the last save
 }
 
+// labelESP32Any names the esp32* choice of the editor's Device type field (#1140). The rules list and the summary line
+// still say policy.LabelAllESP32: one wording, two places, flagged in the PR.
+const labelESP32Any = "ESP32 (any)"
+
 // ruleEditor is the editor panel: a new rule or one saved rule.
 type ruleEditor struct {
 	ID       string // "new" or the rule's id
@@ -102,7 +107,8 @@ type ruleEditor struct {
 	Cmd      commandView
 	WantWarn *checkView // the value does not fit the catalogue: a warning
 	Control  valueControl
-	Families []chip
+	Families []chip        // the device types: ESP8266, then the ESP32 group (esp32*)
+	Variants []chip        // the ESP32 variants, nested under the group
 	Tags     []scopeTag    // every tag in use, the rule's own too, with how many devices carry it
 	Devices  []scopeDevice // every device of the inventory, the rule's own names too
 	Names    []string      // devices and tags: what the exceptions search offers
@@ -247,16 +253,26 @@ func (h *handler) editorFields(r *http.Request, spec sysconfig.RuleSpec) (*ruleE
 	for _, t := range tags {
 		names = append(names, t.Value)
 	}
-	fam := make([]chip, 0, len(policy.FamilyNames()))
+	// The Device type field: ESP8266, then the ESP32 group (esp32*) with its variants nested under it. Every value is one
+	// policy.FamilyNames accepts, so the editor cannot drift from what ParseRules accepts.
+	var fam, variants []chip
 	for _, f := range policy.FamilyNames() {
-		fam = append(fam, chip{Value: f, Label: policy.FamilyLabel(f), On: slices.Contains(spec.Families, f)})
+		on := slices.Contains(spec.Families, f)
+		switch {
+		case f == policy.AllESP32: // the group itself, added below after ESP8266 (IsESP32 would take the wildcard for a variant)
+		case model.ChipFamily(f).IsESP32():
+			variants = append(variants, chip{Value: f, Label: chipLabel(model.ChipFamily(f)), On: on})
+		default:
+			fam = append(fam, chip{Value: f, Label: policy.FamilyLabel(f), On: on})
+		}
 	}
+	fam = append(fam, chip{Value: policy.AllESP32, Label: labelESP32Any, On: slices.Contains(spec.Families, policy.AllESP32)})
 	return &ruleEditor{
 		Spec:     spec,
 		Cmd:      h.commandViewOf(r.Context(), spec.Command),
 		WantWarn: wantWarning(spec.Command, spec.Want),
 		Control:  controlFor(spec.Command, spec.Want, true),
-		Families: fam, Tags: tags, Devices: rows, Names: names,
+		Families: fam, Variants: variants, Tags: tags, Devices: rows, Names: names,
 		Except: slices.Clone(spec.Except),
 	}, nil
 }

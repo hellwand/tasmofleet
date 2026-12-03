@@ -37,6 +37,11 @@ type ruleOpts struct {
 // ruleRows is how many devices the devices card lists before "Show all".
 const ruleRows = 25
 
+// ruleEditRows is how many it lists in the editor (an admin), where the card sits beside the form and the form is
+// the page's subject (#1140). Only the default In scope view is cut: the Deviate view feeds Make compliant, and a
+// row that is not drawn can never be ticked there.
+const ruleEditRows = 5
+
 // ruleList is the saved rules the rule page works on.
 type ruleList struct {
 	Specs   []sysconfig.RuleSpec
@@ -231,15 +236,27 @@ func ruleTiles(st ruleStat, spec sysconfig.RuleSpec) []ruleTile {
 	}
 }
 
+// appliesLine is "Applies to 56 devices": what the Applies to tile counts (st.Applies(), not InScope()), in words a screen
+// reader can say once. Empty while the rule cannot be judged (a hint or an error stands in the card instead).
+func appliesLine(st ruleStat) string {
+	if !st.OK || st.Hint != "" || st.Err != "" {
+		return ""
+	}
+	return "Applies to " + plural(st.Applies(), "device")
+}
+
 // ruleDevicesView is the devices card (also the htmx answer of the preview).
 type ruleDevicesView struct {
-	Base, ID  string // ID: the rule's id, "new" for a draft
-	Draft     bool
-	Edit      bool // the card is re-drawn by the preview while the form is edited
-	Show      string
-	All       bool
-	Stat      ruleStat
-	Rows      []ruleDevRow // the rows shown: filtered, and cut to ruleRows unless All
+	Base, ID string // ID: the rule's id, "new" for a draft
+	Draft    bool
+	Edit     bool // the card is re-drawn by the preview while the form is edited
+	Show     string
+	All      bool
+	Stat     ruleStat
+	// Applies is the text of the polite status line in the save bar (#1076): the card carries it, policy.js copies it
+	// when it changed. Empty when the rule cannot be judged.
+	Applies   string
+	Rows      []ruleDevRow // the rows shown: filtered, and cut to ruleRows (ruleEditRows in the editor) unless All
 	Shown     int          // rows after the filter
 	NAll      int          // rows without a filter
 	Disabled  bool
@@ -276,7 +293,7 @@ func (v ruleDevicesView) ticked() int {
 }
 
 func newRuleDevices(base, id string, edit bool, spec sysconfig.RuleSpec, st ruleStat, show string, all bool) ruleDevicesView {
-	v := ruleDevicesView{Base: base, ID: id, Draft: id == "new", Edit: edit, Show: show, All: all, Stat: st, Disabled: spec.Disabled, NoDevices: st.OK && st.Devices == 0, Required: spec.Severity != policy.SeverityInfo}
+	v := ruleDevicesView{Base: base, ID: id, Draft: id == "new", Edit: edit, Show: show, All: all, Stat: st, Applies: appliesLine(st), Disabled: spec.Disabled, NoDevices: st.OK && st.Devices == 0, Required: spec.Severity != policy.SeverityInfo}
 	v.NAll = st.InScope()
 	for _, r := range st.Rows {
 		switch {
@@ -287,8 +304,12 @@ func newRuleDevices(base, id string, edit bool, spec sysconfig.RuleSpec, st rule
 		}
 	}
 	v.Shown = len(v.Rows)
-	if !all && len(v.Rows) > ruleRows {
-		v.Rows = v.Rows[:ruleRows]
+	limit := ruleRows
+	if edit && show == "" {
+		limit = ruleEditRows // only the default In scope view; the Deviate and Unknown views exist to act on every row
+	}
+	if !all && len(v.Rows) > limit {
+		v.Rows = v.Rows[:limit]
 	}
 	return v
 }
@@ -334,6 +355,7 @@ type rulePageView struct {
 	Editor     *ruleEditor
 	KV         []ui.KVRow
 	Devices    ruleDevicesView
+	Unsaved    bool          // the page shows a refused or stale save: what is in the form is not stored (#1140)
 	Delete     confirmWords  // what the delete dialog says
 	History    []ruleHistRow // the versions that touched this rule, newest first
 
@@ -455,6 +477,7 @@ func (h *handler) rulePageRender(w http.ResponseWriter, r *http.Request, status 
 		e.ID, e.Version = o.ID, src.Version
 		e.Err, e.ErrField = o.ErrMsg, o.ErrField
 		e.Control.Invalid = o.ErrField == "want"
+		p.Unsaved = o.Draft != nil && status >= http.StatusBadRequest
 		e.Enabled = !spec.Disabled // a duplicate keeps its source's state; the other drafts start enabled
 		p.Editor = e
 		if !draft {
@@ -490,7 +513,7 @@ func (h *handler) draftSource(r *http.Request, d ruleDraft, saved []sysconfig.Ru
 		return ui.Stamped{Lead: "A new rule for " + d.Spec.Command + tail}
 	case "duplicate":
 		if n := indexOfRule(saved, ref); n >= 0 {
-			return ui.Stamped{Lead: "A copy of " + ruleName(saved[n]) + tail}
+			return ui.Stamped{Lead: unsavedCopyText(ruleName(saved[n]))}
 		}
 	case "copy":
 		if id, err := strconv.ParseInt(ref, 10, 64); err == nil {
@@ -804,7 +827,13 @@ func (h *handler) ruleDuplicate(w http.ResponseWriter, r *http.Request) {
 		spec.Name = copyName(spec.Name)
 	}
 	h.rulePageRender(w, r, http.StatusOK, ruleOpts{ID: "new", Spec: &spec, Origin: "duplicate:" + id,
-		Source: ui.Stamped{Lead: "A copy of " + ruleName(st.Specs[n]) + ". Nothing is saved until you press Save rule."}})
+		Source: ui.Stamped{Lead: unsavedCopyText(ruleName(st.Specs[n]))}})
+}
+
+// unsavedCopyText is the notice of a duplicate: said once here for the first view and for the page drawn again after a
+// refused save, so the two cannot drift (#1140).
+func unsavedCopyText(source string) string {
+	return "This is an unsaved copy of " + source + ". Save to create it."
 }
 
 // copyName is the name of a duplicated rule: "<name> (copy)", shortened so it stays within the

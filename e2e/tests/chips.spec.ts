@@ -94,7 +94,8 @@ for (const scheme of ["light", "dark"] as const) {
 
       // the policy rule's pills: the chip families of the scope
       await page.goto(app.url + "/policy/rules/new?command=Timezone");
-      const families = "[data-scope] [aria-labelledby=fam-l] > label";
+      await page.locator("#rule-scope > summary").click(); // Applies to is a closed fold (#1140)
+      const families = "[data-scope] [aria-labelledby=fam-l] label";
       await page.locator(families, { hasText: "ESP8266" }).locator("input").check();
       drawn("rule scope", await looks(page, families), height);
     });

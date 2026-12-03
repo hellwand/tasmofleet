@@ -94,12 +94,14 @@ templ rulePageTempl(p rulePageView) {
 				}
 				if p.Admin && !p.Draft {
 					@ui.Button(ui.Btn{Label: "Duplicate", Href: p.Base + rulesPath + "/duplicate?id=" + p.ID})
-					if p.Disabled {
-						@ruleOpForm(p, "/enable", "rule", "Enable")
-					} else {
-						@ruleOpForm(p, "/disable", "rule", "Disable")
-					}
-					@ui.Button(ui.Btn{Label: "Delete", Href: p.Base + rulesPath + "/delete?id=" + p.ID, Dialog: "dlg-rule-delete"})
+					// Enabled is the form's switch only (#1140); Delete is blocked, with its reason in words, while the form has
+					// unsaved edits (form.js swaps the two spans; without it Delete stays and the version check guards it).
+					<span data-delete-ok>
+						@ui.Button(ui.Btn{Label: "Delete", Href: p.Base + rulesPath + "/delete?id=" + p.ID, Dialog: "dlg-rule-delete"})
+					</span>
+					<span data-delete-blocked hidden>
+						@ui.Button(ui.Btn{Label: "Delete", DisabledReason: "Save or cancel your changes first.", ReasonID: "del-why"})
+					</span>
 				}
 			</div>
 		</div>
@@ -163,18 +165,6 @@ templ rulePageTempl(p rulePageView) {
 		}
 		<script src={ p.Base + "/static/" + asset("policy.js") } defer></script>
 	</div>
-}
-
-templ ruleOpForm(p rulePageView, path, back, label string) {
-	<form method="post" action={ templ.SafeURL(p.Base + rulesPath + path) } class="pol-inline">
-		<input type="hidden" name="csrf" value={ p.CSRF }/>
-		<input type="hidden" name="version" value={ vstr(p.Version) }/>
-		<input type="hidden" name="id" value={ p.ID }/>
-		if back != "" {
-			<input type="hidden" name="back" value={ back }/>
-		}
-		@ui.Button(ui.Btn{Label: label, Type: "submit"})
-	</form>
 }
 
 // ruleLine_ is the line under the title; the preview swaps it out-of-band.
@@ -269,6 +259,10 @@ templ ruleEditCard(p rulePageView, e *ruleEditor) {
 			hx-swap="outerHTML"
 			novalidate
 			class="pol-form"
+			data-warn-leave
+			if p.Unsaved {
+				data-unsaved
+			}
 		>
 			<input type="hidden" name="csrf" value={ p.CSRF }/>
 			<input type="hidden" name="id" value={ e.ID }/>
@@ -307,9 +301,8 @@ templ ruleEditCard(p rulePageView, e *ruleEditor) {
 			<input type="hidden" name="state" value="disabled"/>
 			@ui.Toggle(ui.ToggleData{Name: "state", Value: "enabled", Label: "Enabled", On: e.Enabled})
 			</div>
-			<div class="pol-ed-foot">
 			<label class="ufield">
-					<span class="ufield-label">Note for History (optional)</span>
+				<span class="ufield-label">Note for History (optional)</span>
 				<input
 					name="change_note"
 					maxlength="200"
@@ -324,6 +317,11 @@ templ ruleEditCard(p rulePageView, e *ruleEditor) {
 					<span class="ufield-err" id="err-change_note" role="alert">{ e.Err }</span>
 				}
 			</label>
+			// The save bar stays in view while the long form scrolls (#1140). Its one polite line (#1076) says what the
+			// preview found ("Applies to 56 devices"): policy.js writes it from the devices card when the text changed;
+			// the title and the tiles swap silently.
+			<div class="savebar pol-savebar">
+				<p class="savebar-line" role="status" data-applies-line></p>
 				@ui.Button(ui.Btn{Label: "Cancel", Href: p.Base + policyPath})
 				@ui.Button(ui.Btn{Label: "Save rule", Kind: "primary", Type: "submit"})
 			</div>
@@ -331,26 +329,35 @@ templ ruleEditCard(p rulePageView, e *ruleEditor) {
 	</section>
 }
 
-// ruleScopeSection is "Applies to": an always-open, full-width section of the rule form (#235).
+// ruleScopeSection is "Applies to": a full-width section of the rule form (#235), a closed fold whose summary keeps the
+// answer (#1140): the form is long, and most edits never touch the scope.
 // Everything in it is plain form fields (family, tag, device, except), so it works without
 // JavaScript; policy.js adds the chips, the device search and moving a tag between its two lists.
 templ ruleScopeSection(e *ruleEditor, sum scopeSummary) {
-	<section class="pol-sec pol-scope" aria-labelledby="scope-h" data-scope>
-		<div class="pol-sec-head">
+	<details class="fold pol-scope" id="rule-scope" data-scope>
+		<summary class="pol-sec-head">
 			<h3 id="scope-h">Applies to</h3>
 			@scopeSummaryLine(sum, false)
-		</div>
+		</summary>
+		<div class="pol-scope-body">
+		<p class="ufield-help">A device is included if it matches any tag or is picked below.</p>
 		<div class="ufield">
-			<span class="ufield-label" id="fam-l">Chip families <small>(none: every family)</small></span>
+			<span class="ufield-label" id="fam-l">Device type</span>
+			<span class="ufield-help">Leave empty for all types</span>
 			<div class="pol-pills" role="group" aria-labelledby="fam-l">
 				for _, f := range e.Families {
 					@ui.Chip(ui.ChipData{Label: scopeChipText(f), Name: "family", Value: f.Value, Checked: f.On})
 				}
+				<span class="pol-pills pol-fam-sub" role="group" aria-label="ESP32 variants">
+					for _, f := range e.Variants {
+						@ui.Chip(ui.ChipData{Label: scopeChipText(f), Name: "family", Value: f.Value, Checked: f.On})
+					}
+				</span>
 			</div>
 		</div>
 		<div class="pol-scope-cols">
 			<div class="ufield">
-				<label class="ufield-label" for="scope-tag-add">Tags <small>(a device with any of them)</small></label>
+				<label class="ufield-label" for="scope-tag-add">Tags</label>
 				<div class="pol-pills" data-tag-chips>
 					for _, t := range e.Tags {
 						if t.On {
@@ -371,7 +378,7 @@ templ ruleScopeSection(e *ruleEditor, sum scopeSummary) {
 				</div>
 			</div>
 			<div class="ufield">
-				<label class="ufield-label" for="scope-dev-search">Devices <small>(tags and devices together mean either)</small></label>
+				<label class="ufield-label" for="scope-dev-search">Devices</label>
 				<div class="pol-pills pol-chips" data-dev-chips></div>
 				<input id="scope-dev-search" type="search" placeholder="Search name, IP or tag…" autocomplete="off" aria-describedby="scope-count" data-scope-search/>
 				<div class="pol-results" role="group" aria-label="Matching devices" data-scope-list>
@@ -399,7 +406,8 @@ templ ruleScopeSection(e *ruleEditor, sum scopeSummary) {
 				</datalist>
 			</div>
 		</div>
-	</section>
+		</div>
+	</details>
 }
 
 // scopeTagPill is a tag of the Applies to section: a pill with its device count while unused, a
@@ -470,7 +478,7 @@ templ ruleDevTable(v ruleDevicesView) {
 // ruleDevicesCard is the Devices card: what the rule says about each device it judges (also the
 // htmx answer of /policy/rules/preview).
 templ ruleDevicesCard(v ruleDevicesView) {
-	<section id="rule-devices" class="devcard" aria-labelledby="dc-devs">
+	<section id="rule-devices" class="devcard" aria-labelledby="dc-devs" if v.Edit { data-applies={ v.Applies } }>
 		<div class="devcard-head">
 			<h2 id="dc-devs">Devices</h2>
 			if v.Edit {

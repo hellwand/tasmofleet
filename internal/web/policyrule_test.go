@@ -650,7 +650,7 @@ func TestRulePageDisabledRuleChecksNothing(t *testing.T) {
 		t.Fatalf("disable with back=rule: %d %q\n%s", r.StatusCode, r.Header.Get("Location"), body)
 	}
 	_, body = e.do(t, "GET", "/policy/rules/"+id, "admin", nil)
-	for _, w := range []string{"Disabled", `disabled aria-describedby="chk-why"`, "Not checked while the rule is disabled", "if it were enabled", ">Enable<"} {
+	for _, w := range []string{"Disabled", `disabled aria-describedby="chk-why"`, "Not checked while the rule is disabled", "if it were enabled"} {
 		if !strings.Contains(body, w) {
 			t.Errorf("disabled rule page lacks %q", w)
 		}

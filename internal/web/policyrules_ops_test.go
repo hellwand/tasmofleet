@@ -176,7 +176,7 @@ func TestDuplicateOpensADraftAndWritesNothing(t *testing.T) {
 	}
 	// Why: the draft must carry every field of the source or the person re-types the rule.
 	for _, w := range []string{`name="id" value="new"`, `name="origin" value="duplicate:` + ids[0] + `"`, `value="Full (copy)"`, `value="Timezone"`, `value="99"`,
-		"Nothing is saved until you press Save rule", "Draft", "esp32*", "kitchen", "attic", "lamp", "bench", "why: DST"} {
+		"This is an unsaved copy of Full. Save to create it.", "Draft", "esp32*", "kitchen", "attic", "lamp", "bench", "why: DST"} {
 		if !strings.Contains(body, w) {
 			t.Errorf("draft lacks %q", w)
 		}

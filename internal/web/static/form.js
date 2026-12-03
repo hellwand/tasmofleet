@@ -921,3 +921,81 @@
       asker.getAttribute("data-guard-text");
   });
 })();
+
+// A form[data-warn-leave] (the rule form, #1140) warns before the page is left with edits that are not saved, keeps
+// Delete blocked while there are some, and says so in data-dirty. "Edited" means the values differ from what the page
+// loaded with (a value typed back is no change), compared as a sorted list of name/value pairs: policy.js moves tag
+// pills and adds chips, which changes the order of the fields but not what the form posts. csrf, show_all (the
+// devices card's own field) and the two add-boxes that only hold text not yet turned into a chip are left out. The
+// server marks a refused or stale save with data-unsaved: what is on such a page was typed and never stored, so it
+// counts as edited until the person saves or leaves (typing the values back does not clear it, #1358). Submit and the
+// bar's Cancel are the ways to leave on purpose. Nothing is stored: a reload starts clean. Without this file nothing
+// warns and Delete stays, the version check on /delete still guards it.
+(function () {
+  "use strict";
+  var skip = { csrf: 1, show_all: 1, tags_extra: 1, except_extra: 1 };
+  var form = null;
+  var base = "";
+  var leaving = false;
+
+  function snap() {
+    var pairs = [];
+    new FormData(form).forEach(function (v, k) {
+      if (!skip[k] && typeof v === "string") {
+        pairs.push([k, v]);
+      }
+    });
+    pairs.sort(function (a, b) {
+      return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
+    });
+    return JSON.stringify(pairs);
+  }
+  function dirty() {
+    return form.hasAttribute("data-unsaved") || snap() !== base;
+  }
+  function show() {
+    var d = dirty();
+    form.toggleAttribute("data-dirty", d);
+    document.querySelectorAll("[data-delete-ok]").forEach(function (el) {
+      el.hidden = d;
+    });
+    document.querySelectorAll("[data-delete-blocked]").forEach(function (el) {
+      el.hidden = !d;
+    });
+  }
+  function start() {
+    form = document.querySelector("form[data-warn-leave]");
+    if (!form) {
+      return;
+    }
+    base = snap();
+    form.addEventListener("input", show);
+    form.addEventListener("change", show);
+    form.addEventListener("submit", function () {
+      leaving = true;
+    });
+    form.addEventListener("click", function (e) {
+      if (e.target instanceof Element && e.target.closest(".savebar a.btn")) {
+        leaving = true; // Cancel throws the edits away on purpose
+      }
+    });
+    window.addEventListener("beforeunload", function (e) {
+      if (!leaving && dirty()) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+    window.addEventListener("pageshow", function () {
+      leaving = false;
+      show();
+    });
+    show();
+  }
+  // This script is deferred: it runs while readyState is "interactive", before policy.js (deferred, later in the
+  // page) has drawn its chips. DOMContentLoaded fires after every deferred script, so the base snapshot is taken then.
+  if (document.readyState === "complete") {
+    start();
+  } else {
+    document.addEventListener("DOMContentLoaded", start);
+  }
+})();

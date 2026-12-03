@@ -213,6 +213,7 @@ test("a command missing in some versions warns, names the devices, and the devic
   await expect(check.locator(".cmd-v.no")).toContainText("not a command in Tasmota 13.4.0");
   await expect(check).toContainText("lamp-minimal and plug-4m-http show as “Not judged”");
   await page.locator("#want").fill("0");
+  await page.locator("#rule-devices").getByText(/^Show all \d+$/).click(); // the editor lists 5 devices first (#1140)
   await expect(page.locator("#rule-devices")).toContainText("not a command in 13.4.0");
   await shots(page, "check-version");
 });
