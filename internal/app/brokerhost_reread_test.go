@@ -599,13 +599,18 @@ func TestTheRetriesOfManyDevicesTakeTurns(t *testing.T) {
 	}
 }
 
-// Why (#1333): nothing of a refusal outlives the device: a deleted device's entry is gone with it.
+// Why (#1333, #1491): nothing of a refusal outlives the device: a deleted device's entry is gone with it, and so is the mark
+// that a retry window was spent (#1491). devices.id is an INTEGER PRIMARY KEY without AUTOINCREMENT, so SQLite hands the
+// next device added the highest id again; it would inherit a spent window and its first refusal would open no retries.
 func TestTheRetryEndsWithTheDevice(t *testing.T) {
 	g := newRereadRig(1, 2)
 	g.refused(t)
 	all := g.devs
 	g.devs = all[1:] // device 1 is deleted
 	g.tick(t, brokerHostTick)
+	if _, kept := g.r.rereadSince[1]; kept {
+		t.Error("the mark of a refusal outlived the device: SQLite gives the next device added the highest id again, and that device's first refusal would open no retries")
+	}
 	g.devs = all
 	g.tick(t, 30*time.Minute)
 	var retried []model.DeviceID
@@ -947,4 +952,105 @@ func TestForgedRestartsWithASilentTopicNeverReadTheIdentityAtTheAddress(t *testi
 func onlyMQTT(ctx context.Context) bool {
 	p, ok := transport.PathFrom(ctx)
 	return ok && p == transport.MQTT
+}
+
+// pinnedReads are the identity reads of device 1 that were pinned to MQTT (the retries), in order.
+func (g *rereadRig) pinnedReads() (at []time.Time) {
+	for _, r := range g.got {
+		if r.id == 1 && r.pinned {
+			at = append(at, r.at)
+		}
+	}
+	return
+}
+
+// Why (#1491): a retry that gets no answer must not go on for as long as the process runs. The topic of a device that is
+// really gone is asked every ten minutes for ever: 144 requests a day to a topic nobody listens on, and one at least that
+// holds the reader up for the reply wait each time. The retries end 24 hours after the refusal that opened them; the
+// regular identity read, at the address as it was before #1333, is the only one left, and it stays due (one a day).
+func TestTheRetriesEndADayAfterTheRefusalAndTheDailyReadStays(t *testing.T) {
+	g := newRereadRig(1)
+	g.refused(t)
+	refusal := g.clock
+	g.r.next[1] = g.clock.Add(1000 * time.Hour) // the broker read has its own refusals: it is not what this test is about
+	g.tick(t, 49*time.Hour)
+
+	pinned := g.pinnedReads()
+	if len(pinned) < 100 {
+		t.Fatalf("%d retries over MQTT in the day after the refusal, want about every ten minutes: the test does not show its case", len(pinned))
+	}
+	if last := pinned[len(pinned)-1]; !last.Before(refusal.Add(rereadFor)) {
+		t.Errorf("a retry over MQTT at %v, %v after the refusal: the retries must end at %v", last, last.Sub(refusal), rereadFor)
+	}
+	if _, open := g.r.rereadNext[1]; open {
+		t.Error("a retry is still scheduled two days after the refusal")
+	}
+	var daily []time.Time
+	for _, r := range g.got {
+		if !r.pinned {
+			daily = append(daily, r.at)
+		}
+	}
+	// the restart's read, then the regular identity read a day and two days after it (finished: identityEvery)
+	if len(daily) != 3 {
+		t.Fatalf("%d identity reads at the address, want 3 (the restart's and one a day after each refusal): %v", len(daily), daily)
+	}
+	for i, d := range daily[1:] {
+		if gap := d.Sub(daily[i]); gap < identityEvery || gap > identityEvery+brokerHostTick {
+			t.Errorf("the regular identity read came %v after the one before, want one a day", gap)
+		}
+	}
+}
+
+// Why (#1491): the cap only holds if the refusals after it open no new window. The regular identity read a day after the
+// refusal is refused at the address again, and so is any restart that anybody on the broker can forge; each of them would
+// start the ten-minute retries over, and the cap would end nothing. A spent window stays spent until an identity read
+// works.
+func TestARefusalAfterTheSpentDayOpensNoNewRetries(t *testing.T) {
+	g := newRereadRig(1)
+	g.refused(t)
+	g.r.next[1] = g.clock.Add(1000 * time.Hour)
+	g.tick(t, rereadFor+time.Hour)
+	before := len(g.pinnedReads())
+	g.r.wantRestart(1) // forged restart: its read at the address is refused again
+	g.advance(brokerHostSettle)
+	g.r.pass(t.Context())
+	g.tick(t, 3*time.Hour)
+	if after := len(g.pinnedReads()); after != before {
+		t.Errorf("%d retries over MQTT after a refusal that came once the day was spent, want none: they would never end", after-before)
+	}
+	if _, open := g.r.rereadNext[1]; open {
+		t.Error("a refusal after the spent day scheduled a retry")
+	}
+}
+
+// Why (#1491): the cap is no verdict on the device. Once an identity read works, the next refusal (the device moved
+// again) is a new case, and its address may again only be found on the topic, so the retries start over, for a day.
+func TestARefusalAfterAnIdentityReadThatWorkedStartsANewWindow(t *testing.T) {
+	g := newRereadRig(1)
+	g.refused(t)
+	g.r.next[1] = g.clock.Add(1000 * time.Hour)
+	g.tick(t, rereadFor+time.Hour) // spent
+	g.address = func() error { return nil }
+	g.r.identityNext[1] = g.clock // the regular read works: the lease is back
+	g.tick(t, brokerHostTick)
+	if len(g.pinnedReads()) == 0 {
+		t.Fatal("no retry ever ran: the test does not show its case")
+	}
+
+	g.address = func() error { return &RefreshRefusedError{Reported: otherMAC, Reason: refusedOther} }
+	g.r.wantRestart(1)
+	g.advance(brokerHostSettle)
+	g.r.pass(t.Context())
+	second := g.clock
+	n := len(g.pinnedReads())
+	g.tick(t, 30*time.Minute)
+	if len(g.pinnedReads()) == n {
+		t.Fatal("no retry over MQTT after a new refusal: the window of the first one was never given back")
+	}
+	g.tick(t, rereadFor+time.Hour)
+	pinned := g.pinnedReads()
+	if last := pinned[len(pinned)-1]; !last.Before(second.Add(rereadFor)) {
+		t.Errorf("a retry at %v, %v after the second refusal: the new window ends at %v", last, last.Sub(second), rereadFor)
+	}
 }

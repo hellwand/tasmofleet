@@ -62,7 +62,9 @@ import (
 //
 // A refusal by another device at the address may mean that the device moved: then it still answers on its topic, and only
 // there can its new address be read (#1333, #1410). So the identity is tried again every brokerHostRetry over MQTT alone
-// until an identity read of this reader works (rereadRefused, rereadNext). It is a schedule of its own: the address is
+// until an identity read of this reader works (rereadRefused, rereadNext), but for rereadFor after the refusal that opened
+// them at most (#1491): after that only the regular identity read asks the device, as without the retries, and a later
+// refusal opens no new retries until an identity read of this reader works (rereadSince). It is a schedule of its own: the address is
 // asked as rarely as without it, and the forgeable restarts and these retries share the one identity read per
 // brokerHostRetry (restartRefusedNext). Everything that follows a retry stays on MQTT or does not start: a retry that works
 // leaves the data read at its time, a day after a refused identity read (its reads would not be pinned, and with the topic
@@ -135,6 +137,9 @@ const (
 	// identityEvery: how often the identity (firmware, hardware, network facts) is probed again without a
 	// reason (#600). A firmware update outside TasmoFleet restarts the device, which triggers a read.
 	identityEvery = 24 * time.Hour
+	// rereadFor: how long the retries over MQTT after a refusal go on at most, counted from the refusal that opened them
+	// (rereadSince, #1491). After it only the regular identity read asks the device.
+	rereadFor = 24 * time.Hour
 	// restartRefreshEvery: a restart reads the identity and the data again only this long after a restart
 	// last read them. A device in a boot loop (stability: three restarts in an hour) would otherwise get the
 	// whole read after every boot; its further restarts read only the broker and leave the rest to the end
@@ -225,9 +230,17 @@ type brokerHostReader struct {
 	// a visit that included the identity was refused because another device answered (noteRefused; not for minimal
 	// firmware or a missing MAC, which answer no Status 5 on the topic either), moved on by every identity read sent to the
 	// device, ended by one of this reader that works (identityDone; a person's Refresh identity does not pass here) or
-	// when the device is gone (pass). A restart of TasmoFleet ends it: the identity read is due at once then. There is no
-	// cap: a topic that stays silent is asked once per brokerHostRetry, one device per pass, until one of those ends.
+	// when the device is gone (pass). A restart of TasmoFleet ends it: the identity read is due at once then. A topic that
+	// stays silent is asked once per brokerHostRetry, one device per pass, until one of those ends or rereadFor is over.
 	rereadNext map[model.DeviceID]time.Time
+	// rereadSince: when the refusal that opened the retries came (#1491), set with rereadNext and moved by no later
+	// refusal, so forged restarts cannot stretch the window. At since+rereadFor pass ends the retries and keeps the entry
+	// as the mark that the window is spent: the refused regular identity read a day after the refusal, a forged restart or
+	// a refused broker read open no new one. Ended by an identity read of this reader that works (identityDone: a refusal
+	// after it starts a new window; a person's Refresh identity does not pass there, as for rereadNext) and when the
+	// device is gone (pass), so it is bounded by the device's life. In memory only, like rereadNext: a restart of
+	// TasmoFleet starts a new window for a device that is still refused.
+	rereadSince map[model.DeviceID]time.Time
 	// outcomes: why the last background data refresh of a device failed (#818), read by the device page.
 	outcomes *refreshOutcomes
 }
@@ -268,7 +281,7 @@ func newBrokerHostReader(list func(context.Context) ([]model.Device, error), // 
 	read func(context.Context, model.DeviceID) error, enter func(context.Context, model.DeviceID, string) (func(), error), log *slog.Logger) *brokerHostReader {
 	return &brokerHostReader{list: list, httpUp: httpUp, read: read, enter: enter, now: time.Now, log: log,
 		kick: make(chan model.DeviceID, brokerHostQueue), kickRestart: make(chan model.DeviceID, brokerHostQueue), kickIdentity: make(chan identityKick, brokerHostQueue),
-		versionAsked: map[model.DeviceID]string{}, versionReadNext: map[model.DeviceID]time.Time{}, restartRefusedNext: map[model.DeviceID]time.Time{}, minimalFreeUntil: map[model.DeviceID]time.Time{}, rereadNext: map[model.DeviceID]time.Time{},
+		versionAsked: map[model.DeviceID]string{}, versionReadNext: map[model.DeviceID]time.Time{}, restartRefusedNext: map[model.DeviceID]time.Time{}, minimalFreeUntil: map[model.DeviceID]time.Time{}, rereadNext: map[model.DeviceID]time.Time{}, rereadSince: map[model.DeviceID]time.Time{},
 		claims: make(chan topicClaim, brokerHostQueue), claimed: map[model.DeviceID]topicClaim{}, claimNext: map[model.DeviceID]time.Time{},
 		dataNext: map[model.DeviceID]time.Time{}, identityNext: map[model.DeviceID]time.Time{}, pending: map[model.DeviceID]brokerWant{}, next: map[model.DeviceID]time.Time{}, probeNext: map[model.DeviceID]time.Time{},
 		recheckNext: map[model.DeviceID]time.Time{}, restartRead: map[model.DeviceID]time.Time{}, restartLeft: map[model.DeviceID]bool{}, retryAt: map[retryKey]time.Time{}, retrying: map[retryKey]bool{}, outcomes: newRefreshOutcomes()}
@@ -442,6 +455,13 @@ func (r *brokerHostReader) pass(ctx context.Context) {
 	for id := range r.rereadNext {
 		if _, ok := listed[id]; !ok {
 			delete(r.rereadNext, id) // deleted: nothing more to try
+		}
+	}
+	for id, since := range r.rereadSince {
+		if _, ok := listed[id]; !ok {
+			delete(r.rereadSince, id) // deleted: nothing more to mark
+		} else if !now.Before(since.Add(rereadFor)) {
+			delete(r.rereadNext, id) // the window is over (#1491): the mark stays, so a refusal opens no new one
 		}
 	}
 	for _, m := range []map[model.DeviceID]time.Time{r.versionReadNext, r.restartRefusedNext, r.minimalFreeUntil} {
@@ -966,10 +986,12 @@ func (r *brokerHostReader) rereadRefused(ctx context.Context, devs []model.Devic
 }
 
 // noteRefused starts the retries over MQTT alone for a device whose visit, the identity included, was refused because
-// another device answered (rereadNext). Retries already open keep their time: a refusal is no read of the identity, and
-// restarts forged faster than brokerHostRetry, each refused, must not hold the retry off for good.
+// another device answered (rereadNext), for rereadFor at most (rereadSince, #1491). Retries already open keep their time:
+// a refusal is no read of the identity, and restarts forged faster than brokerHostRetry, each refused, must not hold the
+// retry off for good. A window that is spent opens no new one until an identity read works.
 func (r *brokerHostReader) noteRefused(id model.DeviceID) {
-	if _, open := r.rereadNext[id]; !open && r.readIdentity != nil {
+	if _, opened := r.rereadSince[id]; !opened && r.readIdentity != nil {
+		r.rereadSince[id] = r.now()
 		r.rereadNext[id] = r.now().Add(brokerHostRetry)
 	}
 }
@@ -979,6 +1001,7 @@ func (r *brokerHostReader) noteRefused(id model.DeviceID) {
 func (r *brokerHostReader) identityDone(ctx context.Context, id model.DeviceID) {
 	delete(r.versionAsked, id)
 	delete(r.rereadNext, id)
+	delete(r.rereadSince, id)
 	r.finished(ctx, r.identityNext, retryKey{id, true}, identityEvery, nil, "identity")
 }
 
