@@ -94,6 +94,22 @@ func TestPickerSumsUpWhatCannotBeUpdated(t *testing.T) {
 	}
 }
 
+// Why: the summary is a comma list of short reasons. An API-off device's block reason is two sentences with the fix; in
+// the list it read as "…, 1 HTTP API off (SetOption128 0). Add the device by its own IP … advised then." The row already
+// carries the fix, so the summary names the state only.
+func TestBlockedGroupKeepsTheSummaryShort(t *testing.T) {
+	if got := blockedGroup(reasonAPIOff); got != apiOffName {
+		t.Errorf("blockedGroup(reasonAPIOff) = %q, want %q", got, apiOffName)
+	}
+	sum := cannotUpdateSummary(map[string]int{blockedGroup(reasonAPIOff): 1, "Offline": 2})
+	if want := "3 can't be updated: 2 Offline, 1 " + apiOffName; sum != want {
+		t.Errorf("summary = %q, want %q", sum, want)
+	}
+	if strings.Contains(sum, "Referer") {
+		t.Errorf("the fix text belongs on the row, not in the summary: %q", sum)
+	}
+}
+
 // tail is the end of a page's text, where the picker and its summary are: enough to read in a failure message.
 func tail(s string) string {
 	return s[max(0, len(s)-700):]

@@ -244,15 +244,16 @@
   });
 })();
 
-// The Activity pages' sticky blocks (#1487, #1243): the list's head (.stick-head) and a transaction's head with its
-// progress (.upd-top) are plain position: sticky from 45rem, no sentinel and no compact state, and their height varies
+// The sticky blocks of the Activity and New update pages (#1487, #1243, #1146): the list's head (.stick-head), a
+// transaction's head with its progress (.upd-top) and the picker's head (.upd-pick-head, sticky at every width) are
+// plain position: sticky, no sentinel and no compact state, and their height varies
 // with the content. A focused control must scroll clear of them like of the device head's line, so their height is
 // measured here into --stick-block-h on the root and app.css adds it to scroll-padding-block-start (the same rule as
-// --stick-h). ResizeObserver, no scroll listener; below 45rem the block is not sticky and measures 0.
+// --stick-h). ResizeObserver, no scroll listener; a block that is not sticky at the current width (the Activity heads below 45rem) measures 0.
 (function () {
   "use strict";
   if (typeof ResizeObserver !== "function") return;
-  var BLOCK = ".stick-head, .upd-top";
+  var BLOCK = ".stick-head, .upd-top, .upd-pick-head";
   var root = document.documentElement;
   var ro = new ResizeObserver(function () {
     var h = 0;

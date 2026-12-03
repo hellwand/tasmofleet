@@ -391,3 +391,46 @@ for (const scheme of ["light", "dark"] as const) {
     await check(page.locator(".upd-when .rcard:not(:has(input:checked))").first(), "the unselected When card");
   });
 }
+
+// Why (#1146, WCAG 2.4.11): the picker's head sticks under the header at every width and, on a phone, the Review
+// update row is fixed above the status bar. A person tabbing through 40 checkboxes must never have the focused row
+// hidden under either, so the page keeps scroll padding for both (the same rule as the Activity heads, #1487).
+// the fleet of the test stack is short, so the window is low enough that the list has to scroll
+for (const vp of [{ width: 1280, height: 420 }, { width: 375, height: 667 }]) {
+  test(`keyboard focus in the update picker never lands under its sticky head or the action row at ${vp.width} px`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize(vp);
+    await page.setExtraHTTPHeaders(admin);
+    await page.goto(app.url + "/updates/new");
+    const covered: string[] = [];
+    const probe = () =>
+      page.evaluate(() => {
+        const el = document.activeElement as HTMLElement;
+        if (!el || !el.closest(".upd-pick-row")) return "";
+        const r = el.getBoundingClientRect();
+        const head = document.querySelector(".upd-pick-head")!.getBoundingClientRect().bottom;
+        const go = document.querySelector(".upd-go")!;
+        const goTop = getComputedStyle(go).position === "fixed" ? go.getBoundingClientRect().top : Infinity;
+        const name = (el.getAttribute("aria-label") || "").slice(0, 24);
+        if (r.top < head - 1) return `${name} top ${Math.round(r.top)} < head bottom ${Math.round(head)}`;
+        if (r.bottom > goTop + 1) return `${name} bottom ${Math.round(r.bottom)} > action row top ${Math.round(goTop)}`;
+        return "";
+      });
+    // backwards from the last row (the head is the obstacle), then forwards from the filter (the fixed row is)
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.locator("label.upd-pick-row input:not([disabled])").last().focus();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Shift+Tab");
+      const c = await probe();
+      if (c) covered.push(c);
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole("searchbox", { name: "Filter devices" }).focus();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      const c = await probe();
+      if (c) covered.push(c);
+    }
+    expect(covered).toEqual([]);
+  });
+}

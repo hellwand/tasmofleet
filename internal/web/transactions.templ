@@ -512,8 +512,8 @@ templ schedWhen(s *txnSched) {
 	}
 }
 
-// updateNewPage is /updates/new: 1 · Devices and 3 · Options in the wide stack, 2 · Release and the
-// Plan in the narrow one; the form posts to the preview (step 4). Without JavaScript the plan shows the server's selection.
+// updateNewPage is /updates/new: the wide stack holds 1 · Devices; the narrow one 2 · Release, 3 · Options and the
+// Summary; the form posts to the preview (4 · When, 5 · Review). Without JavaScript the summary shows the server's selection.
 templ updateNewPage(f updateForm, csrf string) {
 	@ui.PageHeader("New firmware update", "Pick devices and a release, then review the update.")
 	if f.Error != "" {
@@ -551,7 +551,7 @@ templ updateNewPage(f updateForm, csrf string) {
 						if len(f.Options) > 0 {
 							// Hidden until select.js runs: without it the filter would do nothing and every row stays shown.
 							<div class="upd-pick-find">
-								<input type="search" class="upd-pick-q" placeholder="Filter by name, chip or version" aria-label="Filter devices" autocomplete="off" data-select-filter hidden/>
+								<input type="search" class="upd-pick-q" placeholder="Filter by name, chip or version…" aria-label="Filter devices" autocomplete="off" data-select-filter hidden/>
 							</div>
 						}
 					</div>

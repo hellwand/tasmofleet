@@ -8655,11 +8655,12 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   scroll-padding-block-start: calc(var(--header-h) + var(--stick-h));
 }
 /* The Activity pages' sticky blocks (#1487): a focused control scrolls clear of them too. tabs.js measures their
-   height into --stick-block-h (0px until then, and while they are not sticky, below 45rem). */
+   height into --stick-block-h (0px until then, and while they are not sticky: the Activity heads below 45rem; the New
+   update picker's head (#1146) sticks at every width). */
 :root {
   --stick-block-h: 0px;
 }
-:root:has(.stick-head, .upd-top) {
+:root:has(.stick-head, .upd-top, .upd-pick-head) {
   scroll-padding-block-start: calc(var(--header-h) + var(--stick-block-h));
 }
 /* the broker ACL notice by the Back up button (#853): its own full row under the name and the buttons */
@@ -10217,7 +10218,7 @@ nav.crumbs a {
   border-radius: var(--r-control);
   background: var(--color-surface);
   color: var(--color-text);
-  font: 400 var(--fs-ui) var(--font-sans);
+  font: 400 var(--fs-body) var(--font-sans);
 }
 .upd-pick-skip {
   margin: 0;
@@ -10226,12 +10227,14 @@ nav.crumbs a {
   font-size: var(--fs-meta);
   color: var(--color-text-2);
 }
-/* A row is a grid at every width: box, dot, name and version on the first line, the reason indented under the name */
+/* A row wraps: box, dot, name and version share the first line while they fit, and a name too long to leave room for the
+   version takes the whole line, the version under it (a long name must not be cut inside a word to make room). The
+   reason is a line of its own, indented under the name. */
 .upd-pick-row {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  column-gap: var(--sp-10);
+  gap: var(--sp-2) var(--sp-10);
   min-height: 44px;
   padding: var(--sp-6) var(--sp-16);
   border-bottom: var(--hair-w) solid var(--color-border);
@@ -10253,16 +10256,19 @@ nav.crumbs a {
   margin-top: 0;
 }
 .upd-pick-name {
+  flex: 1 1 auto;
   min-width: 0;
   font-size: var(--fs-ui);
   overflow-wrap: anywhere;
 }
 .upd-pick-why {
-  grid-column: 3 / -1;
+  flex: 1 1 100%;
+  padding-left: calc(var(--sp-16) + var(--sp-7) + 2 * var(--sp-10));
   font-size: var(--fs-small);
   color: var(--color-text-3);
 }
 .upd-pick-fw {
+  margin-left: auto;
   font: 400 var(--fs-small) var(--font-mono);
   color: var(--color-text-2);
   white-space: nowrap;
@@ -10545,6 +10551,12 @@ nav.crumbs a {
   body:has(.upd-go) {
     padding-bottom: calc(
       var(--sb-h) + var(--ctl) + var(--sp-4) + 2 * var(--sp-10) + var(--sp-16)
+    );
+  }
+  /* a focused control scrolls clear of the fixed row too (WCAG 2.4.11), the same sum as the page's bottom room */
+  :root:has(.upd-go) {
+    scroll-padding-block-end: calc(
+      var(--sb-h) + var(--ctl) + var(--sp-4) + 2 * var(--sp-10) + var(--sp-8)
     );
   }
 }

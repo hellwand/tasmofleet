@@ -3703,8 +3703,8 @@ func schedWhen(s *txnSched) templ.Component {
 	})
 }
 
-// updateNewPage is /updates/new: 1 · Devices and 3 · Options in the wide stack, 2 · Release and the
-// Plan in the narrow one; the form posts to the preview (step 4). Without JavaScript the plan shows the server's selection.
+// updateNewPage is /updates/new: the wide stack holds 1 · Devices; the narrow one 2 · Release, 3 · Options and the
+// Summary; the form posts to the preview (4 · When, 5 · Review). Without JavaScript the summary shows the server's selection.
 func updateNewPage(f updateForm, csrf string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -3934,7 +3934,7 @@ func updateNewPage(f updateForm, csrf string) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				if len(f.Options) > 0 {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 315, " <div class=\"upd-pick-find\"><input type=\"search\" class=\"upd-pick-q\" placeholder=\"Filter by name, chip or version\" aria-label=\"Filter devices\" autocomplete=\"off\" data-select-filter hidden></div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 315, " <div class=\"upd-pick-find\"><input type=\"search\" class=\"upd-pick-q\" placeholder=\"Filter by name, chip or version…\" aria-label=\"Filter devices\" autocomplete=\"off\" data-select-filter hidden></div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

@@ -29,7 +29,7 @@ type firmwarePage struct {
 	Source, Feed string
 
 	Latest      string // newest stable release in the index
-	Updatable   int    // devices that can be updated to Latest: a known older version and hardware a build exists for
+	Updatable   int    // devices the New update picker preselects for Latest (updatableNow)
 	Devices     int
 	Known       int    // devices whose firmware version is known
 	Oldest      string // the oldest version running in the fleet ("Changes since"; "" = none known)

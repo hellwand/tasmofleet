@@ -348,6 +348,9 @@ func blockedGroup(reason string) string {
 	if strings.HasPrefix(reason, "Planned in ") {
 		return "Planned in an update"
 	}
+	if reason == reasonAPIOff {
+		return apiOffName // the row carries the fix text; a two-sentence reason does not belong in a comma list
+	}
 	return reason
 }
 
