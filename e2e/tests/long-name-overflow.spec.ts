@@ -141,9 +141,9 @@ test.describe("phone, long device name", () => {
     expect(await link.evaluate((a) => a.scrollWidth <= a.clientWidth + 1), "the name is not cut").toBe(true);
     await deviceBox(page, LONG).check();
     await deviceBox(page, "lamp-1m").check();
-    await page.locator("[data-bulkbar]").getByRole("button", { name: "Restart" }).click();
-    await expect(page.getByRole("heading", { name: "Restart devices", level: 1 })).toBeVisible();
-    await expectNoOverflow(page, "bulk restart scope"); // the scope page is the confirmation
+    await page.locator("[data-bulkbar]").getByRole("button", { name: /^(Send command|Command)$/ }).click();
+    await expect(page.getByRole("heading", { name: "Send a console command", level: 1 })).toBeVisible();
+    await expectNoOverflow(page, "bulk command scope"); // Restart and Power ask in a dialog that names no device (#1145)
     await page.goto(app.url + "/devices");
     await deviceBox(page, LONG).check();
     await deviceBox(page, "lamp-1m").check();

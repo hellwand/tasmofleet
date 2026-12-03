@@ -1,15 +1,16 @@
 // Back to the device list as it was left (#127). On the list, remember its path and query
 // (filter, search, sort) in sessionStorage, which is per browser tab; on a device page, point
-// the crumb marked data-keep-query ("Devices") at that remembered list. The navigation's own
-// "Devices" link is not marked and still opens the unfiltered list; without JavaScript, or in
-// a tab that never saw the list, the crumb stays the plain list link. No inline script: CSP
+// the link marked data-keep-query (the "Devices" crumb, and "Back to devices" on a bulk result,
+// #1145) at that remembered list. The navigation's own "Devices" link is not marked and still
+// opens the unfiltered list; without JavaScript, or in a tab that never saw the list, the link
+// stays the plain list link. No inline script: CSP
 // forbids it.
 (function () {
   "use strict";
   var KEY = "tasmofleet.devicelist";
 
   function marked() {
-    return document.querySelectorAll("nav.crumbs a[data-keep-query]");
+    return document.querySelectorAll("a[data-keep-query]");
   }
   function remember() {
     if (!document.querySelector('[data-table="devices"]')) return; // only the list itself
@@ -42,11 +43,11 @@
   } else {
     run();
   }
-  // The list's table and the crumb are all that run reads; a live cell of the list swaps about 90 times a
+  // The list's table and the marked links are all that run reads; a live cell of the list swaps about 90 times a
   // second and needs neither (#1059). A swap of the body (history restore) holds both.
   document.body.addEventListener("htmx:afterSettle", function (e) {
     var t = e.target;
-    var sel = '[data-table="devices"], nav.crumbs a[data-keep-query]';
+    var sel = '[data-table="devices"], a[data-keep-query]';
     if (t instanceof Element && (t.matches(sel) || t.querySelector(sel))) {
       run();
     }

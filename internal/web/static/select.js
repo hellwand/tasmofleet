@@ -75,6 +75,16 @@
     form.querySelectorAll("[data-bar-label]").forEach(function (c) {
       c.textContent = n === 1 ? "1 device selected" : n + " devices selected";
     });
+    // The count, said politely when it changes (#1076): a persistent region beside the bar (the bar is hidden at none,
+    // and a region that its first change unhides is not reliably read). Nothing is written while none was ever
+    // selected, so a page load says nothing, and an equal text is not written again (a rewrite would be read again).
+    form.querySelectorAll("[data-bar-live]").forEach(function (c) {
+      var said = n === 1 ? "1 device selected" : n + " devices selected";
+      if ((n === 0 && c.textContent === "") || c.textContent === said) {
+        return;
+      }
+      c.textContent = said;
+    });
     // " (3)" after the label of a button that acts on the selection
     form.querySelectorAll("[data-select-suffix]").forEach(function (c) {
       c.textContent = n === 0 ? "" : " (" + n + ")";
@@ -155,7 +165,7 @@
             ? n === 1
               ? "it is not online"
               : "none of them is online"
-            : down + " not online, will be skipped";
+            : down + " not reachable now, will be skipped";
     });
     form
       .querySelectorAll("[data-bulkbar] [data-needs-device]")

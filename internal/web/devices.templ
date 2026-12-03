@@ -213,6 +213,10 @@ templ devicesContent(v view, p devicesPage) {
 					@devicesTable(v, p)
 					@bulkBar(v, len(p.Rows))
 				</form>
+				// The question of Restart and Power on / off (#1145): the bar asks the server for it and the answer replaces
+				// this element. It stands outside the picker form (a dialog holds a form of its own) and for every role that
+				// has the bar, not only the admins of the row dialog below.
+				<dialog id="dlg-bulk" class="udlg" aria-labelledby="dlg-bulk-h"></dialog>
 			} else {
 				@devicesTable(v, p)
 			}
@@ -275,31 +279,41 @@ templ devicesTableBody(v view, p devicesPage) {
 // button of the bar on a phone (CSS shows it below 45rem; the table's header box does it above), and select.js keeps
 // its count (data-select-total, n devices at the first render) true after a list swap (#1133).
 templ bulkBar(v view, n int) {
+	// The selected count, said politely when it changes (select.js). It stands beside the bar and not in it: the bar is
+	// hidden at none, and a region that is unhidden by its first change is not reliably announced.
+	<span class="sr-only" aria-live="polite" aria-atomic="true" data-bar-live></span>
 	<div class="bulkbar" data-bulkbar hidden role="region" aria-label="Selected devices">
 		<span class="bulk-count"><span data-bar-label>0 devices selected</span><span class="bulk-note" id="bulk-note" data-bar-note hidden></span></span>
 		<div class="bulk-acts">
+			// Update and Send command show a shorter word on a phone; their accessible name is the long one at every width (#1076).
 			if v.Features.Updates {
-				@ui.Button(ui.Btn{Kind: "primary", Type: "submit", FormAction: v.Base + "/updates/new", Attrs: templ.Attributes{"data-needs-device": true}}) {
+				@ui.Button(ui.Btn{Kind: "primary", Type: "submit", FormAction: v.Base + "/updates/new", Aria: "Update firmware", Attrs: templ.Attributes{"data-needs-device": true}}) {
 					<span class="bulk-lg">Update firmware</span><span class="bulk-sm">Update</span>
 				}
 			}
 			if v.Features.BulkCommand && v.IsAdmin {
-				<button type="submit" data-needs-device formaction={ templ.SafeURL(v.Base + "/devices/bulk/command") }><span class="bulk-lg">Send command</span><span class="bulk-sm">Command</span></button>
+				<button type="submit" data-needs-device aria-label="Send command" formaction={ templ.SafeURL(v.Base + "/devices/bulk/command") }><span class="bulk-lg">Send command</span><span class="bulk-sm">Command</span></button>
 			}
 			if v.Features.BulkBackup && v.IsAdmin {
 				<button type="submit" data-needs-device formaction={ templ.SafeURL(v.Base + "/devices/bulk/backup") }>Back up</button>
 			}
+			// Restart and Power ask the server for a dialog (hx-post, #1145); the formaction (or the button's own value)
+			// is what the same button does without JavaScript: the scope page.
 			if v.Features.BulkRestart && v.IsAdmin {
-				<button type="submit" data-needs-device formaction={ templ.SafeURL(v.Base + "/devices/bulk/restart") }>Restart</button>
+				<button type="submit" data-needs-device formaction={ templ.SafeURL(v.Base + "/devices/bulk/restart") } hx-post={ v.Base + "/devices/bulk/restart" } hx-vals={ bulkDialogVals } hx-target="#dlg-bulk" hx-swap="outerHTML">Restart</button>
 			}
-			<button type="submit" data-needs-device name="action" value="ON">Power on</button>
-			<button type="submit" data-needs-device name="action" value="OFF">Power off</button>
+			<button type="submit" data-needs-device hx-post={ v.Base + "/devices/bulk/power" } hx-vals={ bulkDialogVals } hx-target="#dlg-bulk" hx-swap="outerHTML" name="action" value="ON">Power on</button>
+			<button type="submit" data-needs-device hx-post={ v.Base + "/devices/bulk/power" } hx-vals={ bulkDialogVals } hx-target="#dlg-bulk" hx-swap="outerHTML" name="action" value="OFF">Power off</button>
 		</div>
 		<span class="bulk-sep" aria-hidden="true"></span>
 		<button type="button" class="bulk-all" data-pick="all" data-picker="picker">Select all <span data-select-total>{ strconv.Itoa(n) }</span></button>
 		<button type="button" class="bulk-clear" data-pick="none" data-picker="picker">Clear</button>
 	</div>
 }
+
+// bulkDialogVals is what the bar's Restart and Power buttons add to the picker form: the flag that makes the
+// handler answer with the dialog and never run anything.
+const bulkDialogVals = `{"dialog":"1"}`
 
 // devicesEmpty is the empty fleet: the first three steps with the way to the first one (admins, #1050), or who can
 // add devices. The first step names the settings page only where there is one.

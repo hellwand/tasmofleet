@@ -127,10 +127,10 @@ for (const m of modes) {
     await expect(page.getByRole("heading", { name: "Send Status 2 to 1 device?" })).toBeVisible();
     await look("bulk-command-preview");
 
-    // Bulk "Back up" and "Restart" from the bar: the scope page (the picked devices, the offline one
-    // marked "Will be skipped"; for a restart it is the confirmation), and the backup result that
-    // lists the offline device as skipped. The fleet is all online except one device nobody answers
-    // for (imported with the rest): it shows what "skipped" looks like.
+    // Bulk "Restart" from the bar is a dialog on the list (#1145): the picked devices, the offline one named once
+    // as skipped; the dialog is the confirmation. "Back up" keeps its scope page (the picked devices, the offline one
+    // marked "Will be skipped"), and the backup result lists the offline device as skipped. The fleet is all online
+    // except one device nobody answers for (imported with the rest): it shows what "skipped" looks like.
     await page.goto(app.url + "/devices");
     // it never answered, so the list calls it Unknown (design v2, P2); the bulk pages still leave it out
     await expect(deviceEntry(page, "garage-plug-offline").getByText("Unknown", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
@@ -144,12 +144,12 @@ for (const m of modes) {
     await expect(async () => {
       await pickTwo();
       await page.locator("[data-bulkbar]").getByRole("button", { name: "Restart" }).click();
-      await expect(page.getByRole("heading", { name: "Restart devices", level: 1 })).toBeVisible();
-      await expect(page.locator(".bk-row", { hasText: "garage-plug-offline" })).toContainText("Will be skipped");
-      await expect(page.locator(".bk-devs")).toContainText("sim-04-esp32c3"); // the picked devices are named
-      await expect(page.getByRole("button", { name: "Restart 1 device" })).toBeVisible({ timeout: 2_000 });
+      const dialog = page.getByRole("dialog", { name: "Restart devices" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator("[data-bulk-skip]")).toHaveText("1 device is skipped: not reachable now.");
+      await expect(dialog.getByRole("button", { name: "Restart 1 device" })).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 90_000 });
-    await look("bulk-restart-scope");
+    await look("bulk-restart-dialog");
     await pickTwo();
     await page.locator("[data-bulkbar]").getByRole("button", { name: "Back up" }).click();
     await expect(page.getByRole("heading", { name: "Back up devices", level: 1 })).toBeVisible();

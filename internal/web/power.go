@@ -225,7 +225,8 @@ const bulkLimit = 50
 const bulkStagger = time.Second
 
 // devicesBulkPower is Power on / Power off of the bulk bar. The first post shows the scope page
-// (the selected devices, the relay choice, for Power on the stagger); its confirm=1 switches.
+// (the selected devices, the relay choice, for Power on the stagger) or, when the bar's htmx request asks for it
+// (dialog=1, #1145), the same question as a dialog; the confirm=1 of either switches, a post with dialog=1 never does.
 // Each device goes through the same service as the single switch (policy, device lock, audit);
 // devices that are not online are skipped and say why, relays already in the wanted state are
 // left alone. Devices are handled one after the other: a bulk action must not become a burst on
@@ -261,13 +262,15 @@ func (h *handler) devicesBulkPower(w http.ResponseWriter, r *http.Request) {
 		sv.Relay = "1"
 	}
 	sv.Stagger = action == "ON" && (firstVisit(r) || r.PostFormValue("stagger") == "1")
-	if r.PostFormValue("confirm") != "1" || dropping(r) || sv.Error != "" {
-		h.showBulkScope(w, r, sv)
+	if dialogAsked(r) || r.PostFormValue("confirm") != "1" || dropping(r) || sv.Error != "" {
+		if !h.answerDialog(w, r, sv) {
+			h.showBulkScope(w, r, sv)
+		}
 		return
 	}
 	stagger := action == "ON" && r.PostFormValue("stagger") == "1"
 	v := h.view(r, "", "devices", nil)
-	rv := bulkResultView{Kind: kind, Base: v.Base, When: h.d.Clock.Now(), By: h.pr.Text(actor(r)), HideAudit: v.Simple}
+	rv := bulkResultView{Kind: kind, Base: v.Base, When: h.d.Clock.Now(), By: h.pr.Text(actor(r)), HideAudit: v.Simple || !v.IsAdmin}
 	switched := 0
 	for _, row := range sv.Rows {
 		res := bulkResultRow{Name: row.Name, Addr: row.Addr, Href: v.Base + "/devices/" + devStr(row.ID)}

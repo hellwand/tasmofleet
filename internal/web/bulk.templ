@@ -44,9 +44,6 @@ templ bulkScopePage(v bulkScopeView) {
 					<button type="submit" class="bk-x" name="drop" value={ strconv.FormatInt(int64(r.ID), 10) } formaction={ templ.SafeURL(v.Self) } formnovalidate aria-label={ "Remove " + r.Name + " from selection" }>×</button>
 				</div>
 			}
-			if v.SkipN > 0 {
-				<p class="bk-skipnote">{ v.SkipNote() }</p>
-			}
 			if len(v.Left) > 0 {
 				<p class="bk-skipnote">
 					{ "Left out: " + strconv.Itoa(len(v.Left)) + " (not tried by a fleet run) " }
@@ -89,41 +86,84 @@ templ bulkScopePage(v bulkScopeView) {
 						<input name="label" value={ v.Label } maxlength="80" autocomplete="off"/>
 					</label>
 					@bulkCheck("keep", "Keep these backups (never pruned)", "", v.Keep, false)
-				case bulkRestart:
-					if v.Token != "" {
-						<input type="hidden" name="token" value={ v.Token }/>
-					}
-					<div class="bk-warn" role="status"><span class="bk-warn-dot" aria-hidden="true"></span><span>Relays switch off for a few seconds. Connected lights will flicker.</span></div>
-					<label class="bk-field">
-						Restart a few at a time
-						<select name="parallel">
-							for _, n := range bulkParallels3 {
-								<option value={ strconv.Itoa(n) } selected?={ n == v.Parallel }>{ strconv.Itoa(n) }</option>
-							}
-						</select>
-						<span class="bk-help">Lower is gentler on your network</span>
-					</label>
-					@bulkCheck("", "Save settings first", "Always done before a restart", true, true)
 				default:
-					<input type="hidden" name="action" value={ v.Action }/>
-					<input type="hidden" name="confirm" value="1"/>
-					<label class="bk-field">
-						Relays
-						<select name="relay">
-							<option value="all" selected?={ v.Relay == "all" }>All relays</option>
-							<option value="1" selected?={ v.Relay == "1" }>First relay only</option>
-						</select>
-						<span class="bk-help">Devices that are already in that state are left alone.</span>
-					</label>
-					if v.Kind == bulkOn {
-						@bulkCheck("stagger", "Switch on one after the other (1 s apart)", "", v.Stagger, false)
-					}
+					@bulkOptions(v)
 			}
 			<div class="bk-sum">{ v.Summary() }</div>
 			@ui.Button(ui.Btn{Label: v.Verb(), Kind: v.verbKind(), Tall: true, Type: "submit", Disabled: v.Error != ""})
 			@ui.Button(ui.Btn{Label: "Cancel", Href: v.Base + "/devices"})
 		</aside>
 	</form>
+}
+
+// bulkDialog is the bar's question for Restart and Power on / off (#1145): the answer of the same handlers that draw
+// the scope page, as a dialog that dialog.js opens as a modal (data-autoopen). It states who is skipped once, shows
+// the options with their defaults, and its own form posts straight to the run: Restart with the server-held token
+// of this dialog, Power with confirm=1. The ids of every selected device are posted so the result lists the skipped
+// ones too. A dialog that cannot run (nothing online) says why and has no token and a disabled verb.
+templ bulkDialog(v bulkScopeView) {
+	<dialog id="dlg-bulk" class="udlg" data-autoopen aria-labelledby="dlg-bulk-h">
+		<form method="post" action={ templ.SafeURL(v.Run) } class="udlg-in">
+			<input type="hidden" name="csrf" value={ v.CSRF }/>
+			<input type="hidden" name="opts" value="1"/>
+			for _, r := range v.Rows {
+				<input type="hidden" name="id" value={ strconv.FormatInt(int64(r.ID), 10) }/>
+			}
+			<h2 id="dlg-bulk-h">{ v.Title() }</h2>
+			<p class="udlg-body">{ v.Sub() }</p>
+			if v.Error != "" {
+				@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: v.Error, Alert: true})
+			} else {
+				if v.SkipN > 0 {
+					<p class="udlg-body" data-bulk-skip>{ v.SkipNote() }</p>
+				}
+				if v.ACL {
+					@ui.BrokerACLNotice()
+				}
+				@bulkOptions(v)
+			}
+			<div class="udlg-foot">
+				@ui.Button(ui.Btn{Label: "Cancel", Attrs: templ.Attributes{"data-close": true}})
+				@ui.Button(ui.Btn{Label: v.Verb(), Kind: v.verbKind(), Type: "submit", Disabled: v.Error != ""})
+			</div>
+		</form>
+	</dialog>
+}
+
+// bulkOptions are the options of Restart and Power on / off, with their defaults preset. The scope page (the
+// bar without JavaScript) and the bar's dialog (#1145) both draw them, so the words and the defaults of an action
+// stand in one place.
+templ bulkOptions(v bulkScopeView) {
+	if v.Kind == bulkRestart {
+		if v.Token != "" {
+			<input type="hidden" name="token" value={ v.Token }/>
+		}
+		<div class="bk-warn" role="status"><span class="bk-warn-dot" aria-hidden="true"></span><span>Relays switch off for a few seconds. Connected lights will flicker.</span></div>
+		<label class="bk-field">
+			Restart a few at a time
+			<select name="parallel">
+				for _, n := range bulkParallels3 {
+					<option value={ strconv.Itoa(n) } selected?={ n == v.Parallel }>{ strconv.Itoa(n) }</option>
+				}
+			</select>
+			<span class="bk-help">Lower is gentler on your network</span>
+		</label>
+		@bulkCheck("", "Save settings first", "Always done before a restart", true, true)
+	} else {
+		<input type="hidden" name="action" value={ v.Action }/>
+		<input type="hidden" name="confirm" value="1"/>
+		<label class="bk-field">
+			Relays
+			<select name="relay">
+				<option value="all" selected?={ v.Relay == "all" }>All relays</option>
+				<option value="1" selected?={ v.Relay == "1" }>First relay only</option>
+			</select>
+			<span class="bk-help">Devices that are already in that state are left alone.</span>
+		</label>
+		if v.Kind == bulkOn {
+			@bulkCheck("stagger", "Switch on one after the other (1 s apart)", "", v.Stagger, false)
+		}
+	}
 }
 
 // bulkParallels3 are the "Restart a few at a time" choices in the prototype's order (3 first).
@@ -199,7 +239,7 @@ templ bulkResultPage(v bulkResultView) {
 				if !v.HideAudit {
 					@ui.Button(ui.Btn{Label: "Audit log", Href: v.Base + "/audit"})
 				}
-				@ui.Button(ui.Btn{Label: "Back to devices", Kind: "primary", Href: v.Base + "/devices"})
+				@ui.Button(ui.Btn{Label: "Back to devices", Kind: "primary", Href: v.Base + "/devices", Attrs: templ.Attributes{"data-keep-query": true}})
 			</div>
 		</div>
 		if v.Command != "" {

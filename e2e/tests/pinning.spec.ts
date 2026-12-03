@@ -483,9 +483,10 @@ test("phone: the device cards' selection drives the bulk bar and is shared with 
   await cards.nth(0).getByRole("checkbox").check();
   await expect(bar).toBeVisible();
   await expect(bar).toContainText("1 device selected");
-  // the phone bar: count and Clear, then the actions with their short labels, inside the window
+  // the phone bar: count and Clear, then the actions with their short labels, inside the window; the accessible
+  // name stays the long one at every width (#1076)
   await expect(
-    bar.getByRole("button", { name: "Command", exact: true }),
+    bar.getByRole("button", { name: "Send command", exact: true }),
   ).toBeVisible();
   await expect(
     bar.getByRole("button", { name: "Power on", exact: true }),

@@ -77,7 +77,7 @@ for (const width of [375, 1280]) {
 
       // one online and the dead one: the actions work and the note says who is left out
       await deviceBox(page, online).check();
-      await expect(bar.locator("[data-bar-note]")).toHaveText(/1 not online, will be skipped$/);
+      await expect(bar.locator("[data-bar-note]")).toHaveText(/1 not reachable now, will be skipped$/);
       for (const b of await acts.all()) await expect(b).toBeEnabled();
       await expectNoOverflow(page, "bar, one skipped");
       await shot(page, `offline-bar-some-${width}-${scheme}`);
@@ -182,3 +182,30 @@ test("an offline device's Restart is reached by Tab and its reason is on screen 
   expect(await restart.evaluate((el) => getComputedStyle(el).opacity), "the focus ring of a blocked button is not dimmed").toBe("1");
   await shot(page, "offline-restart-375");
 });
+
+// Why (#1145): the scope page said "skipped" three times; the bar's dialog says it once, in the server's words, because
+// only the server knows who is skipped (its health tracker, the HTTP rule). The same sentence stands for Restart and for
+// Power, and the verb counts only the devices that run.
+for (const width of [1280, 375]) {
+  test(`bulk dialog at ${width}px: Restart and Power off name the skipped device once`, async ({ page }) => {
+    await open(page, width);
+    await deviceBox(page, online).check();
+    await deviceBox(page, dead).check();
+    const bar = page.locator("[data-bulkbar]");
+    await expect(async () => {
+      await bar.getByRole("button", { name: "Restart", exact: true }).click();
+      const dlg = page.getByRole("dialog", { name: "Restart devices" });
+      await expect(dlg).toBeVisible();
+      await expect(dlg.locator("[data-bulk-skip]")).toHaveText("1 device is skipped: not reachable now.", { timeout: 2_000 });
+      await expect(dlg.getByRole("button", { name: "Restart 1 device" })).toBeVisible();
+      await expect(dlg.getByText("skipped")).toHaveCount(1);
+    }).toPass({ timeout: 90_000 });
+    await expectNoOverflow(page, "bulk restart dialog");
+    await shot(page, `bulk-restart-dialog-${width}`);
+    await page.keyboard.press("Escape");
+    await bar.getByRole("button", { name: "Power off", exact: true }).click();
+    const dlg = page.getByRole("dialog", { name: "Power off" });
+    await expect(dlg.locator("[data-bulk-skip]")).toHaveText("1 device is skipped: not reachable now.");
+    await expect(dlg.getByRole("button", { name: "Power off 1 device" })).toBeVisible();
+  });
+}

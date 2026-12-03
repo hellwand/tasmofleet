@@ -470,7 +470,7 @@ func TestSimpleHidesLinksToFullPlaces(t *testing.T) {
 	power := setupWith(t, func(d *Deps) { d.DeviceCmd = cmd; simpleSwitch(d, &simple) })
 	power.health[1] = model.Health{DeviceID: 1, State: model.HealthOnline, Power: map[string]string{"POWER1": "OFF"}}
 	powerResult := func() string {
-		_, body := power.do(t, "POST", "/devices/bulk/power", "operator", url.Values{"csrf": {"tok"}, "action": {"ON"}, "id": {"1"}, "confirm": {"1"}, "relay": {"all"}})
+		_, body := power.do(t, "POST", "/devices/bulk/power", "admin", url.Values{"csrf": {"tok"}, "action": {"ON"}, "id": {"1"}, "confirm": {"1"}, "relay": {"all"}})
 		return body
 	}
 	userPages := NewPages()

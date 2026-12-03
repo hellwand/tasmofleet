@@ -95,7 +95,8 @@ func (h *handler) bulkBackup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// bulkRestartPage shows the scope page of a restart. It is the confirmation: it names the
+// bulkRestartPage shows the scope page of a restart, or, for the bar's dialog request (#1145), the dialog with the
+// same token and the same skip rule. It is the confirmation: it names the
 // consequence, and its run button posts a server-held token that carries "Restart 1" and the
 // online devices, so the run restarts exactly what the page showed. Nothing is sent here.
 func (h *handler) bulkRestartPage(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +120,9 @@ func (h *handler) bulkRestartPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if sv.Error == "" {
 		sv.Token = h.cmds.put(h.d.Clock.Now(), h.bindingOf(r), restartCommand, ready)
+	}
+	if h.answerDialog(w, r, sv) {
+		return
 	}
 	h.showBulkScope(w, r, sv)
 }

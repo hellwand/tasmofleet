@@ -136,9 +136,14 @@ test("device list: the bulk bar offers switching, asks first for several devices
   await deviceBox(page, "plug-4m-http").check();
   await expect(bar).toContainText("2 devices selected");
   await bar.getByRole("button", { name: "Power off", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Power off 2 devices" })).toBeVisible(); // the scope page: nothing sent yet
-  await page.getByRole("button", { name: "Power off 2 devices" }).click();
+  // #1145: the bar asks in a dialog on the list itself (nothing sent yet), not on a scope page of its own
+  const dialog = page.getByRole("dialog", { name: "Power off" });
+  await expect(dialog.getByRole("button", { name: "Power off 2 devices" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bulk action", level: 1 })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Power off 2 devices" }).click();
   await expect(page.getByRole("heading", { name: "Power off finished", level: 1 })).toBeVisible();
+  // an operator cannot open the audit log, so the result does not offer it (#1145)
+  await expect(page.getByRole("link", { name: "Audit log" })).toHaveCount(0);
   // #1131: a row says what the relays are now, and carries no Succeeded badge (the tile counts it)
   await expect(page.locator(".bk-rrow").filter({ hasText: "lamp-1m" })).toContainText("Power is off");
   await expect(page.locator(".bk-rrow").filter({ hasText: "plug-4m-http" })).toContainText("Power is off");
@@ -424,4 +429,34 @@ test("backup now, download is admin only", async ({ page, request }) => {
   expect(asAdmin.status()).toBe(200);
   // the file name says which device it is from (#55), not "<stamp>-dmp.dmp"
   expect(asAdmin.headers()["content-disposition"]).toMatch(/^attachment; filename="plug-4m-\d{8}T\d{6}Z(-snapshot|-decoded)?\.(dmp|json)"; filename\*=UTF-8''plug-4m-\d{8}T\d{6}Z(-snapshot|-decoded)?\.(dmp|json)$/);
+});
+
+// Why (#1145): Restart was a scope page plus a second click ("tick, Restart, Restart 3 devices, Back" = 4 pages for
+// one action). The bar asks the server for a dialog on the list and its own button runs the restart: the result is the
+// next page. The server holds the token of that dialog, so the run restarts what the dialog showed. This test runs last
+// in the file: the restarted simulators are offline for a moment.
+test("bulk Restart: three ticked devices open a dialog, and the result follows without a scope page", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await waitAllReachable(page);
+  const bar = page.getByRole("region", { name: "Selected devices" });
+  for (const name of ["lamp-1m", "plug-4m-http", "esp32s3-http"]) await deviceBox(page, name).check();
+  await expect(bar).toContainText("3 devices selected");
+  const restart = bar.getByRole("button", { name: "Restart", exact: true });
+  await restart.click();
+  const dialog = page.getByRole("dialog", { name: "Restart devices" });
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/\/devices$/);
+  await expect(page.getByRole("heading", { name: "Bulk action", level: 1 })).toHaveCount(0);
+  await expect(dialog).toContainText("Relays switch off for a few seconds");
+  await expect(dialog.getByLabel("Restart a few at a time")).toHaveValue("3");
+  await expect(dialog.locator("[data-bulk-skip]")).toHaveCount(0); // everyone answers: nothing to say about skipped devices
+  // Cancel closes it and gives the focus back to the button that asked
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(restart).toBeFocused();
+  // asking again draws a fresh dialog (a new token); its verb runs the restart and the result is the next page
+  await restart.click();
+  await page.getByRole("dialog", { name: "Restart devices" }).getByRole("button", { name: "Restart 3 devices" }).click();
+  await expect(page).toHaveURL(/\/devices\/bulk\/result\/\d+/);
+  await expect(page.getByRole("heading", { name: /^Restart (running|finished)$/, level: 1 })).toBeVisible();
 });

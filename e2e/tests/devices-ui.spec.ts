@@ -600,6 +600,60 @@ test("a list update is applied while rows are selected and keeps the selection",
   await expect(page.locator("[data-bulkbar]").first()).toBeVisible();
 });
 
+// Why (#1076 A1-030): the selected count was text inside the bar, which is hidden at none, so a screen reader was
+// told nothing when the person ticked a box. The count is said politely from a region that stands beside the bar
+// and is always there; it says nothing on load and changes only when the count does.
+test("the selected count is said from a persistent polite region beside the bar", async ({ page }) => {
+  await open(page, 1280);
+  const live = page.locator("[data-bar-live]");
+  await expect(live).toHaveAttribute("aria-live", "polite");
+  await expect(live).toHaveText("");
+  await expect(live.locator("xpath=ancestor::*[@data-bulkbar]")).toHaveCount(0);
+  const boxes = page.locator("table[data-table=devices] tbody tr input[name=id]");
+  await boxes.nth(0).check();
+  await expect(live).toHaveText("1 device selected");
+  await boxes.nth(1).check();
+  await boxes.nth(2).check();
+  await expect(live).toHaveText("3 devices selected");
+  await page.locator("[data-bulkbar]").getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(live).toHaveText("0 devices selected");
+  await expect(page.locator("[data-bulkbar]")).toBeHidden();
+});
+
+// Why (#1145): "Back to devices" on a bulk result put the person on the unfiltered list, so a filtered list had to be
+// rebuilt after every bulk action. The link carries the same marker as the crumb of a device page, and listback.js
+// points it at the list as it was left.
+test("Back to devices on a bulk result returns to the filtered list", async ({ page }) => {
+  await open(page, 1280, "/devices?q=e");
+  const listUrl = page.url();
+  expect(new URL(listUrl).search).toContain("q=e");
+  await page.locator("table[data-table=devices] tbody tr input[name=id]").first().check();
+  await page.locator("[data-bulkbar]").getByRole("button", { name: "Power on", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Power on" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: /^Switch on \d+ devices?$/ }).click();
+  await expect(page.getByRole("heading", { name: "Power on finished", level: 1 })).toBeVisible();
+  await page.getByRole("link", { name: "Back to devices" }).click();
+  await expect(page).toHaveURL(listUrl);
+});
+
+// Why (#1076 A1-030): the bulk bar showed "Update firmware" and "Send command" on a desktop and "Update" and
+// "Command" on a phone, so the same action had two names in one app and in its docs. The visible word may shorten;
+// the accessible name is one, at both widths. (The device list's a11y-names spec has no firmware source, so no
+// Update button: this spec's fleet has both.)
+for (const width of [1280, 375]) {
+  test(`bulk bar at ${width}px: Update firmware and Send command keep one accessible name`, async ({ page }) => {
+    await open(page, width);
+    const boxes = page.getByRole("checkbox", { name: /^Select / });
+    await boxes.first().check();
+    const bar = page.getByRole("region", { name: "Selected devices" });
+    await expect(bar).toBeVisible();
+    await expect(bar.getByRole("button", { name: "Update firmware", exact: true })).toHaveCount(1);
+    await expect(bar.getByRole("button", { name: "Send command", exact: true })).toHaveCount(1);
+    await expect(bar.getByRole("button", { name: /^(Update|Command)$/ })).toHaveCount(0);
+  });
+}
+
 // A row menu that is open must not be closed by a reload; the held update runs when it closes.
 test("a list update held back by an open row menu is applied when it closes", async ({
   page,

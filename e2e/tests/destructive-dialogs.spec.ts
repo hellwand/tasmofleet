@@ -62,6 +62,50 @@ test("restart: the dialog is danger-solid and opens on Cancel", async ({ page })
   await expect(dlg.getByRole("button", { name: "Restart device", exact: true })).toBeVisible();
 });
 
+// Why (#1145): the bulk bar's Restart and Power off are dialogs now, built by the server and swapped in. They interrupt
+// every selected device, so they open on Cancel with a danger-solid verb like every other destructive dialog, and
+// Power on (which does not interrupt anything) keeps the primary verb.
+test("bulk bar: Restart and Power off are danger-solid and open on Cancel", async ({ page }) => {
+  await page.goto(app.url + "/devices");
+  await expect(page.getByRole("row").filter({ hasText: "lamp-1m" }).getByText("Online", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("checkbox", { name: "Select lamp-1m", exact: true }).check();
+  const bar = page.getByRole("region", { name: "Selected devices" });
+  for (const [button, heading] of [["Restart", "Restart devices"], ["Power off", "Power off"]]) {
+    await bar.getByRole("button", { name: button, exact: true }).click();
+    const dlg = await expectDangerDialog(page);
+    await expect(dlg.getByRole("heading", { name: heading })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(bar.getByRole("button", { name: button, exact: true })).toBeFocused();
+  }
+  await bar.getByRole("button", { name: "Power on", exact: true }).click();
+  await expect(page.locator("dialog[open] button[type=submit]")).toHaveClass(/btn-primary/);
+});
+
+// Why (#1145): a server-sent dialog opens once. The device list swaps cells many times a second (live.js), and the
+// opener of the swapped-in bulk dialog looks at the page after every swap; a dialog the person cancelled must stay
+// closed through those swaps, or a Restart they declined comes back as a modal over whatever they are doing.
+test("bulk bar: a cancelled Restart dialog does not open again by itself after the next swap", async ({ page }) => {
+  await page.goto(app.url + "/devices");
+  await expect(page.getByRole("row").filter({ hasText: "lamp-1m" }).getByText("Online", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("checkbox", { name: "Select lamp-1m", exact: true }).check();
+  const bar = page.getByRole("region", { name: "Selected devices" });
+  await bar.getByRole("button", { name: "Restart", exact: true }).click();
+  await expectDangerDialog(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __swapsAfterCancel: number };
+    w.__swapsAfterCancel = 0;
+    document.addEventListener("htmx:afterSwap", () => {
+      w.__swapsAfterCancel++;
+    });
+  });
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // at least one swap has happened after the cancel (an SSE cell swap of the list)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __swapsAfterCancel: number }).__swapsAfterCancel), { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+});
+
 // Why (#1123): Delete is a dialog now, and it removes a device (and with the box its backups): Enter or Space on a
 // dialog that has just opened must not run it, in the device's own dialog and in the list's shared one.
 test("delete: the dialogs are danger-solid and open on Cancel", async ({ page }) => {

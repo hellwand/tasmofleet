@@ -99,12 +99,15 @@ func (v bulkScopeView) Summary() string {
 	return fmt.Sprintf("%s run · %d skipped", plural(v.RunN, "device"), v.SkipN)
 }
 
-// SkipNote closes the device list when some devices are not online.
+// SkipNote is the one sentence that says who is left out when some devices are not reachable: the bulk dialog
+// shows it (the scope page has the "Will be skipped" badge of each row and the summary line instead, #1145).
+// "Not reachable now" covers the devices that are offline or unknown and the ones whose HTTP API is off with no
+// other way to them, which bulkScope counts the same.
 func (v bulkScopeView) SkipNote() string {
 	if v.SkipN == 1 {
-		return "1 device is offline or unknown and will be skipped."
+		return "1 device is skipped: not reachable now."
 	}
-	return fmt.Sprintf("%d devices are offline or unknown and will be skipped.", v.SkipN)
+	return fmt.Sprintf("%d devices are skipped: not reachable now.", v.SkipN)
 }
 
 // scopeKey is the sort key of a device name on a scope page (#1188): lower case, with the umlauts and the
@@ -242,6 +245,20 @@ func firstVisit(r *http.Request) bool { return r.PostFormValue("opts") == "" }
 // dropping reports whether the post is a "×" on a row, which only redraws the scope page.
 func dropping(r *http.Request) bool { return r.PostFormValue("drop") != "" }
 
+// dialogAsked reports whether the post is the bulk bar asking for its dialog (#1145). Such a post only draws a
+// question: it never switches or runs anything, whatever else it carries (a stale or forged confirm=1 included).
+func dialogAsked(r *http.Request) bool { return r.PostFormValue("dialog") == "1" }
+
+// answerDialog draws the bulk dialog when the bar's htmx request asked for it and reports whether it did. A post
+// that carries the flag without htmx (a replayed form) gets the scope page, which is a question as well.
+func (h *handler) answerDialog(w http.ResponseWriter, r *http.Request, sv bulkScopeView) bool {
+	if !dialogAsked(r) || r.Header.Get("HX-Request") == "" {
+		return false
+	}
+	h.component(w, r, http.StatusOK, bulkDialog(sv))
+	return true
+}
+
 // showBulkScope renders the scope page; a page that cannot run answers 422.
 func (h *handler) showBulkScope(w http.ResponseWriter, r *http.Request, sv bulkScopeView) {
 	status := http.StatusOK
@@ -335,7 +352,7 @@ type bulkResultView struct {
 	Cancelled           int // counted in Failed too (the tile), named apart in the header
 	Rows                []bulkResultRow
 	CanRetry            bool
-	HideAudit           bool   // Simple mode (#1051) leaves out the Audit log button
+	HideAudit           bool   // Simple mode (#1051) and a role that cannot open /audit leave out the Audit log button
 	Filter              string // the group the list shows ("" all of them)
 	TilePath            string // the page's own path for the tile links; "" (power: a POST) makes plain tiles
 	TileQuery           url.Values

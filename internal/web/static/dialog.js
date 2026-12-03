@@ -112,6 +112,63 @@
       t.close();
     } // click on the backdrop
   });
+  // The bulk bar's dialog (#1145). Restart and Power on / off of the bar post to the server with hx-post and
+  // hx-target="#dlg-bulk"; the answer is the dialog itself, built by the server (it alone knows who is skipped and
+  // holds the restart's token), and replaces the placeholder. A swapped-in dialog[data-autoopen] opens as a modal
+  // here, and closing it returns the focus to the button that asked (the swap leaves the browser no opener to
+  // restore). An answer that is not a 2xx (a refused post, a lost session, a server error) is not drawn into the
+  // dialog: the button is pressed the way it works without this script, so the person sees that page.
+  var bulkOpener = null;
+  function pressNatively(btn) {
+    if (btn && btn.form && typeof btn.form.requestSubmit === "function") {
+      btn.form.requestSubmit(btn); // the button's own formaction, name and value; it does not click again
+    }
+  }
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    var el = e.detail && e.detail.elt;
+    if (el && el.getAttribute && el.getAttribute("hx-target") === "#dlg-bulk") {
+      bulkOpener = el;
+    }
+  });
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    var d = e.detail;
+    if (!d || !d.target || d.target.id !== "dlg-bulk" || !d.xhr) {
+      return;
+    }
+    if (d.xhr.status < 200 || d.xhr.status > 299) {
+      d.shouldSwap = false;
+      pressNatively(d.requestConfig && d.requestConfig.elt);
+    }
+  });
+  document.addEventListener("htmx:sendError", function (e) {
+    var d = e.detail;
+    if (d && d.target && d.target.id === "dlg-bulk") {
+      pressNatively(d.requestConfig && d.requestConfig.elt);
+    }
+  });
+  // A server-sent dialog opens once: data-autoopen is removed as it opens, so a dialog the person closed
+  // (Cancel, Escape) stays closed through the swaps that follow (the device list swaps cells many times a second).
+  document.addEventListener("htmx:afterSwap", function () {
+    document
+      .querySelectorAll("dialog[data-autoopen]:not([open])")
+      .forEach(function (d) {
+        if (typeof d.showModal !== "function") {
+          return;
+        }
+        d.removeAttribute("data-autoopen");
+        d.showModal();
+        focusCancel(d);
+        d.addEventListener(
+          "close",
+          function () {
+            if (bulkOpener && bulkOpener.isConnected) {
+              bulkOpener.focus();
+            }
+          },
+          { once: true },
+        );
+      });
+  });
   // A dialog the server sends open (data-autoopen: the answer to a refused action, such as
   // "Confirm it's you") becomes a modal: focus inside, the page behind it inert. Without this
   // file it stays open in the page.
@@ -119,6 +176,7 @@
     .querySelectorAll("dialog[data-autoopen][open]")
     .forEach(function (d) {
       if (typeof d.showModal === "function") {
+        d.removeAttribute("data-autoopen"); // opened once: a closed step-up dialog is not reopened by a later swap
         d.close();
         d.showModal();
         focusCancel(d);

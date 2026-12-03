@@ -62,8 +62,12 @@ func TestBulkScopeListsTheSelectionAndWhoIsSkipped(t *testing.T) {
 	for _, kind := range []string{"backup", "restart"} {
 		resp, body := e.do(t, "POST", "/devices/bulk/"+kind, "admin", bulkForm("id", "2", "id", "1"))
 		if resp.StatusCode != 200 || !strings.Contains(body, "Devices (2)") || !strings.Contains(body, "Will be skipped") ||
-			!strings.Contains(body, "1 device run · 1 skipped") || !strings.Contains(body, "1 device is offline or unknown and will be skipped.") {
+			!strings.Contains(body, "1 device run · 1 skipped") {
 			t.Fatalf("%s: %d %s", kind, resp.StatusCode, body)
+		}
+		// #1145 A1-038: the badge and the summary line say it; a third sentence under the list did not
+		if strings.Contains(body, "bk-skipnote") || strings.Contains(body, "offline or unknown") || strings.Contains(body, "not reachable now") {
+			t.Errorf("%s: the footer note is gone: %s", kind, body)
 		}
 		if strings.Index(body, ">attic<") > strings.Index(body, ">kitchen<") {
 			t.Errorf("%s: the devices are listed by name", kind)
