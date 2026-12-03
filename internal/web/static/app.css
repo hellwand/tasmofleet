@@ -8558,8 +8558,101 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.devhd ~ .banner {
+.devhd-stick ~ .banner {
   margin: 0 0 var(--sp-12);
+}
+/* ---- the sticky device head (#1305) ----
+   The header block and the tabs share .devhd-stick. A sentinel before it (.devhd-sentinel, shifted up by the top bar's
+   height, so it leaves the window exactly when the head would touch the bar) is watched by tabs.js, which sets
+   data-stuck on the wrapper and --stick-lost on it. Only then the head sticks under the top bar and shrinks to ONE line:
+   name, status, tabs and the actions (below 45rem name, status and tabs). It is the same elements restyled, never a second
+   copy. The address line, the notes and the update button stay at the top. Without JavaScript nothing sticks and the
+   header is as before. --stick-h sizes the line and is what scroll-padding keeps focus clear of: one token, so a taller
+   button or a larger zoom cannot let a focused control slip under the head (WCAG 2.4.11). */
+:root {
+  --stick-h: calc(var(--ctl) + var(--sp-8) + var(--hair-w));
+}
+.devhd-sentinel {
+  position: relative;
+  top: calc(-1 * var(--header-h));
+  height: var(--hair-w);
+  margin-bottom: calc(-1 * var(--hair-w));
+  pointer-events: none;
+}
+/* The line is shorter than the header was: tabs.js measures what it lost (--stick-lost) and the wrapper gives it back as
+   a bottom margin, so the content below does not move when the head shrinks (a move would let scroll anchoring pull the
+   sentinel back into view and unstick it again). The 16 px is the tabs' own margin, which collapsed through the wrapper. */
+.devhd-stick {
+  --stick-lost: 0px; /* tabs.js sets the measured value on a stuck head */
+}
+.devhd-stick[data-stuck] {
+  position: sticky;
+  top: var(--header-h);
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-14);
+  box-sizing: border-box;
+  block-size: var(--stick-h);
+  margin: 0 calc(-1 * var(--page-pad)) calc(var(--sp-16) + var(--stick-lost));
+  padding: 0 var(--page-pad);
+  background: var(--color-bg);
+  border-bottom: var(--hair-w) solid var(--color-border);
+}
+.devhd-stick[data-stuck] .devhd,
+.devhd-stick[data-stuck] .devhd-t {
+  display: contents;
+}
+.devhd-stick[data-stuck] .devhd-meta,
+.devhd-stick[data-stuck] .devhd-why,
+.devhd-stick[data-stuck] .devhd-moved,
+.devhd-stick[data-stuck] .devhd-acl {
+  display: none;
+}
+.devhd-stick[data-stuck] .devhd-name {
+  order: 0;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 40%;
+  gap: var(--sp-8);
+}
+.devhd-stick[data-stuck] .devhd-name h1 {
+  font: 600 var(--fs-word) / 1.25 var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.devhd-stick[data-stuck] .devhd-name > .bdg {
+  flex: none;
+}
+.devhd-stick[data-stuck] .utabs {
+  order: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  border-bottom: 0;
+}
+.devhd-stick[data-stuck] .utab {
+  height: var(--ctl);
+}
+.devhd-stick[data-stuck] .devhd-acts {
+  order: 2;
+  flex: none;
+  flex-wrap: nowrap;
+}
+@media (max-width: 44.99rem) {
+  .devhd-stick[data-stuck] .devhd-acts {
+    display: none;
+  }
+  /* the actions are gone, so the name and its badge get most of the line: the name is what answers "which device" */
+  .devhd-stick[data-stuck] .devhd-name {
+    max-width: 60%;
+  }
+}
+/* a focused control scrolls clear of the compact line too, not only of the top bar */
+:root:has(.devhd-stick[data-stuck]) {
+  scroll-padding-block-start: calc(var(--header-h) + var(--stick-h));
 }
 /* the broker ACL notice by the Back up button (#853): its own full row under the name and the buttons */
 .devhd-acl {
@@ -8659,6 +8752,44 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   background: var(--color-surface);
   border: var(--hair-w) solid var(--color-border);
   border-radius: var(--r-card);
+}
+/* the overview's tiles are one compact row (#1305): less padding, a value no larger than a word, and from 45rem the label
+   and the value share one line with the hint under them, so the relay box and the stability card start in the first screen
+   of a laptop. A phone keeps label, value and hint stacked in its two columns. Scoped to the live region: the policy page and
+   the style guide keep the full tile. Colour on a tile is only for a value that needs attention (deviceoverview.go). */
+.devlive .itile {
+  gap: var(--sp-2);
+  padding: var(--sp-8) var(--sp-12);
+}
+.devlive .itile-l,
+.devlive .itile-s {
+  line-height: 1.25;
+}
+.devlive .itile-v {
+  font-size: var(--fs-word);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.devlive .itile-act {
+  margin-top: var(--sp-2);
+}
+@media (min-width: 45rem) {
+  .devlive .itile {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    align-content: flex-start;
+    column-gap: var(--sp-8);
+  }
+  .devlive .itile-v {
+    margin-left: auto;
+    text-align: right;
+  }
+  .devlive .itile-bar,
+  .devlive .itile-s,
+  .devlive .itile > form {
+    flex: 1 1 100%;
+  }
 }
 .itile-l {
   display: flex;

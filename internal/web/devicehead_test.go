@@ -202,3 +202,61 @@ func TestTheHeaderSaysNothingWhereTheAddressesCannotBeCompared(t *testing.T) {
 		})
 	}
 }
+
+// Why (#1305): the header scrolled away with the name, the status, the actions and the tabs, so on a long tab the person
+// no longer saw which device and which tab they were on. Once scrolled, the header shrinks to ONE line with the name,
+// the status and the tabs (and the actions on a wide screen). That line is the same elements, restyled by CSS and a
+// sentinel (tabs.js), never a second copy: a copy would duplicate every control and id (two Restart buttons, two
+// dialogs' openers) and could drift from the real ones. So the name, status and tabs share one wrapper that can stick,
+// every action and tab occurs exactly once, and the live refresh keeps swapping only #devhd by its id.
+func TestDeviceHeadStickyLineHoldsNameBadgeAndTabsWithEachActionOnce(t *testing.T) {
+	e, _, _ := subPageEnv(t)
+	for _, path := range []string{"/devices/1", "/devices/1/settings", "/devices/1/console", "/devices/1/backups"} {
+		_, body := e.do(t, "GET", path, "admin", nil)
+		sent := `<div class="devhd-sentinel" data-stick-sentinel aria-hidden="true"></div><div class="devhd-stick" data-stick>`
+		i := strings.Index(body, sent)
+		if i < 0 {
+			t.Fatalf("%s: no sentinel followed by the sticky wrapper", path)
+		}
+		wrap := body[i+len(sent):]
+		j := strings.Index(wrap, `id="devhd-slot"`)
+		if j < 0 {
+			t.Fatalf("%s: no offline slot after the header", path)
+		}
+		wrap = wrap[:j]
+		for _, want := range []string{`<h1>kitchen</h1><span class="bdg dv-st`, `<nav class="utabs" aria-label="Device pages">`, `class="devhd-acts"`} {
+			if !strings.Contains(wrap, want) {
+				t.Errorf("%s: the sticky wrapper lacks %q", path, want)
+			}
+		}
+		if strings.Index(wrap, `id="devhd"`) > strings.Index(wrap, `<nav class="utabs"`) {
+			t.Errorf("%s: the tabs must follow the header block inside the wrapper", path)
+		}
+		for _, once := range []string{`<h1>`, `<nav class="utabs"`, `id="devhd"`} {
+			if n := strings.Count(body, once); n != 1 {
+				t.Errorf("%s: %q occurs %d times, want exactly once (the compact line is the same elements)", path, once, n)
+			}
+		}
+		// the buttons of the wide set (the phone's "More" menu is the one existing second set, #1079)
+		for _, once := range []string{`>Restart</a>`, `>Back up</button>`, `>Edit</a>`, `>Delete</a>`} {
+			if n := strings.Count(wrap, once); n != 1 {
+				t.Errorf("%s: the header holds %q %d times, want exactly once (the compact line is the same elements)", path, once, n)
+			}
+		}
+		for _, tab := range []string{"Overview", "Settings", "Console", "Backups"} {
+			if n := strings.Count(wrap, ">"+tab+"</a>"); n != 1 {
+				t.Errorf("%s: tab %q occurs %d times in the header, want once", path, tab, n)
+			}
+		}
+	}
+	// the live refresh swaps #devhd by its id and nothing around it: no second wrapper, no second set of tabs
+	_, live := e.do(t, "GET", "/devices/1/live", "admin", nil, "HX-Request", "true")
+	if !strings.Contains(live, `id="devhd" hx-swap-oob="true"`) {
+		t.Errorf("the live refresh no longer swaps #devhd:\n%.400s", live)
+	}
+	for _, not := range []string{"devhd-stick", "data-stick", `class="utabs"`} {
+		if strings.Contains(live, not) {
+			t.Errorf("the live refresh carries %q: it would replace the wrapper the sticky state sits on", not)
+		}
+	}
+}

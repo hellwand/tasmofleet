@@ -40,13 +40,13 @@ type overviewIn struct {
 	OtherBroker bool
 }
 
-// wifi signal bar: -92 dBm is empty, -40 dBm full (the prototype's scale). Green above -60 dBm,
-// amber down to -75 dBm, red below.
+// wifi signal bar: -92 dBm is empty, -40 dBm full (the prototype's scale). Plain (neutral grey) above -60 dBm: colour
+// is for a value that needs attention (#1305), so amber down to -75 dBm, red below.
 func signalBar(dbm int) (pct int, tone ui.Tone) {
 	pct = min(100, max(6, (dbm+92)*19/10))
 	switch {
 	case dbm > -60:
-		tone = ui.ToneOK
+		tone = ui.ToneNeutral
 	case dbm >= -75:
 		tone = ui.ToneWarn
 	default:
@@ -237,7 +237,7 @@ func reachOf(d model.Device, hl model.Health, hs transport.HTTPState, now time.T
 	return r
 }
 
-// reachTile is Reachability: "MQTT · HTTP", "HTTP" with "MQTT not configured" for a device we do
+// reachTile is Reachability (a working channel carries no colour, #1305): "MQTT · HTTP", "HTTP" with "MQTT not configured" for a device we do
 // not watch over MQTT, "Offline" when it does not answer. other: the device reports to another
 // broker, which the tile says instead of "not configured" (#580). A device that answers but has its
 // HTTP API off is not offline (#447): with live MQTT the tile says what works, without it, that no
@@ -280,9 +280,9 @@ func reachTile(d model.Device, hl model.Health, hs transport.HTTPState, now time
 	case other:
 		tl.Value, tl.Tone, tl.Sub = "No live link", ui.ToneWarn, "HTTP "+r.HTTPWord+" · MQTT on another broker"
 	case r.MQTTOK && r.HTTPOK:
-		tl.Value, tl.Tone, tl.Sub = "MQTT · HTTP", ui.ToneOK, "Connected · Reachable"
+		tl.Value, tl.Sub = "MQTT · HTTP", "Connected · Reachable"
 	case r.MQTTOK:
-		tl.Value, tl.Tone, tl.Sub = "MQTT", ui.ToneOK, "Connected · HTTP "+r.HTTPWord
+		tl.Value, tl.Sub = "MQTT", "Connected · HTTP "+r.HTTPWord
 		if r.HTTPBad {
 			tl.Tone = ui.ToneWarn
 		}
@@ -291,14 +291,14 @@ func reachTile(d model.Device, hl model.Health, hs transport.HTTPState, now time
 	case r.MQTTOn:
 		tl.Value, tl.Tone, tl.Sub = "No live link", ui.ToneWarn, "HTTP "+r.HTTPWord+" · MQTT not connected"
 	case r.HTTPOK:
-		tl.Value, tl.Tone, tl.Sub = "HTTP", ui.ToneOK, "Reachable · MQTT not configured"
+		tl.Value, tl.Sub = "HTTP", "Reachable · MQTT not configured"
 	default:
 		tl.Value, tl.Tone, tl.Sub = "No live link", ui.ToneWarn, "HTTP "+r.HTTPWord+" · MQTT not configured"
 	}
 	return tl
 }
 
-// policyTile is "n / m" rules matched: green when all match, amber naming the first failing
+// policyTile is "n / m" rules matched: plain when all match (colour is for what needs attention, #1305), amber naming the first failing
 // setting. Nothing without a policy (or a fleet without rules); a device that no rule applies to
 // says so instead of showing a count. A rule whose value was not read has not matched: it is left out of n, and a device
 // none of whose rules was read says "Not read" instead of a count that reads as "all compliant" (#1082).
@@ -309,7 +309,7 @@ func policyTile(c *policyCard, off bool) *tile {
 	if c.Rules == 0 {
 		return &tile{Key: "policy", Label: "Policy", Value: "None", Word: true, Tone: ui.ToneNeutral, Sub: "No rules apply to this device"}
 	}
-	tl := tile{Key: "policy", Label: "Policy", Value: fmt.Sprintf("%d / %d", max(c.Rules-len(c.Deviations)-c.Unknown, 0), c.Rules), Tone: ui.ToneOK}
+	tl := tile{Key: "policy", Label: "Policy", Value: fmt.Sprintf("%d / %d", max(c.Rules-len(c.Deviations)-c.Unknown, 0), c.Rules)}
 	if c.Unknown >= c.Rules {
 		tl.Value, tl.Word = "Not read", true
 	}

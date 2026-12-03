@@ -11,6 +11,9 @@
 //  3. Keep a chip or tab that takes the keyboard focus whole inside the strip and clear of the fade
 //     (WCAG 2.4.11, #1274): the browser scrolls a focused element into view only when none of it shows.
 // Without JavaScript there is no fade; the strip still scrolls.
+//
+// The same file also drives the sticky page heads (#1305, #1243, the last block below): a head with a sentinel before it
+// sticks and shrinks to one line once the page is scrolled past the sentinel.
 (function () {
   "use strict";
   var STRIPS = "nav.utabs, .dv-chips";
@@ -47,8 +50,21 @@
     flag(strip, "data-more-end", more && strip.scrollLeft < max - 1);
   }
 
+  // The strip's own width changes without the window changing: the sticky device head (the last block) shrinks to one
+  // line and the tabs get what the name and the buttons leave. A ResizeObserver per strip keeps the current tab in
+  // sight and the fade flags true then, and on any other change of the strip's width (not a scroll listener).
+  var sizes =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(function (entries) {
+          entries.forEach(function (e) {
+            reveal(e.target);
+          });
+        })
+      : null;
+
   function reveal(root) {
     strips(root).forEach(function (strip) {
+      if (sizes) sizes.observe(strip); // observing a strip again is a no-op
       var cur = strip.querySelector(CURRENT);
       if (cur && scrolls(strip)) {
         var s = strip.getBoundingClientRect();
@@ -138,4 +154,92 @@
     },
     true,
   );
+})();
+
+// Sticky page heads (#1305, #1243). The markup is a sentinel (data-stick-sentinel) followed by the head (data-stick). The
+// sentinel is a 1 px element that app.css shifts up by the top bar's height, so it leaves the window at the moment the
+// head would touch the bar: the script holds no pixel value. Then it sets data-stuck on the head and --stick-lost, the
+// height the head lost by shrinking, which app.css gives back as a bottom margin so the content below does not move
+// (a move would let scroll anchoring pull the sentinel back into view, and the head would unstick and stick again).
+// IntersectionObserver only: no scroll listener, no timer. State: data-stuck and --stick-lost exist exactly while the
+// sentinel is above the window; both are derived from the geometry again on every load, swap and resize, never stored.
+// Without IntersectionObserver the head stays in the flow as before.
+(function () {
+  "use strict";
+  if (!("IntersectionObserver" in window)) return;
+  var SENTINEL = "[data-stick-sentinel]";
+
+  function headOf(sentinel) {
+    var h = sentinel.nextElementSibling;
+    return h && h.hasAttribute("data-stick") ? h : null;
+  }
+
+  // fit sets the stuck state and measures what the shrunken head lost. The measure is synchronous (no paint between the
+  // two layouts), with scroll anchoring off so the layout in between cannot move the scroll position.
+  function fit(head) {
+    var root = document.documentElement;
+    var before = root.style.overflowAnchor;
+    root.style.overflowAnchor = "none";
+    head.removeAttribute("data-stuck");
+    head.style.removeProperty("--stick-lost");
+    // getBoundingClientRect, not offsetHeight: the height is fractional on a zoomed or high-density screen and a rounded
+    // value would leave the content a fraction of a pixel off
+    var full = head.getBoundingClientRect().height;
+    head.setAttribute("data-stuck", "");
+    head.style.setProperty(
+      "--stick-lost",
+      Math.max(0, full - head.getBoundingClientRect().height) + "px",
+    );
+    root.style.overflowAnchor = before;
+  }
+
+  function release(head) {
+    head.removeAttribute("data-stuck");
+    head.style.removeProperty("--stick-lost");
+  }
+
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      var head = headOf(e.target);
+      if (!head) return;
+      // above the window, not below it: a sentinel below (a short page) means the head is where it was
+      if (!e.isIntersecting && e.boundingClientRect.top < 0) fit(head);
+      else release(head);
+    });
+  });
+
+  // A boosted navigation or a history restore swaps the page: the old sentinels are gone, the new ones are not watched.
+  // Watching again from the document ends every state that belonged to a node that left.
+  function watch() {
+    io.disconnect();
+    document.querySelectorAll(SENTINEL).forEach(function (s) {
+      io.observe(s);
+    });
+  }
+
+  // a stuck head is measured again when its content or the window changes
+  var queued = false;
+  function refit() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(function () {
+      queued = false;
+      document.querySelectorAll("[data-stick][data-stuck]").forEach(fit);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watch);
+  } else {
+    watch();
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+  window.addEventListener("resize", refit);
+  document.body.addEventListener("htmx:load", function (e) {
+    var t = e.target;
+    if (!(t instanceof Element)) return;
+    if (t.matches(SENTINEL) || t.querySelector(SENTINEL)) watch();
+    // the live refresh swaps #devhd inside the head: its notes may have changed the height
+    if (t.closest("[data-stick][data-stuck]")) refit();
+  });
 })();

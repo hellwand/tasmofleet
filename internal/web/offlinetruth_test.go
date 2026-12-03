@@ -351,7 +351,7 @@ func TestPolicyTileDoesNotCountUnreadRulesAsMatched(t *testing.T) {
 		value string
 		tone  string
 	}{
-		{"all read and matching", policyCard{Rules: 3}, "3 / 3", "ok"},
+		{"all read and matching", policyCard{Rules: 3}, "3 / 3", ""}, // plain: colour is for what needs attention (#1305)
 		{"nothing read", policyCard{Rules: 2, Unknown: 2}, "Not read", "neutral"},
 		{"one of three unread", policyCard{Rules: 3, Unknown: 1}, "2 / 3", "neutral"},
 		{"one deviation, one unread", policyCard{Rules: 3, Unknown: 1, Deviations: []deviation{{Rule: "r", Have: "a", Want: "b"}}}, "1 / 3", "warn"},

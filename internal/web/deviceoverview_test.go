@@ -89,13 +89,13 @@ func TestPowerTilesSumTheChannels(t *testing.T) {
 	}
 }
 
-// Why: the signal bar answers "can I trust this link": green above -60 dBm, amber down to
-// -75, red below (the weak Wi-Fi of mockup 4 and 8).
+// Why: the signal bar answers "can I trust this link": plain above -60 dBm (colour is for what needs attention, #1305),
+// amber down to -75, red below (the weak Wi-Fi of mockup 4 and 8).
 func TestWifiTileBarToneFollowsTheSignal(t *testing.T) {
 	for _, tc := range []struct {
 		dbm  int
 		tone ui.Tone
-	}{{-48, ui.ToneOK}, {-59, ui.ToneOK}, {-60, ui.ToneWarn}, {-71, ui.ToneWarn}, {-75, ui.ToneWarn}, {-76, ui.ToneDanger}, {-90, ui.ToneDanger}} {
+	}{{-48, ui.ToneNeutral}, {-59, ui.ToneNeutral}, {-60, ui.ToneWarn}, {-71, ui.ToneWarn}, {-75, ui.ToneWarn}, {-76, ui.ToneDanger}, {-90, ui.ToneDanger}} {
 		in := overviewIn{Health: model.Health{RSSI: 52}, Tele: health.Telemetry{SignalDBm: tc.dbm, HasSignal: true}, Facts: snapFacts{SSID: "IoT", Channel: 11}}
 		tl := linkTile(in)
 		if tl.BarTone != tc.tone || tl.Bar == 0 {
@@ -125,8 +125,8 @@ func TestReachTileSaysWhichChannelsAnswer(t *testing.T) {
 		value, sub string
 		tone       ui.Tone
 	}{
-		{"both", ours, onlineHealth(nil), httpFresh, "MQTT · HTTP", "Connected · Reachable", ui.ToneOK},
-		{"HTTP only", model.Device{}, model.Health{State: model.HealthOnline, LastSeen: now0, SeenHTTP: now0}, httpFresh, "HTTP", "Reachable · MQTT not configured", ui.ToneOK},
+		{"both", ours, onlineHealth(nil), httpFresh, "MQTT · HTTP", "Connected · Reachable", ""},
+		{"HTTP only", model.Device{}, model.Health{State: model.HealthOnline, LastSeen: now0, SeenHTTP: now0}, httpFresh, "HTTP", "Reachable · MQTT not configured", ""},
 		{"on our broker but silent", ours, model.Health{State: model.HealthOnline, LastSeen: now0, SeenHTTP: now0}, httpFresh, "HTTP", "Reachable · MQTT not connected", ui.ToneWarn},
 		{"offline", ours, model.Health{State: model.HealthOffline, LastSeen: now0, LWT: "Offline"}, transport.HTTPState{}, "Offline", "MQTT LWT offline · HTTP no answer", ui.ToneNeutral},
 		{"never answered", model.Device{}, model.Health{State: model.HealthUnknown}, transport.HTTPState{}, "Unknown", "The device has not answered yet", ui.ToneNeutral},
@@ -169,10 +169,10 @@ func TestReachTileNamesTheOtherBroker(t *testing.T) {
 	}
 }
 
-// Why: Policy is "n / m": green when everything matches, amber naming the first failing
+// Why: Policy is "n / m": plain when everything matches (#1305), amber naming the first failing
 // setting (not just a count), and only an admin gets "Make compliant…".
 func TestPolicyTileNamesTheFirstFailingSetting(t *testing.T) {
-	if tl := policyTile(&policyCard{Rules: 7}, false); tl.Value != "7 / 7" || tl.Tone != ui.ToneOK || tl.Sub != "Matches all rules" || tl.Fix {
+	if tl := policyTile(&policyCard{Rules: 7}, false); tl.Value != "7 / 7" || tl.Tone != "" || tl.Sub != "Matches all rules" || tl.Fix {
 		t.Fatalf("compliant: %+v", tl)
 	}
 	bad := &policyCard{Rules: 7, CanFix: true, Deviations: []deviation{{Rule: "Telemetry", Have: "TelePeriod 60", Want: "300"}, {Rule: "x", Have: "SetOption0 1", Want: "0"}}}
@@ -1040,5 +1040,39 @@ func TestTheIdentityCardShowsTheTasmoFleetID(t *testing.T) {
 	_, swapped := e.do(t, "POST", "/devices/45/probe", "admin", url.Values{"csrf": {"tok"}}, "HX-Request", "true")
 	if !idRow.MatchString(swapped) {
 		t.Errorf("the card Refresh identity swaps in lacks the TasmoFleet ID row:\n%s", swapped)
+	}
+}
+
+// Why (#1305): the tiles are a compact row and colour is for a value that needs attention. A healthy device used to
+// paint three of its tiles green (Wi-Fi bar, Reachability, Policy), so a green tile read like a warning-level one and
+// the eye had nowhere to go when something was really wrong. Healthy values carry no tone and the bar only a neutral
+// grey; a weak signal, a missing channel and a deviating rule keep their warn or danger colour.
+func TestHealthyTilesCarryNoColourAndTroubleKeepsIt(t *testing.T) {
+	ours := model.Device{MQTT: model.MQTTOurs}
+	good := overviewIn{Dev: ours, Health: onlineHealth(nil), HTTP: httpFresh, Now: now0,
+		Tele:   health.Telemetry{SignalDBm: -48, HasSignal: true},
+		Policy: &policyCard{Rules: 3}}
+	for _, tl := range tilesOf(good) {
+		if tl.Tone == ui.ToneOK || tl.BarTone == ui.ToneOK || tl.Tone == ui.ToneWarn || tl.Tone == ui.ToneDanger || tl.BarTone == ui.ToneWarn || tl.BarTone == ui.ToneDanger {
+			t.Errorf("healthy tile %q carries colour: tone %q bar %q", tl.Key, tl.Tone, tl.BarTone)
+		}
+	}
+	weak := good
+	weak.Tele = health.Telemetry{SignalDBm: -80, HasSignal: true}
+	weak.Policy = &policyCard{Rules: 3, Deviations: []deviation{{Rule: "Telemetry", Have: "TelePeriod 60", Want: "300"}}}
+	weak.HTTP = transport.HTTPState{}
+	want := map[string]ui.Tone{"wifi": ui.ToneDanger, "policy": ui.ToneWarn}
+	got := map[string]ui.Tone{}
+	for _, tl := range tilesOf(weak) {
+		if tl.Key == "wifi" {
+			got[tl.Key] = tl.BarTone
+		} else {
+			got[tl.Key] = tl.Tone
+		}
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: tone %q, want %q (trouble keeps its colour)", k, got[k], w)
+		}
 	}
 }

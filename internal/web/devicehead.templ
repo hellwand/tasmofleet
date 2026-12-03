@@ -16,11 +16,20 @@ templ nameOfferNotice(c identCard) {
 }
 
 // deviceHeader is the header of every device tab (prototype screen "device"): the name with the
-// state, the address / chip / firmware line, the device buttons, the offline banner and the tabs.
+// state, the address / chip / firmware line, the device buttons, the tabs and the offline banner.
 // Buttons are plain forms and links; dialog.js turns Restart and Delete into dialogs (#1123). Without JavaScript
 // Delete leads to the delete page (N2), which lists the backups the dialog cannot.
+//
+// The header block and the tabs share one wrapper that sticks under the top bar once the page is scrolled (#1305): tabs.js
+// sets data-stuck on it when the sentinel before it leaves the window, and app.css then shrinks the same elements to one
+// line (name, status, tabs, actions). Each action and tab is in the page once; the live refresh swaps #devhd by its id and
+// leaves the wrapper alone, so the sticky state survives it. Without JavaScript the header stays where it is.
 templ deviceHeader(t deviceTabs) {
-	@deviceHead(t, nil)
+	<div class="devhd-sentinel" data-stick-sentinel aria-hidden="true"></div>
+	<div class="devhd-stick" data-stick>
+		@deviceHead(t, nil)
+		@ui.Tabs("Device pages", t.headTabs())
+	</div>
 	@deviceHeadRest(t)
 }
 
@@ -143,10 +152,9 @@ templ deviceHead(t deviceTabs, attrs templ.Attributes) {
 	</div>
 }
 
-// deviceHeadRest is what follows the header block: the tabs, the offline banner under them (as in the mockup) and the
+// deviceHeadRest is what follows the sticky header: the offline banner under the tabs (as in the mockup) and the
 // restart and delete dialogs (the delete one for admins, who alone have the Delete button).
 templ deviceHeadRest(t deviceTabs) {
-	@ui.Tabs("Device pages", t.headTabs())
 	@deviceOffSlot(t, nil)
 	if t.CanRestart {
 		@restartDialog(t, false)
