@@ -156,9 +156,13 @@ func (p *Prober) cmd(ctx context.Context, t tasmota.Target, c string) (json.RawM
 // MQTT first (probeOverMQTT, #682): its identity and its facts, once the check that hears every reply on its topic
 // heard it alone there with a stored MAC. Otherwise, and when MQTT leaves a read unanswered, the whole probe runs at
 // the address (probeAddress), whose own Status 5 vouches for it; nothing of the MQTT half is kept then. The error of
-// an address probe that fails after MQTT learnt why it could not be used carries that reason along.
+// an address probe that fails after MQTT learnt why it could not be used carries that reason along. A context pinned to
+// MQTT never goes to the address (the retry after another device answered there, #1333, #1410): the probe fails instead.
 func (p *Prober) probe(ctx context.Context, d model.Device, verify func(probed) error) (probed, error) {
 	if verify == nil {
+		if pinnedToMQTT(ctx) {
+			return probed{}, fmt.Errorf("%w: a probe without a check cannot go over MQTT", tasmota.ErrUnreachable)
+		}
 		return p.probeAddress(ctx, d, nil)
 	}
 	out, used, merr := p.probeOverMQTT(ctx, d, verify)
@@ -167,12 +171,23 @@ func (p *Prober) probe(ctx context.Context, d model.Device, verify func(probed) 
 		return out, merr
 	case ctx.Err() != nil:
 		return out, ctx.Err()
+	case pinnedToMQTT(ctx):
+		if merr == nil {
+			merr = topicUnheard(d.Topic)
+		}
+		return probed{}, merr
 	}
 	out, err := p.probeAddress(ctx, d, verify)
 	if err != nil && merr != nil {
 		return out, fmt.Errorf("%w (over MQTT: %s)", err, merr.Error())
 	}
 	return out, err
+}
+
+// pinnedToMQTT says whether every call made with ctx goes over MQTT (transport.WithPath; pinnedToMQTTCheck sets it too).
+func pinnedToMQTT(ctx context.Context) bool {
+	path, ok := transport.PathFrom(ctx)
+	return ok && path == transport.MQTT
 }
 
 // probeOverMQTT is the probe of a stored device whose reads the router sends over MQTT (ReadsOverMQTT, transport.Choose)
@@ -197,7 +212,11 @@ func (p *Prober) probeOverMQTT(ctx context.Context, d model.Device, verify func(
 	h, ok, err := p.hearTopic(ctx, tc, d)
 	switch {
 	case err != nil:
-		slog.WarnContext(ctx, "identity probe: "+topicTakenLog+"; the probe reads at the address", "device", d.ID, "topic", h.asked.Topic)
+		then := "; the probe reads at the address"
+		if pinnedToMQTT(ctx) {
+			then = "" // the retry over MQTT alone (#1410): nothing goes to the address
+		}
+		slog.WarnContext(ctx, "identity probe: "+topicTakenLog+then, "device", d.ID, "topic", h.asked.Topic)
 		return out, false, err
 	case !ok:
 		return out, false, nil
@@ -1338,8 +1357,10 @@ func (p *Prober) refresh(ctx context.Context, id model.DeviceID, actor string, f
 	p.announce(id)
 	// res.SetNet is false only for minimal firmware, which answers neither Status 5 nor Status 11. A device the
 	// refresh found wired gets no read: ReadNet would skip Status 11 and only repeat the Status 5 just stored, holding
-	// the topic for the hear-all window (#1015).
-	if p.ReadNetLater != nil && res.SetNet && onWifi(res.Net) {
+	// the topic for the hear-all window (#1015). Nor does a refresh pinned to MQTT (the retry after another device
+	// answered at the address, #1410): ReadNet runs later with a context of its own, not pinned, and would ask that
+	// address, with the web password for a host that demands it, whenever the topic is silent then.
+	if p.ReadNetLater != nil && !pinnedToMQTT(ctx) && res.SetNet && onWifi(res.Net) {
 		p.ReadNetLater(id) // the Wi-Fi facts of Status 11 fill in when they arrive
 	}
 	return topicKept

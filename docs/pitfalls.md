@@ -312,6 +312,28 @@ means nothing stops you: you have to know it. The full working rules are in
   `internal/app/httpwrite_mac_test.go`, `internal/web/httpwrite_mac_test.go`), `internal/health/creds_test.go`;
   otherwise convention.
 
+### A retry over MQTT that worked sent the web password to the old address (#1410)
+
+- **Happened:** the prototype of the retry after another device answered at the stored address (#1333) read the device
+  on its topic, pinned to MQTT, and then started what a successful identity read starts: the data read the refusal had
+  put off for a day and a queued `ReadNet`. Neither was pinned, so with the topic silent again both asked the foreign
+  host at the address, with the device's web password for a host that demands one. And a failed retry braked the next
+  restart, whose braked branch moved the identity and data reads to the end of the brake before its broker read was
+  refused: forged restarts every 11 minutes made 117 identity reads and audit rows at that address a day. The first fix
+  put the schedule back only on a refusal; a broker read that went unanswered left it moved, the read was asked again two
+  minutes later inside the brake, and that attempt saved the moved schedule as the one to put back (137 identity reads
+  and audit rows in 23 hours with a restart every 5 minutes and one dropped request per restart).
+- **Rule:** after a read pinned to MQTT, everything it starts stays on MQTT or does not start: a context pinned to MQTT
+  never falls back to the address (`Prober.probe`), and work queued for later (which runs with a context of its own) is
+  not queued from a pinned read. A schedule a request moves before its visit is put back whenever the visit read
+  nothing (refused, unanswered or busy), not only on a refusal: a request that is asked again would otherwise save the
+  moved schedule as its own.
+  Count credentialed requests at a host that demands a password, with the real broker read, not only the reads the test
+  meant to trigger.
+- **Enforced:** `TestNothingAfterARetryThatWorkedSendsThePasswordToTheOldAddress`,
+  `TestForgedRestartsWithASilentTopicNeverReadTheIdentityAtTheAddress`, `TestAProbePinnedToMQTTNeverAsksTheAddress`
+  (claim T20 of `docs/security/mqtt-transport.md`).
+
 ## Tests
 
 ### A test that depended on the time of day (#340)

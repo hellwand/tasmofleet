@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,17 @@ import (
 // first refusal by minimal firmware in an hour does not brake (minimalFreeUntil): the boot into the new firmware
 // follows within a minute. The policy values
 // are left out of the data read while the policy live check is paused or its interval is 0, as for the policy poller.
+//
+// A refusal by another device at the address may mean that the device moved: then it still answers on its topic, and only
+// there can its new address be read (#1333, #1410). So the identity is tried again every brokerHostRetry over MQTT alone
+// until an identity read of this reader works (rereadRefused, rereadNext). It is a schedule of its own: the address is
+// asked as rarely as without it, and the forgeable restarts and these retries share the one identity read per
+// brokerHostRetry (restartRefusedNext). Everything that follows a retry stays on MQTT or does not start: a retry that works
+// leaves the data read at its time, a day after a refused identity read (its reads would not be pinned, and with the topic
+// silent again they would ask the address, with the web password for a host that demands it), and the refresh pinned to
+// MQTT queues no ReadNet.
+// A restart the retry braked whose broker read is then refused puts the identity and data schedule back as they were
+// (pass), so forged restarts cannot move those reads to the address.
 //
 // Three more things ask for the identity alone, at once and inside the hour (#1003): a live INFO1 or a backup that names
 // another firmware version than the stored identity (identityChanged), and a console or bulk write the device accepted
@@ -209,6 +221,13 @@ type brokerHostReader struct {
 	// minute later is read in full; until this time a further one does (a device that stays on minimal firmware). Both
 	// are ended in pass once they are over or the device is gone.
 	restartRefusedNext, minimalFreeUntil map[model.DeviceID]time.Time
+	// rereadNext: when the identity of a device is tried again over MQTT alone (rereadRefused, #1333, #1410). Started when
+	// a visit that included the identity was refused because another device answered (noteRefused; not for minimal
+	// firmware or a missing MAC, which answer no Status 5 on the topic either), moved on by every identity read sent to the
+	// device, ended by one of this reader that works (identityDone; a person's Refresh identity does not pass here) or
+	// when the device is gone (pass). A restart of TasmoFleet ends it: the identity read is due at once then. There is no
+	// cap: a topic that stays silent is asked once per brokerHostRetry, one device per pass, until one of those ends.
+	rereadNext map[model.DeviceID]time.Time
 	// outcomes: why the last background data refresh of a device failed (#818), read by the device page.
 	outcomes *refreshOutcomes
 }
@@ -249,7 +268,7 @@ func newBrokerHostReader(list func(context.Context) ([]model.Device, error), // 
 	read func(context.Context, model.DeviceID) error, enter func(context.Context, model.DeviceID, string) (func(), error), log *slog.Logger) *brokerHostReader {
 	return &brokerHostReader{list: list, httpUp: httpUp, read: read, enter: enter, now: time.Now, log: log,
 		kick: make(chan model.DeviceID, brokerHostQueue), kickRestart: make(chan model.DeviceID, brokerHostQueue), kickIdentity: make(chan identityKick, brokerHostQueue),
-		versionAsked: map[model.DeviceID]string{}, versionReadNext: map[model.DeviceID]time.Time{}, restartRefusedNext: map[model.DeviceID]time.Time{}, minimalFreeUntil: map[model.DeviceID]time.Time{},
+		versionAsked: map[model.DeviceID]string{}, versionReadNext: map[model.DeviceID]time.Time{}, restartRefusedNext: map[model.DeviceID]time.Time{}, minimalFreeUntil: map[model.DeviceID]time.Time{}, rereadNext: map[model.DeviceID]time.Time{},
 		claims: make(chan topicClaim, brokerHostQueue), claimed: map[model.DeviceID]topicClaim{}, claimNext: map[model.DeviceID]time.Time{},
 		dataNext: map[model.DeviceID]time.Time{}, identityNext: map[model.DeviceID]time.Time{}, pending: map[model.DeviceID]brokerWant{}, next: map[model.DeviceID]time.Time{}, probeNext: map[model.DeviceID]time.Time{},
 		recheckNext: map[model.DeviceID]time.Time{}, restartRead: map[model.DeviceID]time.Time{}, restartLeft: map[model.DeviceID]bool{}, retryAt: map[retryKey]time.Time{}, retrying: map[retryKey]bool{}, outcomes: newRefreshOutcomes()}
@@ -420,6 +439,11 @@ func (r *brokerHostReader) pass(ctx context.Context) {
 			delete(r.versionAsked, id) // deleted: nothing more to ask
 		}
 	}
+	for id := range r.rereadNext {
+		if _, ok := listed[id]; !ok {
+			delete(r.rereadNext, id) // deleted: nothing more to try
+		}
+	}
 	for _, m := range []map[model.DeviceID]time.Time{r.versionReadNext, r.restartRefusedNext, r.minimalFreeUntil} {
 		for id, at := range m {
 			if _, ok := listed[id]; !ok || !now.Before(at) {
@@ -452,6 +476,8 @@ func (r *brokerHostReader) pass(ctx context.Context) {
 		case !r.readable(d) && (!w.restart && !w.identity || !r.overMQTT(ctx, d, visitWhat{identity: true, data: true}).any()):
 			ask(d) // nothing the read could reach now: HTTP is checked, once the read is due
 		default:
+			// What a braked restart moves (requested), to put back when its visit reads nothing (below).
+			before := r.saveSchedule(id)
 			what := r.requested(id, w, now)
 			full := what.data                     // requested reads the data only as the restart's own read
 			waits := w.identity && !what.identity // the identity a version asked for waits for versionReadNext
@@ -488,12 +514,23 @@ func (r *brokerHostReader) pass(ctx context.Context) {
 				w.due = now.Add(brokerHostAskAgain)
 				r.pending[id] = w
 			} // busy: asked again at the next tick, nothing was sent
+			if w.restart && !what.identity && !what.data &&
+				(errors.Is(err, errBrokerRefused) || errors.Is(err, errBrokerRetry) || errors.Is(err, errBrokerBusy)) {
+				// A braked restart (requested moved the identity and the data read to the end of the brake) whose visit read
+				// nothing: refused (another device answers at the address), failed or busy. Left moved, those reads would go
+				// to the address once the topic is silent, and a restart can be forged, so forged restarts would buy identity
+				// reads, audit rows and the web password at the address (#1410). Every outcome that read nothing, not only a
+				// refusal: a failed or busy attempt stays pending and is tried again inside the brake, and that attempt would
+				// save the moved schedule as the one to put back. The next attempt moves it again (requested).
+				r.restoreSchedule(id, before)
+			}
 			if done && waits { // the rest was read; the version's ask stays for its time
 				at := r.versionReadNext[id]
 				r.pending[id] = brokerWant{due: at, until: at.Add(brokerHostPendingFor), identity: true, version: true}
 			}
 		}
 	}
+	r.rereadRefused(ctx, devs, now)
 	for _, d := range devs {
 		if ctx.Err() != nil {
 			return
@@ -759,7 +796,7 @@ func (r *brokerHostReader) visit(ctx context.Context, d model.Device, what visit
 // outside the stored set, or none, on the topic or at the address; or the identity refresh found one at the address).
 func (r *brokerHostReader) readLocked(ctx context.Context, id model.DeviceID, what visitWhat) (refused bool, err error) {
 	if what.broker {
-		if refused, err = r.readBrokerLocked(ctx, id); err != nil || refused {
+		if refused, err = r.readBrokerLocked(ctx, id, what.identity); err != nil || refused {
 			return refused, err
 		}
 	}
@@ -788,8 +825,9 @@ func (r *brokerHostReader) enterRead(ctx context.Context, id model.DeviceID) (fu
 	return release, nil
 }
 
-// readBrokerLocked is the broker read of readLocked, under the device lock.
-func (r *brokerHostReader) readBrokerLocked(ctx context.Context, id model.DeviceID) (refused bool, err error) {
+// readBrokerLocked is the broker read of readLocked, under the device lock. identity: the visit includes the identity,
+// which a refusal puts off too, so another device's answer starts the retries over MQTT (noteRefused).
+func (r *brokerHostReader) readBrokerLocked(ctx context.Context, id model.DeviceID, identity bool) (refused bool, err error) {
 	release, err := r.enterRead(ctx, id)
 	if err != nil {
 		return false, err
@@ -816,6 +854,9 @@ func (r *brokerHostReader) readBrokerLocked(ctx context.Context, id model.Device
 			} else {
 				r.log.Debug("broker host: another device answers at the address", "device", id)
 			}
+			if identity && !errors.Is(err, settings.ErrNoMAC) { // minimal firmware answers no Status 5 on its topic either
+				r.noteRefused(id)
+			}
 			return true, nil
 		default:
 			r.next[id] = r.now().Add(brokerHostRetry)
@@ -834,6 +875,9 @@ func (r *brokerHostReader) readIdentityLocked(ctx context.Context, id model.Devi
 		return false, err
 	}
 	defer release()
+	if _, open := r.rereadNext[id]; open {
+		r.rereadNext[id] = r.now().Add(brokerHostRetry) // this read asks the topic first: the retry is not due on top
+	}
 	ictx, cancel := context.WithTimeout(ctx, identityTimeout)
 	err = r.readIdentity(ictx, id)
 	cancel()
@@ -843,7 +887,9 @@ func (r *brokerHostReader) readIdentityLocked(ctx context.Context, id model.Devi
 		err = nil                                   // an answer, not a failure: another device answers at the address (logged and audited by the prober); asked again at the regular interval
 		r.dataNext[id] = r.now().Add(identityEvery) // and nothing is read for this device from that address until the identity matches again
 		why, brake := settings.FailOtherDevice, true
-		if ref.Reason == refusedUnverified {
+		if ref.Reason != refusedUnverified {
+			r.noteRefused(id)
+		} else {
 			why = settings.FailNoMAC // minimal firmware, the first step of an update (#1003): not another device
 			// the boot into the new firmware follows within a minute: the first such refusal in an hour does not
 			// brake it, a further one does (a device that stays on minimal firmware)
@@ -857,10 +903,117 @@ func (r *brokerHostReader) readIdentityLocked(ctx context.Context, id model.Devi
 		r.outcomes.fail(id, r.now(), r.dataNext[id], why)
 	}
 	if err == nil && !refused {
-		delete(r.versionAsked, id) // the stored identity is the device's now: a new version may ask again
+		r.identityDone(ctx, id)
+	} else {
+		r.finished(ctx, r.identityNext, retryKey{id, true}, identityEvery, err, "identity")
 	}
-	r.finished(ctx, r.identityNext, retryKey{id, true}, identityEvery, err, "identity")
 	return refused, nil
+}
+
+// rereadRefused tries the identity of at most one device again over MQTT alone, the one that waits longest (rereadNext,
+// #1333, #1410): the device another one answered for at its address, so nothing is sent there (the probe keeps to a
+// context pinned to MQTT, Prober.probe). Why a schedule of its own, apart from identityNext: that read asks the address
+// when the topic is silent, and a refusal there is asked again at the regular interval on purpose. Left to the regular
+// read: a device whose identity is due there now, and one somebody asked to read (pending; a request that keeps failing
+// holds the retry for up to brokerHostPendingFor). Only a device the reads go to over MQTT now (overMQTT: one held off
+// its topic waits for the mark to end; an unanswered topic check does not count as an unanswered read, so a silent topic
+// is asked once per brokerHostRetry, holding the reader up to the reply wait each time), under its lock like readLocked,
+// so a busy device is sent nothing and keeps its time. The next restart waits as long as the next retry, set before
+// anything is sent: a retry that gets no answer counts as well, so restarts and retries share one identity read per
+// brokerHostRetry. A retry that fails changes nothing else. One that works ends the retries (identityDone) and gives the
+// restarts their earlier brake back, and nothing more: the data read keeps its time, a day after a refused identity read
+// (its reads would not be pinned to MQTT), and the refresh queues no ReadNet (Prober.refresh).
+func (r *brokerHostReader) rereadRefused(ctx context.Context, devs []model.Device, now time.Time) {
+	var due []model.Device
+	for _, d := range devs {
+		_, asked := r.pending[d.ID]
+		at, open := r.rereadNext[d.ID]
+		if open && !now.Before(at) && !asked && !r.isDue(r.identityNext, d.ID, now) {
+			due = append(due, d)
+		}
+	}
+	slices.SortStableFunc(due, func(a, b model.Device) int { return r.rereadNext[a.ID].Compare(r.rereadNext[b.ID]) })
+	for _, d := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		if !r.overMQTT(ctx, d, visitWhat{identity: true}).identity {
+			continue
+		}
+		release, err := r.enterRead(ctx, d.ID)
+		if err != nil {
+			continue // busy or not available: nothing was sent, the retry keeps its time
+		}
+		brake, braked := r.restartRefusedNext[d.ID]
+		at := r.now().Add(brokerHostRetry) // from the retry itself, not the pass's start: the visits before it take time
+		r.rereadNext[d.ID], r.restartRefusedNext[d.ID] = at, at
+		ictx, cancel := context.WithTimeout(transport.WithPath(ctx, transport.MQTT), identityTimeout)
+		err = r.readIdentity(ictx, d.ID)
+		cancel()
+		release()
+		if err != nil {
+			r.log.Debug("device refresh: retry over MQTT failed", "device", d.ID, "err", err)
+			return
+		}
+		r.identityDone(ctx, d.ID)
+		if braked {
+			r.restartRefusedNext[d.ID] = brake
+		} else {
+			delete(r.restartRefusedNext, d.ID)
+		}
+		return
+	}
+}
+
+// noteRefused starts the retries over MQTT alone for a device whose visit, the identity included, was refused because
+// another device answered (rereadNext). Retries already open keep their time: a refusal is no read of the identity, and
+// restarts forged faster than brokerHostRetry, each refused, must not hold the retry off for good.
+func (r *brokerHostReader) noteRefused(id model.DeviceID) {
+	if _, open := r.rereadNext[id]; !open && r.readIdentity != nil {
+		r.rereadNext[id] = r.now().Add(brokerHostRetry)
+	}
+}
+
+// identityDone records an identity read of id that worked: the stored identity is the device's now, so a new version may
+// ask again, nothing is left to retry, and the next read is due at the regular interval.
+func (r *brokerHostReader) identityDone(ctx context.Context, id model.DeviceID) {
+	delete(r.versionAsked, id)
+	delete(r.rereadNext, id)
+	r.finished(ctx, r.identityNext, retryKey{id, true}, identityEvery, nil, "identity")
+}
+
+// savedSchedule is what a braked restart moves before its visit (requested): the identity and the data read, each with
+// whether it was set, and whether a restart left a read to the end of the hour. It lives for one visit (pass).
+type savedSchedule struct {
+	identity, data       time.Time
+	hasIdentity, hasData bool
+	left                 bool
+}
+
+func (r *brokerHostReader) saveSchedule(id model.DeviceID) savedSchedule {
+	s := savedSchedule{left: r.restartLeft[id]}
+	s.identity, s.hasIdentity = r.identityNext[id]
+	s.data, s.hasData = r.dataNext[id]
+	return s
+}
+
+// restoreSchedule puts back what saveSchedule saved, the page's next data read included (zero: not known).
+func (r *brokerHostReader) restoreSchedule(id model.DeviceID, s savedSchedule) {
+	put := func(m map[model.DeviceID]time.Time, at time.Time, ok bool) {
+		if ok {
+			m[id] = at
+		} else {
+			delete(m, id)
+		}
+	}
+	put(r.identityNext, s.identity, s.hasIdentity)
+	put(r.dataNext, s.data, s.hasData)
+	if s.left {
+		r.restartLeft[id] = true
+	} else {
+		delete(r.restartLeft, id)
+	}
+	r.outcomes.moveNext(id, s.data)
 }
 
 // readDataOf reads the data of d if nothing holds the device and reports whether it did. The lock is only
