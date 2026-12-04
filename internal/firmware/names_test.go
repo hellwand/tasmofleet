@@ -96,6 +96,19 @@ func TestCompareVersionsPreRelease(t *testing.T) {
 	}
 }
 
+// Why (#1054): a device whose version holds a number the order cannot read (a field too large for an int) runs no
+// version the release can be placed against. Ordered as 0 it showed "update available" and was preselected for an
+// update that Guard then refuses (it never guesses a version); its position is unknown, like a version not detected.
+func TestAnUnreadableDeviceVersionHasNoPosition(t *testing.T) {
+	id := model.Identity{Version: "17.0.0.99999999999999999999"}
+	if got := ComparePosition("16.0.0", id); got != PosUnknown {
+		t.Errorf("position %q, want unknown", got)
+	}
+	if UpdateAvailable("16.0.0", id) {
+		t.Error("an update is offered to a device whose version cannot be read")
+	}
+}
+
 // Prune keeps the "newest" releases, so ordering must be numeric per dotted
 // field: 16.0.0 > 15.10.0 > 15.9.0 (a string sort gets this wrong).
 func TestCompareVersions(t *testing.T) {

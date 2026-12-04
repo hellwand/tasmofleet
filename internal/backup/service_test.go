@@ -595,8 +595,8 @@ func TestVersionComparison(t *testing.T) {
 		{"v16.0.0.0", "16.0.0(release-tasmota)", 0},
 		{"9.5.0", "16.0.0", -1}, // numeric, not lexical
 	} {
-		if got := CompareVersions(c.a, c.b); got != c.want {
-			t.Errorf("%s vs %s = %d, want %d", c.a, c.b, got, c.want)
+		if got, ok := CompareVersions(c.a, c.b); got != c.want || !ok {
+			t.Errorf("%s vs %s = %d (readable %v), want %d", c.a, c.b, got, ok, c.want)
 		}
 	}
 	if err := CheckDecoder("15.1.0.2", "16.0.0"); !errors.Is(err, ErrDecoderOutdated) {

@@ -286,6 +286,33 @@ func TestOnlyTheBuildPartIsTolerated(t *testing.T) {
 	}
 }
 
+// Why (#1054): a version that holds a number the order cannot read (a field too large for an int) has no place in
+// it. Taken as the oldest version, or cut to its readable fields, it let an outdated decoder pass: decoder 17.0.0.5
+// against firmware 17.0.0.<overflow> decoded strictly and unmarked, where the readable 17.0.0.6 is refused or
+// marked. A decoder must never misread settings because the version was unreadable, so such a gap is refused and
+// never tolerated; only a version without any number (nothing to check against) still passes.
+func TestCheckDecoderRefusesAnUnreadableVersion(t *testing.T) {
+	const big = "99999999999999999999" // one more digit than an int64 holds
+	for _, c := range []struct {
+		decoder, firmware string
+		refused           bool
+	}{
+		{"17.0.0.5", "17.0.0." + big, true},
+		{"17.0.5", "17.0." + big + ".0", true},
+		{"17.0.0", big + ".0.0(tasmota)", true},
+		{"17.0." + big + ".0", "17.0.0", true}, // the decoder's own version unreadable
+		{"17.0.0", "unknown", false},           // no number at all: nothing to check
+	} {
+		err := CheckDecoder(c.decoder, c.firmware)
+		if got := errors.Is(err, ErrDecoderOutdated); got != c.refused {
+			t.Errorf("decoder %q, firmware %q: %v, want refused %v", c.decoder, c.firmware, err, c.refused)
+		}
+		if OlderOnlyInBuild(c.decoder, c.firmware) {
+			t.Errorf("decoder %q, firmware %q: tolerated as a build-part gap", c.decoder, c.firmware)
+		}
+	}
+}
+
 // Why (#1334): a lenient copy is marked on its own row, so that every reader of decoded copies can pass it over, and
 // only there: the dump is what a restore uses and is as good as ever. The firmware version of a run can come from the
 // inventory, so the settings themselves must say they are of the decoder's release; decode-config leaves the version
@@ -311,6 +338,8 @@ func TestABackupNewerOnlyInTheBuildPartIsDecodedAndMarked(t *testing.T) {
 		{"a warning", "16.0.0.7", settings("16.0.0.7") + `; echo "WARNING 5: Data CRC32 error" >&2`, 1, NoteDecodeFailed, false, false},
 		{"the next release", "16.0.1", settings("16.0.1"), 0, NoteDecoderOutdated, false, false},
 		{"the same version", "16.0.0", settings("16.0.0"), 1, "", true, false},
+		// #1054: a build part too large to read is no version the decoder is known to cover: raw dump only
+		{"an unreadable build part", "16.0.0.99999999999999999999", settings("16.0.0.7"), 0, NoteDecoderOutdated, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "args")

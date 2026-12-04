@@ -8,6 +8,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/fwselect"
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 // Position is where a device's running version stands against a release.
@@ -18,12 +19,13 @@ const (
 	PosBelow   Position = "below"   // the device runs an older version: an update is possible
 	PosAt      Position = "at"      // same version
 	PosAbove   Position = "above"   // the device runs a newer version
-	PosUnknown Position = "unknown" // version not detected yet
+	PosUnknown Position = "unknown" // version not detected yet, or one the order cannot read
 )
 
-// ComparePosition places the running version of id against release.
+// ComparePosition places the running version of id against release. A version tasmotaver cannot read (a field too
+// large for an int) has no place in the order: it is unknown, never the oldest (#1054).
 func ComparePosition(release string, id model.Identity) Position {
-	if id.Version == "" {
+	if _, ok := tasmotaver.Parse(id.Version); !ok {
 		return PosUnknown
 	}
 	switch c := compareVersions(id.Version, release); {

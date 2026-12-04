@@ -235,29 +235,34 @@ func firstLine(s string, n int) string {
 // CompareVersions compares dotted numeric versions ("16.0.0", "16.0.0.0",
 // "15.1.0.2") with the one Tasmota order (tasmotaver); missing components count
 // as 0 and a non-numeric tail such as "(release-tasmota)" is ignored. It returns
-// -1, 0 or 1.
-func CompareVersions(a, b string) int {
-	return tasmotaver.Compare(parseVersion(a), parseVersion(b))
+// -1, 0 or 1, and ok false when a or b holds no version the order can read (no
+// dotted number, or a field too large for an int): such a version has no place in
+// the order, so the caller decides, never as if it were the oldest (#1054).
+func CompareVersions(a, b string) (c int, ok bool) {
+	va, okA := parseVersion(a)
+	vb, okB := parseVersion(b)
+	return tasmotaver.Compare(va, vb), okA && okB
 }
 
 // parseVersion is this package's input policy: the first dotted number in v (versionRe), whatever surrounds it.
-func parseVersion(v string) tasmotaver.Version {
-	ver, _ := tasmotaver.Parse(versionRe.FindString(strings.TrimSpace(v))) // unreadable (no number, an overflowing field) is the zero Version, no parts
-	return ver
+func parseVersion(v string) (tasmotaver.Version, bool) {
+	return tasmotaver.Parse(versionRe.FindString(strings.TrimSpace(v)))
 }
 
 func versionParts(v string) []int {
-	return parseVersion(v).Fields()
+	ver, _ := parseVersion(v) // unreadable has no parts: sameRelease then judges nothing
+	return ver.Fields()
 }
 
 // CheckDecoder returns ErrDecoderOutdated when the decoder is older than the
-// device firmware: decode-config would then misread new settings fields. An
-// unknown device version passes (decoding is attempted, failures are flagged).
+// device firmware: decode-config would then misread new settings fields. A
+// device version without any number passes (decoding is attempted, failures are
+// flagged); a number that cannot be read, on either side, refuses (#1054).
 func CheckDecoder(decoderVersion, deviceVersion string) error {
-	if deviceVersion == "" || len(versionParts(deviceVersion)) == 0 {
+	if !versionRe.MatchString(deviceVersion) {
 		return nil
 	}
-	if CompareVersions(decoderVersion, deviceVersion) < 0 {
+	if c, ok := CompareVersions(decoderVersion, deviceVersion); !ok || c < 0 {
 		return fmt.Errorf("%w: decoder %s, device %s", ErrDecoderOutdated, decoderVersion, deviceVersion)
 	}
 	return nil
@@ -277,7 +282,8 @@ func sameRelease(a, b string) bool {
 // the fourth (build) part, for example 16.0.0.0 against the development build 16.0.0.7. Such a dump is decoded by a
 // LenientDecoder; every other gap stays refused.
 func OlderOnlyInBuild(decoderVersion, deviceVersion string) bool {
-	return CompareVersions(decoderVersion, deviceVersion) < 0 && sameRelease(decoderVersion, deviceVersion)
+	c, ok := CompareVersions(decoderVersion, deviceVersion)
+	return ok && c < 0 && sameRelease(decoderVersion, deviceVersion)
 }
 
 // dataVersion is the firmware version that wrote the settings, from the header decode-config puts into its output

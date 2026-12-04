@@ -892,6 +892,29 @@ type fakeJobs []model.Job
 
 func (f fakeJobs) ActiveJobs(context.Context) ([]model.Job, error) { return f, nil }
 
+// Why (R13, #1054): a dump from newer firmware is never applied to older firmware, so both versions must be known.
+// A version whose number the order cannot read (a field too large for an int) is not known: taken as the oldest
+// version, a backup from 15.6.1.<overflow> passed the newer-backup check against a device on 15.6.0 and its
+// settings were written to firmware that may not have those fields. It is refused as an unknown version, on either
+// side.
+func TestAnUnreadableVersionIsUnknown(t *testing.T) {
+	t.Parallel()
+	const big = "99999999999999999999" // one more digit than an int64 holds
+	e := newFlow(t, "15.6.1."+big)
+	a := e.dumpBackup(t, e.dumpA)
+	e.setStatus("", "15.6.0")
+	if j, err := e.m.Start(t.Context(), "alice", a.ID); !errors.Is(err, ErrVersionUnknown) {
+		t.Errorf("backup from 15.6.1.<overflow> on a device on 15.6.0: %v, want ErrVersionUnknown", err)
+		if err == nil {
+			e.finish(t, j.ID) // the restore ran: let it end so the next case is judged on its own
+		}
+	}
+	e.setStatus("", "15.6.0."+big)
+	if _, err := e.m.Start(t.Context(), "alice", a.ID); !errors.Is(err, ErrVersionUnknown) {
+		t.Errorf("a device on 15.6.0.<overflow>: %v, want ErrVersionUnknown", err)
+	}
+}
+
 // Why: L4. Unknown versions refuse; a different major version and an
 // uncheckable chip family need the admin's explicit confirmation, each
 // waived only by its own flag; a family mismatch can never be waived.

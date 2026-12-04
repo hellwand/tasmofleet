@@ -250,6 +250,16 @@ func TestReplaceFirmwareRules(t *testing.T) {
 		}
 		e.m.Wait()
 	})
+	// #1054: a backup version with a field too large to read is no known version; taken as the oldest, the dump of
+	// 15.6.1.<overflow> passed the newer-backup check against a new board on 15.6.0.
+	t.Run("unreadable backup version refused", func(t *testing.T) {
+		e := newReplaceFlow(t, "15.6.1.99999999999999999999", "15.6.0", simulator.ProfileESP8266_4M)
+		e.dumpBackup(t, e.dumpA)
+		e.breakOld(t)
+		if _, err := e.m.PreviewReplace(t.Context(), e.req(0)); !errors.Is(err, ErrVersionUnknown) {
+			t.Fatalf("err = %v, want ErrVersionUnknown", err)
+		}
+	})
 }
 
 // Why: the failure that must not leave a half-done inventory. The new board

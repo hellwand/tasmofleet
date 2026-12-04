@@ -1745,7 +1745,8 @@ No migration, no store contract change and no new dependency.
 3. **Decoded JSON** from `decode-config` when `DECODER_PATH` is set and the decoder
    version ≥ the device firmware version. It is stamped with the decoder version. If the
    device is newer, only 1+2 are stored and the backup is flagged "decoder outdated"; newer only in the
-   build part is decoded and marked (12.2, "An older decoder").
+   build part is decoded and marked (12.2, "An older decoder"). A version with a number that cannot be read (a
+   field too large for an int, on either side) counts as newer: raw dump only (#1054).
 
 4. **Files archive** (0.26.0, #324) `<stamp>_<host>.files.tar`, kind `files`, for an ESP32 or any build whose
    firmware is >= 14.6.0 and that has a flash file system (`tasmota.FilesSupported`: `UfsType` 2 or 3).

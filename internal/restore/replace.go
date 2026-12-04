@@ -345,7 +345,11 @@ func (m *Manager) checkFit(ctx context.Context, p *replacePlan) error {
 	if !okD || !okB {
 		return ErrVersionUnknown
 	}
-	if backup.CompareVersions(p.b.Version, live) > 0 {
+	c, ok := backup.CompareVersions(p.b.Version, live)
+	if !ok { // a number the order cannot read is no known version (R13, #1054)
+		return ErrVersionUnknown
+	}
+	if c > 0 {
 		return fmt.Errorf("%w (backup %s, new device %s)", ErrNewerBackup, p.b.Version, live)
 	}
 	if mj != bm {

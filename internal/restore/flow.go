@@ -512,7 +512,11 @@ func (m *Manager) preflight(ctx context.Context, actor string, dev *model.Device
 	if !okD || !okB {
 		return ErrVersionUnknown
 	}
-	if backup.CompareVersions(b.Version, live) > 0 {
+	c, ok := backup.CompareVersions(b.Version, live)
+	if !ok { // a number the order cannot read is no known version (R13, #1054)
+		return ErrVersionUnknown
+	}
+	if c > 0 {
 		return fmt.Errorf("%w (backup %s, device %s)", ErrNewerBackup, b.Version, live)
 	}
 	fam, err := m.backupFamily(ctx, b)
