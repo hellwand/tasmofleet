@@ -143,9 +143,9 @@ test("a change outside the SAFETY packages selects nothing", () => {
 
 test("without a usable BASE every package runs, as before", () => {
   const r = newRepo();
-  assert.equal(r.raced("no-such-ref").length, 13);
+  assert.equal(r.raced("no-such-ref").length, 14);
   assert.equal(r.mutated("no-such-ref").length, 9);
-  assert.equal(r.raced("").length, 13);
+  assert.equal(r.raced("").length, 14);
 });
 
 test("only mutation-changed hands BASE to the gate as the diff scope (#475), the full run does not", () => {

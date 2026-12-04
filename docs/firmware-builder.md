@@ -3,9 +3,10 @@
 The firmware builder is a second container, `tasmofleet-builder`, that compiles Tasmota with PlatformIO for one
 profile at a time: a Tasmota release tag, a PlatformIO env and the profile's files (`user_config_override.h`,
 `platformio_tasmota_cenv.ini` and the local CA headers). It answers only to a bearer token and hands out the OTA image
-(`<env>.bin.gz` or `<env>.bin`), never a factory or safeboot image. TasmoFleet's own pages for it arrive in later steps
-of [#217](https://github.com/hellwand/tasmofleet/issues/217); this page is about running the image. The threat model is
-in [security/firmware-builder.md](security/firmware-builder.md).
+(`<env>.bin.gz` or `<env>.bin`), never a factory or safeboot image. This page is about running the image and about
+what TasmoFleet does with it ([TasmoFleet's side](#tasmofleets-side)); the page for build profiles arrives in a later
+step of [#217](https://github.com/hellwand/tasmofleet/issues/217). The threat model is in
+[security/firmware-builder.md](security/firmware-builder.md).
 
 **It is off by default.** TasmoFleet works without it and starts nothing here: you run this container yourself, or you
 do not. Nothing in the main image changes if you leave it out.
@@ -148,6 +149,47 @@ docker compose up -d tasmofleet-builder
 
 The next build downloads everything again (the cold times above). Do the same when you suspect the token leaked: with
 the token, a peer could have started builds, and builds can change the cache.
+
+## TasmoFleet's side
+
+TasmoFleet uses the builder when two settings are set in **System, Settings, Advanced, Firmware builder**:
+
+- **Address** (`BUILDER_URL`): `http://tasmofleet-builder:8095` on a shared Docker network, or the
+  `https://` address of the TLS proxy in front of a builder on another host. Changing it needs a step-up, because it
+  decides where the profile files with their Wi-Fi and MQTT passwords are sent. Empty (the default) means off:
+  TasmoFleet then sends nothing anywhere and works as without the builder; stored build profiles stay as they are.
+- **Token** (`BUILDER_TOKEN`): the builder's `TASMOFLEET_BUILDER_TOKEN`. Write-only. It is bound to
+  the address it was entered for: a changed address (another host, port, scheme or path) needs the token entered again
+  in the same save, or it is removed.
+
+Both apply at once, without a restart. Clearing the address stops a running build. A token that cannot be read (the
+database was moved without its `secret.key`) turns the builder off until it is entered again. TasmoFleet follows no
+redirect and no proxy from its environment when it talks to the builder, and it needs the firmware cache
+(`FIRMWARE_BASE_URL`) for builds: the image goes there.
+
+A build sends the profile's tag, env and files, then asks the builder every 2 seconds for the state and the new part of
+the log. TasmoFleet keeps the last 256 KiB of the log, with the values of `#define` and `-D` names that contain PASS,
+PWD, KEY, SECRET or TOKEN (four characters or more) and the same values anywhere else in the log replaced by
+`[hidden]`. This is best effort: a value that is split, encoded or built at compile time can still show. When the build
+ends, TasmoFleet tells the builder to delete it (log and image), whatever the result. One build runs at a time, and the
+newest 10 builds of each profile are kept (with their logs; the images stay until you delete them on the firmware
+page).
+
+A finished image goes through the same checks as an uploaded one (see
+[custom firmware](security/custom-firmware.md)): the version is the tag without its `v` (`v15.0.1` becomes
+`15.0.1`), the build name is `tasmota`, the label is `<profile> #<build>`. The chip family comes from the image header;
+if it is not the profile's family, the image is deleted again and the build fails. An env whose name contains `solo1`
+is stored as a single-core (`tasmota32solo1`) image; any other ESP32 env as the dual-core `tasmota32` build, so give a
+solo1 build an env name with `solo1` in it. A rebuild that produces exactly the bytes of an image already stored fails
+with "this exact file is already stored": that image is still there.
+
+If TasmoFleet stops or restarts during a build, the build is cancelled on the builder and marked failed. If the
+builder restarts, it forgets its builds; TasmoFleet marks the build failed ("the builder no longer knows this build").
+A builder that does not answer for a minute fails the build too (up to 30 seconds later, when its last request waits
+for the full request timeout).
+
+Profile files are sealed with TasmoFleet's `secret.key`. If the database was moved without it, the files of a profile
+cannot be read: a build and every change of that profile fail. Delete the profile and create it again with its files.
 
 ## Licenses
 

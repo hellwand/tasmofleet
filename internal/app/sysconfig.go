@@ -144,7 +144,7 @@ var anywhere = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustPars
 func brokerAddrAllowed(ip netip.Addr) bool { return tasmota.IPAllowed(ip, anywhere) }
 
 // applyLiveSettings hands changed settings to the components that follow them
-// without a restart: backup retention, the update engine, the health tracker.
+// without a restart: backup retention, the update engine, the health tracker, the firmware builder.
 func (a *runtime) applyLiveSettings(e sysconfig.Event) {
 	changed := func(keys ...string) bool {
 		for _, k := range keys {
@@ -163,6 +163,9 @@ func (a *runtime) applyLiveSettings(e sysconfig.Event) {
 	}
 	if changed("POLL_INTERVAL", "TELEPERIOD") && a.tracker != nil {
 		a.tracker.SetIntervals(staleAfter(c.TelePeriod), c.PollInterval)
+	}
+	if changed("BUILDER_URL", "BUILDER_TOKEN") && a.builder != nil {
+		a.builder.Configure(c.BuilderURL, c.BuilderToken)
 	}
 }
 

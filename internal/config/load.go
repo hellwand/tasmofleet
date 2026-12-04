@@ -445,6 +445,7 @@ func (c Config) validateOperational(bad func(key, msg string)) {
 		bad("AUDIT_RETENTION", "must be at least 24h (1 day)")
 	}
 	c.validateNotify(bad)
+	c.validateBuilder(bad)
 	if c.DiscoveryScanInterval < time.Hour {
 		bad("DISCOVERY_SCAN_INTERVAL", "must be at least 1h")
 	}
@@ -460,6 +461,26 @@ func (c Config) validateOperational(bad func(key, msg string)) {
 		if p.Addr().Is4() && p.Bits() < 22 || p.Addr().Is6() {
 			bad("DISCOVERY_SCAN_CIDRS", p.String()+": a scan covers at most 1024 IPv4 addresses (/22)")
 		}
+	}
+}
+
+// validateBuilder checks the firmware builder's address (#896): http or https with a host, no user info (the
+// token goes in its own field) and nothing after the path a request could not use. Empty is off.
+func (c Config) validateBuilder(bad func(key, msg string)) {
+	if strings.ContainsAny(c.BuilderToken, "\r\n\x00") {
+		bad("BUILDER_TOKEN", "must be one line")
+	}
+	if c.BuilderURL == "" {
+		return
+	}
+	u, err := url.Parse(c.BuilderURL)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
+		bad("BUILDER_URL", "must be an http:// or https:// address such as http://tasmofleet-builder:8095")
+	case u.User != nil:
+		bad("BUILDER_URL", "must not contain a user name or password; the token has its own field")
+	case u.RawQuery != "" || u.Fragment != "":
+		bad("BUILDER_URL", "must not contain a query or a fragment")
 	}
 }
 

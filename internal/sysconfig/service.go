@@ -179,9 +179,10 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	svc.cur = cur
 	svc.cur = svc.bindSecrets(svc.cur)
 	for k, bound := range svc.mismatch {
-		if strings.HasPrefix(k, "NOTIFY_") {
+		if strings.HasPrefix(k, "NOTIFY_") || k == "BUILDER_TOKEN" {
 			// The target of a notification secret is a webhook address in full (its path or query can
-			// be the credential) or a mail login: never printed, only that it changed.
+			// be the credential) or a mail login, that of the builder token the builder address: never
+			// printed, only that it changed.
 			skipped[k] = errors.New("the stored secret was entered for another target; enter it again")
 			o.Log.Warn("stored secret not used: its target changed", "component", "sysconfig", "key", k)
 			continue
@@ -211,6 +212,9 @@ var secretTargets = map[string]func(config.Config) string{
 	// server's host, port, security mode (a downgrade to none included) and user. Without this, an admin could point
 	// the address at a host of their own and read the stored secret there.
 	"NOTIFY_WEBHOOK_SECRET": func(c config.Config) string { return strings.TrimSpace(c.NotifyWebhookURL) }, // the whole address: scheme, host, port, path, query
+	// The builder token goes with the profile files to the builder address (#896): bound to that address as a
+	// whole, like the webhook secret, so a changed address (another host, scheme, port or path) needs it again.
+	"BUILDER_TOKEN": func(c config.Config) string { return strings.TrimSpace(c.BuilderURL) },
 	"NOTIFY_SMTP_PASSWORD": func(c config.Config) string {
 		if c.NotifySMTPHost == "" {
 			return ""
@@ -230,6 +234,8 @@ func setSecret(c *config.Config, key, v string) {
 		c.NotifyWebhookSecret = v
 	case "NOTIFY_SMTP_PASSWORD":
 		c.NotifySMTPPassword = v
+	case "BUILDER_TOKEN":
+		c.BuilderToken = v
 	}
 }
 
@@ -286,6 +292,9 @@ func (s *Service) effective(c config.Config) config.Config {
 	}
 	if s.unreadable["OIDC_CLIENT_SECRET"] {
 		c.AuthMode = "local"
+	}
+	if s.unreadable["BUILDER_TOKEN"] {
+		c.BuilderURL = "" // the builder is off: it never gets the profile files without its token
 	}
 	return c
 }
@@ -703,6 +712,8 @@ func secretValue(c config.Config, key string) string {
 		return c.NotifyWebhookSecret
 	case "NOTIFY_SMTP_PASSWORD":
 		return c.NotifySMTPPassword
+	case "BUILDER_TOKEN":
+		return c.BuilderToken
 	}
 	return ""
 }

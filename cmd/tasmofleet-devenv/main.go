@@ -302,6 +302,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	_, _ = fmt.Fprintf(out, "DEVENV_UPSTREAM_URL=http://%s\n", upstream.Addr)
 	_, _ = fmt.Fprintf(out, "DEVENV_UPSTREAM_GITHUB_URL=http://%s/github\n", upstream.Addr)
 	_, _ = fmt.Fprintf(out, "DEVENV_FW_VERSION=%s\n", *fwVersion)
+	builderAddr, stopBuilder, err := startFakeBuilder(*fixtures, *bind)
+	if err != nil {
+		return err
+	}
+	defer stopBuilder()
+	// Not TASMOFLEET_ variables: a spec that needs the builder sets it on the settings page, every other run keeps
+	// it off as in a default install.
+	_, _ = fmt.Fprintf(out, "DEVENV_BUILDER_URL=http://%s\nDEVENV_BUILDER_TOKEN=%s\n", builderAddr, BuilderToken)
 	var idp *oidcmock.Server
 	if len(redirects) > 0 {
 		var err error

@@ -25,6 +25,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/auth"
 	"github.com/hellwand/tasmofleet/internal/backup"
+	"github.com/hellwand/tasmofleet/internal/builder"
 	"github.com/hellwand/tasmofleet/internal/changelog"
 	"github.com/hellwand/tasmofleet/internal/clock"
 	"github.com/hellwand/tasmofleet/internal/config"
@@ -141,6 +142,7 @@ type runtime struct {
 	templates       *templates.Manager   // the GPIO templates tab and its apply job (#327); nil until setupSettings ran
 	rules           *sysconfig.Rules
 	cache           firmware.Cache
+	builder         *builder.Service // the optional firmware builder (#896); off without BUILDER_URL
 	restore         *restore.Manager
 	fwReach         *FWReachLearner // what devices reach (D11); nil in tests that do not need it
 	devLocks        *devlock.Locks
@@ -169,6 +171,9 @@ func (a *runtime) run(ctx context.Context) error {
 	// at once. Tasks started with goBG must not be started once this Wait has begun.
 	defer func() {
 		cancelBG()
+		if a.builder != nil {
+			a.builder.Close() // a running build is cancelled on the builder and marked failed while the store is open
+		}
 		a.bgWG.Wait()
 	}()
 	a.bgContext = bg
@@ -228,6 +233,7 @@ func (a *runtime) run(ctx context.Context) error {
 	if err := a.setupFirmware(); err != nil {
 		return err
 	}
+	a.setupBuilder(bg)                                                           // after the firmware cache: built images go into its custom path
 	a.fwReach = newFWReachLearner(a.svc.Store, a.svc.Audit, clock.Real{}, a.log) // before OTA and restore: both report to it
 	a.setupDeviceCmd()                                                           // before the OTA engine: its "Send command" jobs run through it
 	a.startFWRecheck(bg)                                                         // needs a.fwHolds, set by setupDeviceCmd

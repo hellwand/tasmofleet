@@ -1,0 +1,4 @@
+---
+section: Added
+---
+The firmware builder is off until both its **Address** (`BUILDER_URL`, `http://` or `https://`, needs a step-up) and its **Token** (`BUILDER_TOKEN`, write-only and bound to that address) are set in System, Settings, Advanced, Firmware builder; both apply without a restart, and with no address TasmoFleet sends nothing. Build profiles (a Tasmota tag, a PlatformIO env, a chip family and the allow-listed build files) are stored with their files sealed, and a build is followed every 2 seconds: its log is kept redacted (values of PASS, PWD, KEY, SECRET and TOKEN defines and flags) up to the last 256 KiB, and a finished image is stored as a custom firmware image (version from the tag, label `<profile> #<build>`), unless its chip family differs from the profile's (#895, #896, thanks @Noschvie)

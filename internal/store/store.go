@@ -385,6 +385,7 @@ type Store interface {
 	HardwareStore
 	SystemSettingsStore
 	PrefsStore
+	BuildStore
 	Ping(ctx context.Context) error
 	Close() error
 }

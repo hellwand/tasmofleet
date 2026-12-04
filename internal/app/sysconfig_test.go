@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/builder"
 	"github.com/hellwand/tasmofleet/internal/config"
 	"github.com/hellwand/tasmofleet/internal/metrics"
 	"github.com/hellwand/tasmofleet/internal/model"
@@ -223,5 +224,31 @@ func TestPrivateSubnetsSuggestion(t *testing.T) {
 		if got := privateSubnets(tc.addrs); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Why (#896): BUILDER_URL and BUILDER_TOKEN apply live. Saving them on the settings page must turn the running
+// builder service on, and clearing them must turn it off at once (no request leaves after that), without a restart.
+func TestBuilderFollowsTheSettingsPageLive(t *testing.T) {
+	a := liveRuntime(t)
+	a.builder = builder.New(builder.Options{})
+	t.Cleanup(a.builder.Close)
+	a.svc.Sys.Subscribe(a.applyLiveSettings)
+	apply := func(v map[string]string, clear ...string) {
+		t.Helper()
+		if _, err := a.svc.Sys.Apply(t.Context(), sysconfig.Request{Actor: "a", Values: v, Clear: clear, StepUp: sysconfig.StepUp{Done: true, Possible: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.builder.Enabled() {
+		t.Fatal("the builder is on by default")
+	}
+	apply(map[string]string{"BUILDER_URL": "http://builder:8095", "BUILDER_TOKEN": "0123456789abcdef0123456789abcdef"})
+	if !a.builder.Enabled() {
+		t.Fatal("saving the address and the token did not turn the builder on")
+	}
+	apply(map[string]string{"BUILDER_URL": ""}, "BUILDER_TOKEN")
+	if a.builder.Enabled() {
+		t.Fatal("clearing the address left the builder on")
 	}
 }

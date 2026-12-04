@@ -1046,6 +1046,37 @@ them. The update page offers them as `custom: <label>`, never as default or reco
 The same Guard applies; audit: `firmware.custom.upload`, `firmware.custom.use`,
 `firmware.delete`. Security notes: docs/security/custom-firmware.md.
 
+### 8.7 Firmware builder, TasmoFleet side (package `builder`, #895, #896)
+
+Optional and off by default. `BUILDER_URL` (http or https with a host, no user info; step-up) and `BUILDER_TOKEN`
+(secret, bound to the whole trimmed address like `NOTIFY_WEBHOOK_SECRET`) are live settings in the Firmware group;
+`runtime.applyLiveSettings` hands them to `builder.Service.Configure`. The builder is on only with an address and a
+bound, readable token; otherwise nothing is sent and no goroutine runs. The container itself (`tasmofleet-builder`,
+packages `builderd` and `builderapi`) is described in docs/firmware-builder.md and docs/security/firmware-builder.md.
+
+Migration 0055 adds `build_profiles` (kind files, generated or shared; the last two and `device_build_profile` serve
+#1049 and #897 in 0.54.1), `build_profile_files` (content sealed with the store's secretbox, size, SHA-256; the file
+name allow-list lives in Go, `builderapi.AllowedFiles`), `firmware_builds` and `device_build_profile`. A profile of
+kind files has a name (1 to 40 characters, unique), a chip family, a PlatformIO env, a Tasmota release tag and up to
+the four allow-listed files; it is checked with `builderapi.BuildRequest.Validate`, so a stored profile can always be
+sent. The service returns profiles and builds with file names, sizes and SHA-256 only, never contents.
+
+One build at a time. `StartBuild` stores a queued row (with a snapshot of name, tag and env and the SHA-256 of the
+inputs), posts the profile and keeps the builder's id (`remote_id`). The post runs without the service's lock (the
+slot is marked as starting), so `Enabled`, `Configure` and `Close` never wait for it; a settings change or a stop during
+the post fails the build and sends DELETE with the client it was posted with. A poller asks for the state and the new
+part of the log every 2 s, and after a final state reads the log to its end (at most builderd's 8 MiB); complete lines are redacted (values of `#define` and `-D` names matching PASS, PWD, KEY, SECRET or
+TOKEN with 4 or more characters, and the literal values of such names in the profile's files) and the stored log keeps
+the last 256 KiB. On success the image is streamed into `firmware.Custom.AddCustom` (version = tag without `v`,
+variant `tasmota`, single core when the env contains `solo1`, label `<profile> #<build>`, actor = who started it); the
+bytes must match the size and SHA-256 the builder reported, and the family from the header must be the profile's,
+else `Manager.Delete` removes the artifact and the build fails. Same bytes as a stored image: AddCustom refuses, the
+build fails. Every final state sends DELETE for the build to the builder. A settings change, a cancel, a stop of
+TasmoFleet, a 404 (the builder restarted) or a minute without an answer (measured in time, not in polls) end the build; `Recover` fails the rows a
+previous run left active (after a DELETE for each). The newest 10 final builds per profile are kept. Errors from the
+builder keep only the status and builderd's short error field (capped, redacted). The image then follows 8.6: the
+Guard, Select, the engine and the firmware server are unchanged.
+
 ---
 
 ## 9. OTA state machine (package `ota`)

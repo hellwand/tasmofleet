@@ -101,6 +101,10 @@ var fields = []Field{
 		Help: "How often the sources are asked for new versions in the background, e.g. 6h. 0 = only when TasmoFleet starts."},
 	{Key: "FIRMWARE_KEEP_RELEASES", Group: GroupFirmware, Label: "Keep the newest firmware versions", Apply: Live,
 		Help: "After each check for new versions and once a day, cached firmware older than the newest this many versions is deleted. Files a queued or running update needs and uploads stay. 0 = keep all."},
+	{Key: "BUILDER_URL", Group: GroupFirmware, Label: "Firmware builder address", Apply: Live, StepUp: StepUpAlways,
+		Help: "Optional. Address of a tasmofleet-builder container, e.g. http://tasmofleet-builder:8095; a builder on another host through a TLS proxy with https://. Build profiles, with their Wi-Fi and MQTT passwords, are sent here. Empty = off."},
+	{Key: "BUILDER_TOKEN", Group: GroupFirmware, Label: "Firmware builder token", Apply: Live, Secret: true,
+		Help: "Write-only. The builder's TASMOFLEET_BUILDER_TOKEN. Sent only to the address it was entered for; change the address and it must be entered again."},
 
 	{Key: "OTA_PARALLEL", Group: GroupOTA, Label: "Devices updating at the same time", Apply: Live, Help: "Applies to the whole fleet."},
 	{Key: "OTA_RESTORE_OTAURL", Bool: true, Group: GroupOTA, Label: "Give devices their old update address back", Apply: Live,

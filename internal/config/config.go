@@ -141,6 +141,12 @@ type Config struct {
 	// FWAllowSingleSource accepts files that only one configured source
 	// offers (no cross-check possible); default refuses them.
 	FWAllowSingleSource bool `env:"FIRMWARE_ALLOW_SINGLE_SOURCE" ui:"true" default:"false"`
+	// BuilderURL is the optional firmware builder (#896): an http:// or https:// address; empty turns the
+	// builder off and TasmoFleet works as without it. BuilderToken is its bearer token. The token is bound to
+	// the whole address it was entered for (like the webhook secret): the address decides where the build
+	// files with their Wi-Fi and MQTT passwords go, so a new address needs the token entered again.
+	BuilderURL   string `env:"BUILDER_URL" ui:"true"`
+	BuilderToken string `env:"BUILDER_TOKEN" ui:"true" secret:"true"`
 	// FWUpstreamOverride replaces all sources with one upstream at this URL
 	// (tests and dev only; the host allowlist then is that URL's host).
 	FWUpstreamOverride string `env:"FIRMWARE_UPSTREAM_OVERRIDE"`

@@ -550,6 +550,25 @@ means nothing stops you: you have to know it. The full working rules are in
   key with `KEY=`.
 - **Enforced:** `internal/config` tests.
 
+## Firmware builder
+
+### A secret sent to an address the admin can change (#896)
+
+The builder address decides where the profile files (Wi-Fi and MQTT passwords) and the builder token go. Kept as a
+plain secret, the token would follow any new address: a step-up admin could point `BUILDER_URL` at a host of their
+own and collect it with the next build. Like the webhook secret, `BUILDER_TOKEN` is bound to the whole address
+(`secretTargets` in `internal/sysconfig/service.go`), and the builder is on only when both are set: after a change
+without the token the client sends nothing. When you add a setting that names where a secret goes, bind the secret
+to it the same way.
+
+### The builder forgets builds, and the same bytes are refused (#896)
+
+`builderd` keeps one build record in memory: a restart answers 404 for every id, and the next POST drops the previous
+build. TasmoFleet treats a 404 as a lost build, sends DELETE after every final state (the builder keeps the unredacted
+log and the image until then) and fails the rows a crash left active at start. A rebuild with exactly the same output
+fails in `AddCustom` ("already stored"); devenv's fake builder writes the build id into its images for that reason.
+Redact the build log only in whole lines: a poll can end in the middle of a `#define STA_PASS1 "..."` line.
+
 ## Repository administration
 
 ### Moving the repository to an organization (#690)
