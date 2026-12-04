@@ -94,12 +94,14 @@ func (h *handler) deviceNameAdopt(w http.ResponseWriter, r *http.Request) {
 		}
 		next := d
 		next.Name = seen
-		// Written only if the device is still the one the page showed: an edit made meanwhile is not lost.
-		switch err := cas.UpdateIf(r.Context(), actor(r), d, next); {
+		// Written only if the device is still the one the page showed: an edit made meanwhile is not lost. The answer is
+		// stored whether or not the browser still waits for the card (#1516).
+		ctx := context.WithoutCancel(r.Context())
+		switch err := cas.UpdateIf(ctx, actor(r), d, next); {
 		case errors.Is(err, inventory.ErrConflict):
 			return "The device changed meanwhile. Check it below."
 		case err != nil:
-			h.log.WarnContext(r.Context(), "adopt device name", "device", d.ID, "err", err)
+			h.log.WarnContext(ctx, "adopt device name", "device", d.ID, "err", err)
 			return "The name could not be changed. The server log has the details."
 		}
 		return ""
@@ -110,11 +112,12 @@ func (h *handler) deviceNameAdopt(w http.ResponseWriter, r *http.Request) {
 // reports another DeviceName.
 func (h *handler) deviceNameKeep(w http.ResponseWriter, r *http.Request) {
 	h.nameAnswer(w, r, func(d model.Device, seen string) string {
-		switch err := h.d.DeviceNames.DismissDeviceName(r.Context(), d.ID, seen); {
+		ctx := context.WithoutCancel(r.Context()) // stored whether or not the browser still waits (#1516)
+		switch err := h.d.DeviceNames.DismissDeviceName(ctx, d.ID, seen); {
 		case errors.Is(err, store.ErrConflict):
 			return nameStale
 		case err != nil:
-			h.log.WarnContext(r.Context(), "keep device name", "device", d.ID, "err", err)
+			h.log.WarnContext(ctx, "keep device name", "device", d.ID, "err", err)
 			return "The answer could not be saved. The server log has the details."
 		}
 		h.recordFirmware(r, "device.name_kept", "device:"+strconv.FormatInt(int64(d.ID), 10),

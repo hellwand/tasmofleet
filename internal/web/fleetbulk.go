@@ -79,14 +79,15 @@ func (h *handler) bulkForm(w http.ResponseWriter, r *http.Request, key, none str
 
 // bulkDone redirects to the page with the result as numbers; backupsNotice words it. An error after
 // some files went still says how many went; the audit entry has the rest. none is the nothing= key of the action
-// for a service that found nothing selected: the sentence differs between a backup and a file.
-func (h *handler) bulkDone(w http.ResponseWriter, r *http.Request, key, none string, res backup.BulkResult, err error) {
+// for a service that found nothing selected: the sentence differs between a backup and a file. ctx is the context
+// the work ran under (see bulkWork): the line about its error is logged with it, so it keeps its level.
+func (h *handler) bulkDone(ctx context.Context, w http.ResponseWriter, r *http.Request, key, none string, res backup.BulkResult, err error) {
 	q := url.Values{"ok": {key}, "n": {strconv.Itoa(res.Runs)}, "f": {strconv.Itoa(res.Files)}, "b": {strconv.FormatInt(res.Bytes, 10)},
 		"d": {strconv.Itoa(res.Devices)}, "l": {strconv.Itoa(res.Left)}}
 	switch {
 	case err == nil:
 	case res.Files > 0:
-		h.log.WarnContext(r.Context(), "bulk backup action stopped by an error", "action", key, "err", err)
+		h.log.WarnContext(ctx, "bulk backup action stopped by an error", "action", key, "err", err)
 		q.Set("ok", "bulk-partial")
 	case errors.Is(err, backup.ErrNothingSelected):
 		nothingBack(w, r, fleetPath, none)
@@ -100,6 +101,11 @@ func (h *handler) bulkDone(w http.ResponseWriter, r *http.Request, key, none str
 	}
 	redirect(w, r, fleetPath+"?"+q.Encode())
 }
+
+// bulkWork is the context a confirmed bulk delete runs under: the work finishes whether or not the browser still
+// waits, because a request that ended must not leave half of what the person confirmed done (#1516). The form and
+// the plan were read under the request; only the deletes use this.
+func bulkWork(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
 
 // bulkNotice words the result a bulk action redirected with; "" for any other page state.
 func bulkNotice(q url.Values) string {
@@ -143,8 +149,9 @@ func (h *handler) orphansDelete(w http.ResponseWriter, r *http.Request) {
 		h.notFound(w, r)
 		return
 	}
-	res, err := h.bulk().DeleteOrphanRuns(r.Context(), actor(r), ids)
-	h.bulkDone(w, r, "orphans-deleted", "selected", res, err)
+	ctx := bulkWork(r)
+	res, err := h.bulk().DeleteOrphanRuns(ctx, actor(r), ids)
+	h.bulkDone(ctx, w, r, "orphans-deleted", "selected", res, err)
 }
 
 // orphansDeleteConfirm is the confirmation of "Delete selected" for the backups of deleted devices.
@@ -203,8 +210,9 @@ func (h *handler) unrefDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := h.bulk().DeleteUnreferenced(r.Context(), actor(r), paths)
-	h.bulkDone(w, r, "unref-deleted", "file", res, err)
+	ctx := bulkWork(r)
+	res, err := h.bulk().DeleteUnreferenced(ctx, actor(r), paths)
+	h.bulkDone(ctx, w, r, "unref-deleted", "file", res, err)
 }
 
 // unrefDeleteConfirm is the confirmation of "Delete all" as a page: every file listed now.
@@ -281,12 +289,13 @@ func (h *handler) pruneNow(w http.ResponseWriter, r *http.Request) {
 	}
 	skipped := len(ids) - len(take)
 	if len(take) == 0 {
-		h.bulkDone(w, r, "pruned-now", "prune", backup.BulkResult{Left: skipped}, nil)
+		h.bulkDone(r.Context(), w, r, "pruned-now", "prune", backup.BulkResult{Left: skipped}, nil)
 		return
 	}
-	res, err := h.bulk().PruneNow(r.Context(), actor(r), take)
+	ctx := bulkWork(r)
+	res, err := h.bulk().PruneNow(ctx, actor(r), take)
 	res.Left += skipped
-	h.bulkDone(w, r, "pruned-now", "prune", res, err)
+	h.bulkDone(ctx, w, r, "pruned-now", "prune", res, err)
 }
 
 // pruneNowConfirm is "Prune now" as a page: what the Storage card's list would take now.

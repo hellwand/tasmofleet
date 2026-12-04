@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/policy"
@@ -186,5 +188,43 @@ func TestTextGrowth(t *testing.T) {
 		if got := textGrowth(tt.cmd, tt.have, tt.want); got != tt.grow {
 			t.Errorf("%s %q -> %q: %d, want %d", tt.cmd, tt.have, tt.want, got, tt.grow)
 		}
+	}
+}
+
+// Why (#1516): Refresh identity reads the device and then audits a topic that changed (device.topic_changed) with a
+// second read of the stored device. Under the request's context that read fails when the tab closes, and the audit
+// row of a change that was stored is never written. The work runs to its end instead, and it is bounded: the server
+// has no write timeout, so the probe needs its own limit now that the browser's patience no longer is one.
+func TestRefreshIdentityFinishesWhenTheBrowserLeaves(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.pr.leave = cancel
+	e.postWithContext(t, ctx, "/devices/1/probe", url.Values{"csrf": {"tok"}})
+	if len(e.pr.refreshs) != 1 {
+		t.Fatalf("refreshs %v", e.pr.refreshs)
+	}
+	if e.pr.ctxErr != nil {
+		t.Errorf("the probe's context ended with the request (%v): its topic audit read would fail", e.pr.ctxErr)
+	}
+	if d := e.pr.deadline; d <= 0 || d > 30*time.Second {
+		t.Errorf("deadline %v: a detached probe needs a bound of at most 30s, or a dead device holds it forever", d)
+	}
+}
+
+// Why (#1516): the probe's 30 s bound can end it where no device was asked: while another MQTT command holds the
+// device's topic, or in a pause. The prober then returns the bare deadline error, and the card said "The device sent
+// an answer that did not fit", a cause that is false. An expired bound is the same sentence as a device that did not
+// answer in time.
+func TestRefreshIdentityBoundExpiredSaysTheDeviceTookTooLong(t *testing.T) {
+	e := setup(t)
+	e.pr.err = context.DeadlineExceeded
+	rec := e.postWithContext(t, t.Context(), "/devices/1/probe", url.Values{"csrf": {"tok"}})
+	body := rec.Body.String()
+	if !strings.Contains(body, "The device took too long to answer") {
+		t.Errorf("an expired bound is not worded as a timeout:\n%s", body)
+	}
+	if strings.Contains(body, "did not fit") {
+		t.Errorf("an expired bound is blamed on an answer that never came:\n%s", body)
 	}
 }

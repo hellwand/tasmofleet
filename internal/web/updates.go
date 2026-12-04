@@ -1546,7 +1546,9 @@ func (h *handler) batchCancel(w http.ResponseWriter, r *http.Request) {
 	if !ok || !h.needAdminForBatch(w, r, id) {
 		return
 	}
-	switch err := h.d.OTA.CancelBatch(r.Context(), actor(r), id); {
+	// Once accepted, the cancel reaches every job whether or not the browser still waits (#1516).
+	ctx := context.WithoutCancel(r.Context())
+	switch err := h.d.OTA.CancelBatch(ctx, actor(r), id); {
 	case err == nil, errors.Is(err, ota.ErrNotActive):
 	case errors.Is(err, store.ErrNotFound):
 		h.fail(w, r, err)
@@ -1554,7 +1556,7 @@ func (h *handler) batchCancel(w http.ResponseWriter, r *http.Request) {
 	default:
 		// Some jobs could not be cancelled; the others were. The batch page
 		// shows the resulting states.
-		h.log.WarnContext(r.Context(), "cancel batch", "batch", id, "err", err)
+		h.log.WarnContext(ctx, "cancel batch", "batch", id, "err", err)
 	}
 	redirect(w, r, "/transactions/"+strconv.FormatInt(int64(id), 10))
 }
@@ -1579,7 +1581,8 @@ func (h *handler) jobCancel(w http.ResponseWriter, r *http.Request) {
 	case !h.needAdminFor(w, r, job):
 		return
 	}
-	switch err := h.d.OTA.Cancel(r.Context(), actor(r), model.JobID(n)); {
+	// Once accepted, the cancel and its audit row finish whether or not the browser still waits (#1516).
+	switch err := h.d.OTA.Cancel(context.WithoutCancel(r.Context()), actor(r), model.JobID(n)); {
 	case errors.Is(err, ota.ErrNotActive):
 		http.Error(w, "job is not active", http.StatusConflict)
 	case errors.Is(err, store.ErrNotFound):

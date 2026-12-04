@@ -21,21 +21,51 @@ type bulkBackups struct {
 	paths               [][]string
 	res, plan           backup.BulkResult
 	err                 error
+	// leave is called once the first item is done: the person closes the tab part-way (#1516). handled counts
+	// the items done; like the real service a loop stops with the context's error once its context ends.
+	leave   func()
+	handled int
+}
+
+// work handles n items one by one the way the backup service does: each checks its context first.
+func (b *bulkBackups) work(ctx context.Context, n int) (backup.BulkResult, error) {
+	res := backup.BulkResult{}
+	for i := 0; i < n; i++ {
+		if err := ctx.Err(); err != nil {
+			res.Left = n - i
+			return res, err
+		}
+		b.handled++
+		res.Files++
+		if i == 0 && b.leave != nil {
+			b.leave()
+		}
+	}
+	return res, nil
 }
 
 func (b *bulkBackups) PlanOrphanRuns(context.Context, []model.BackupID) (backup.BulkResult, error) {
 	return b.plan, b.err
 }
-func (b *bulkBackups) DeleteOrphanRuns(_ context.Context, _ string, ids []model.BackupID) (backup.BulkResult, error) {
+func (b *bulkBackups) DeleteOrphanRuns(ctx context.Context, _ string, ids []model.BackupID) (backup.BulkResult, error) {
 	b.orphanIDs = append(b.orphanIDs, ids)
+	if b.leave != nil {
+		return b.work(ctx, len(ids))
+	}
 	return b.res, b.err
 }
-func (b *bulkBackups) DeleteUnreferenced(_ context.Context, _ string, paths []string) (backup.BulkResult, error) {
+func (b *bulkBackups) DeleteUnreferenced(ctx context.Context, _ string, paths []string) (backup.BulkResult, error) {
 	b.paths = append(b.paths, paths)
+	if b.leave != nil {
+		return b.work(ctx, len(paths))
+	}
 	return b.res, b.err
 }
-func (b *bulkBackups) PruneNow(_ context.Context, _ string, ids []model.BackupID) (backup.BulkResult, error) {
+func (b *bulkBackups) PruneNow(ctx context.Context, _ string, ids []model.BackupID) (backup.BulkResult, error) {
 	b.pruneIDs = append(b.pruneIDs, ids)
+	if b.leave != nil {
+		return b.work(ctx, len(ids))
+	}
 	return b.res, b.err
 }
 
@@ -432,5 +462,36 @@ func TestFleetBannerIsNotPartOfTheLiveSignature(t *testing.T) {
 	}
 	if oob := attrOf(regexp.MustCompile(`<section[^>]*id="card-devices"[^>]*>`).FindString(plain), "hx-select-oob"); !strings.Contains(oob, "bk-notice") {
 		t.Errorf("the refresh swaps %q: it must name bk-notice, or a banner outlives the state it announced", oob)
+	}
+}
+
+// Why (#1516): a bulk delete the person confirmed must finish whether or not the browser still waits. The request
+// context ends when the tab closes, and the service stops between two files under it: some backups stay, some are
+// gone, and the audit lists half of an action the person asked for whole. The fake leaves after the first item.
+func TestBulkDeleteFinishesWhenTheBrowserLeaves(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		form       url.Values
+	}{
+		{"orphans", "/devices/backups/orphans/delete", url.Values{"id": {"70", "72", "74"}}},
+		{"unreferenced", "/devices/backups/unreferenced/delete", url.Values{"path": {"a", "b", "c"}}},
+		{"prune", "/devices/backups/prune", url.Values{"id": {"1", "3"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, bb := cleanupEnv(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			bb.leave = cancel
+			tc.form.Set("csrf", "tok")
+			tc.form.Set("confirm", "1")
+			rec := e.postWithContext(t, ctx, tc.path, tc.form)
+			want := len(tc.form["id"]) + len(tc.form["path"])
+			if bb.handled != want {
+				t.Errorf("handled %d of %d after the browser left: the work must not stop with the request", bb.handled, want)
+			}
+			if loc := rec.Header().Get("Location"); strings.Contains(loc, "bulk-partial") {
+				t.Errorf("redirect %q: a request that ended must not turn the work into a partial result", loc)
+			}
+		})
 	}
 }

@@ -37,6 +37,15 @@ type fakeOTA struct {
 	cancelled   []model.JobID
 
 	cancelledBatches []model.BatchID
+
+	// leave is called once the first job of a cancel is done: the person closes the tab part-way (#1516).
+	// batchJobs is how many jobs the batch has; batchDone counts the ones CancelBatch reached, and each is
+	// checked against the context first, like the engine's per-job store work. cancelErr is what the
+	// context said at the end of Cancel, where the engine writes its audit row.
+	leave     func()
+	batchJobs int
+	batchDone int
+	cancelErr error
 }
 
 func (f *fakeOTA) Preview(_ context.Context, reqs []ota.Request) ([]ota.PreviewItem, error) {
@@ -58,12 +67,25 @@ func (f *fakeOTA) Submit(_ context.Context, _ string, reqs []ota.Request) (model
 	}
 	return 7, f.submitErr
 }
-func (f *fakeOTA) Cancel(_ context.Context, _ string, id model.JobID) error {
+func (f *fakeOTA) Cancel(ctx context.Context, _ string, id model.JobID) error {
 	f.cancelled = append(f.cancelled, id)
+	if f.leave != nil {
+		f.leave()
+		f.cancelErr = ctx.Err()
+	}
 	return nil
 }
-func (f *fakeOTA) CancelBatch(_ context.Context, _ string, id model.BatchID) error {
+func (f *fakeOTA) CancelBatch(ctx context.Context, _ string, id model.BatchID) error {
 	f.cancelledBatches = append(f.cancelledBatches, id)
+	for i := 0; i < f.batchJobs; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		f.batchDone++
+		if i == 0 && f.leave != nil {
+			f.leave()
+		}
+	}
 	return nil
 }
 
@@ -274,6 +296,32 @@ func TestBatchPageAndCancel(t *testing.T) {
 	if len(o.cancelledBatches) != 1 || o.cancelledBatches[0] != 7 || len(o.cancelled) != 1 || o.cancelled[0] != 1 {
 		t.Fatalf("batches %v jobs %v", o.cancelledBatches, o.cancelled)
 	}
+}
+
+// Why (#1516): Cancel is a promise to stop every job of the batch, and the engine writes the audit row of a cancel
+// with the context it is given. A request that ended (the tab closed after the click) must neither leave the later
+// jobs of the batch running nor lose the transaction.cancel row; both are the engine's work, not the browser's.
+func TestCancelFinishesWhenTheBrowserLeaves(t *testing.T) {
+	t.Run("batch", func(t *testing.T) {
+		e, o, _, _ := setupOTA(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		o.batchJobs, o.leave = 3, cancel
+		e.postWithContext(t, ctx, "/transactions/7/cancel", url.Values{"csrf": {"tok"}})
+		if o.batchDone != 3 {
+			t.Errorf("CancelBatch reached %d of 3 jobs after the browser left", o.batchDone)
+		}
+	})
+	t.Run("job", func(t *testing.T) {
+		e, o, _, _ := setupOTA(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		o.leave = cancel
+		e.postWithContext(t, ctx, "/jobs/1/cancel", url.Values{"csrf": {"tok"}})
+		if len(o.cancelled) != 1 || o.cancelErr != nil {
+			t.Errorf("cancelled %v, context error %v: the engine's audit row needs a live context", o.cancelled, o.cancelErr)
+		}
+	})
 }
 
 func TestFirmwarePageAndAdminActions(t *testing.T) {

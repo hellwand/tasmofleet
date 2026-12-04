@@ -101,6 +101,9 @@ func (f *fakeInv) UpdateIf(ctx context.Context, _ string, expected, next model.D
 	if f.beforeUpdateIf != nil {
 		f.beforeUpdateIf()
 	}
+	if err := ctx.Err(); err != nil { // the store's write fails when its context has ended
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	moved, err := f.checkMove(ctx, expected, next)
@@ -201,6 +204,12 @@ type fakeProber struct {
 	err      error
 	refreshs []model.DeviceID
 	actors   []string
+	// leave is called inside Refresh: the person closes the tab while the probe runs (#1516). ctxErr is what the
+	// context said afterwards (auditTopic reads the device and writes its row with it); deadline is the time left
+	// when Refresh began, 0 for a context without one.
+	leave    func()
+	ctxErr   error
+	deadline time.Duration
 }
 
 func (f *fakeProber) Describe(_ context.Context, d model.Device) (model.Device, error) {
@@ -210,9 +219,16 @@ func (f *fakeProber) Describe(_ context.Context, d model.Device) (model.Device, 
 	d.MAC, d.Name = f.describe.MAC, f.describe.Name
 	return d, nil
 }
-func (f *fakeProber) Refresh(_ context.Context, id model.DeviceID, actor string) error {
+func (f *fakeProber) Refresh(ctx context.Context, id model.DeviceID, actor string) error {
 	f.refreshs = append(f.refreshs, id)
 	f.actors = append(f.actors, actor)
+	if dl, ok := ctx.Deadline(); ok {
+		f.deadline = time.Until(dl)
+	}
+	if f.leave != nil {
+		f.leave()
+		f.ctxErr = ctx.Err()
+	}
 	return f.err
 }
 

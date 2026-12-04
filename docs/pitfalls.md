@@ -334,6 +334,31 @@ means nothing stops you: you have to know it. The full working rules are in
   `TestForgedRestartsWithASilentTopicNeverReadTheIdentityAtTheAddress`, `TestAProbePinnedToMQTTNeverAsksTheAddress`
   (claim T20 of `docs/security/mqtt-transport.md`).
 
+### An accepted write stopped part-way when the browser left (#1516)
+
+- **Happened:** several write handlers passed `r.Context()` to work they had already accepted. `net/http` cancels that
+  context when the browser leaves (a click on another link, a closed tab), so a bulk backup delete stopped between two
+  files, Cancel batch stopped between two jobs, a Refresh identity lost the reload that writes its
+  `device.topic_changed` audit row, and the answers to the device-name notice, the stored table sort and the What's new
+  mark were not stored. The log lines of that work used the same context, so `cancelQuiet` lowered a real error of the
+  work itself to debug.
+- **Rule:** once a write request is accepted (form, authorisation and "API off" checks passed), the work and the log
+  line about its error run under `context.WithoutCancel(r.Context())`, as `auditCustomUse` does; work that talks to a
+  device also gets its own timeout (`refreshTimeout`), because the browser's patience no longer bounds it. Reads that
+  only build the answer stay on `r.Context()`. Bulk power stops with the browser on purpose
+  (`power.go`, "switch nothing more") and must stay that way. Writes of the same shape that this change left alone:
+  `settingsApply` (apply, then persist) and `deviceDelete` (delete the backups, then the device) can leave a half-done
+  state; `importApply`, `discoveryAcceptSelected`, `discoveryDismissSelected`, `firmwareDeleteSelected` and
+  `backupDeleteSelected` stop between items. Single accepted writes still on `r.Context()` (one store call, so
+  nothing is left half done, but the write is lost when the browser leaves): `SetBuildMemory` and its
+  `device.build_forgotten` audit (`updates.go`), `SetKept` (`backupkeep.go`), `DeleteRun` (`backupadmin.go`),
+  `devicemqttpw.go`, `policyrules.go`, `policyrules_ops.go`, `policylive_pause.go`, `sysconfig.go` and `syspush.go`.
+- **Enforced:** `TestBulkDeleteFinishesWhenTheBrowserLeaves`, `TestCancelFinishesWhenTheBrowserLeaves`,
+  `TestRefreshIdentityFinishesWhenTheBrowserLeaves`, `TestNameAnswersAreStoredWhenTheBrowserLeaves`,
+  `TestSortChoiceIsSavedWhenTheBrowserLeaves`, `TestSavePrefIsStoredWhenTheBrowserLeaves`,
+  `TestNewsSeenIsStoredWhenTheBrowserLeaves`, `TestRefreshIdentityBoundExpiredSaysTheDeviceTookTooLong` and
+  `TestWorkErrorAfterTheBrowserLeftStillWarns` in `internal/web`; otherwise convention.
+
 ## Tests
 
 ### A test that depended on the time of day (#340)

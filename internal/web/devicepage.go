@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/policy"
 	"github.com/hellwand/tasmofleet/internal/store"
+	"github.com/hellwand/tasmofleet/internal/tasmota"
 	"github.com/hellwand/tasmofleet/internal/transport"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
@@ -555,6 +557,11 @@ func ruleTitle(r policy.Rule) string {
 	return r.Command + " " + r.Want
 }
 
+// refreshTimeout bounds Refresh identity. The probe runs to its end when the browser leaves (#1516), so the browser's
+// patience no longer ends a wait for a device that does not answer; the same 30 s bound the first probe of an
+// accepted device has (app identifyTimeout).
+const refreshTimeout = 30 * time.Second
+
 func (h *handler) deviceProbe(w http.ResponseWriter, r *http.Request) {
 	d, ok := h.device(w, r)
 	if !ok {
@@ -565,8 +572,16 @@ func (h *handler) deviceProbe(w http.ResponseWriter, r *http.Request) {
 	// Refresh identity reads the device: refused up front when its HTTP API is off and nothing else reaches it.
 	apiOff := h.apiOffBlock(r.Context(), d.ID, transport.ActCommands)
 	var err error
+	// The work, its topic audit row and the log line about its failure do not depend on the browser still waiting.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), refreshTimeout)
+	defer cancel()
 	if apiOff == "" {
-		err = h.d.Prober.Refresh(r.Context(), d.ID, actor(r))
+		err = h.d.Prober.Refresh(ctx, d.ID, actor(r))
+		// The bound can end the probe anywhere (a wait for the device's topic, a pause, a command already sent): all
+		// of it is "the device took too long", worded once in deviceProblem.
+		if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, tasmota.ErrTimeout) {
+			err = fmt.Errorf("%w: %w", tasmota.ErrTimeout, err)
+		}
 	}
 	var attention interface{ Notice() string }
 	if errors.As(err, &attention) {
@@ -575,7 +590,7 @@ func (h *handler) deviceProbe(w http.ResponseWriter, r *http.Request) {
 	if apiOff != "" {
 		failure = apiOff
 	} else if err != nil {
-		failure = h.refreshProblem(r, err)
+		failure = h.refreshProblem(ctx, err)
 	} else {
 		notice = "Identity refreshed."
 		if attention != nil {

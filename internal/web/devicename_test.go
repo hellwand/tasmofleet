@@ -17,7 +17,13 @@ import (
 // the device reports now.
 type fakeNames struct{ inv *fakeInv }
 
-func (f fakeNames) DismissDeviceName(_ context.Context, id model.DeviceID, name string) error {
+func (f fakeNames) DismissDeviceName(ctx context.Context, id model.DeviceID, name string) error {
+	if f.inv.beforeUpdateIf != nil { // the same hook as a write to the stored device: the moment before it
+		f.inv.beforeUpdateIf()
+	}
+	if err := ctx.Err(); err != nil { // the store's write fails when its context has ended
+		return err
+	}
 	f.inv.mu.Lock()
 	defer f.inv.mu.Unlock()
 	d, ok := f.inv.devs[id]
@@ -228,5 +234,35 @@ func TestAdoptDoesNotOverwriteAConcurrentEdit(t *testing.T) {
 	}
 	if !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "changed meanwhile") {
 		t.Fatalf("no conflict message:\n%s", body)
+	}
+}
+
+// Why (#1516): "Use device name" and "Keep" are the admin's answer to a notice, stored when the button is pressed. A
+// request that ended before the write (the tab closed) must not turn the answer into "could not be saved": the
+// store fails a write whose context has ended, and the offer would come back on the next visit as if nobody
+// had answered. Keep also owes its audit row.
+func TestNameAnswersAreStoredWhenTheBrowserLeaves(t *testing.T) {
+	for _, tc := range []struct{ name, path string }{{"adopt", "/devices/1/name/adopt"}, {"keep", "/devices/1/name/keep"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := nameSetup(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e.inv.beforeUpdateIf = cancel
+			e.postWithContext(t, ctx, tc.path, nameForm("Modbus Lüftung Test"))
+			d := e.inv.devs[1]
+			switch tc.name {
+			case "adopt":
+				if d.Name != "Modbus Lüftung Test" {
+					t.Errorf("name %q: the answer was lost with the request", d.Name)
+				}
+			case "keep":
+				if d.KeptDeviceName != "Modbus Lüftung Test" {
+					t.Errorf("kept %q: the answer was lost with the request", d.KeptDeviceName)
+				}
+				if len(e.aud.events) == 0 || e.aud.events[len(e.aud.events)-1].Action != "device.name_kept" {
+					t.Errorf("no device.name_kept audit event: %+v", e.aud.events)
+				}
+			}
+		})
 	}
 }

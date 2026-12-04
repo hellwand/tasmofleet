@@ -1,12 +1,54 @@
 package web
 
 import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/auth"
 	"github.com/hellwand/tasmofleet/internal/model"
 )
+
+// endedPrefs is the preference store with the rule of a database: a write whose context has ended fails with its error.
+type endedPrefs struct{ *fakePrefs }
+
+func (p endedPrefs) SetUserPref(ctx context.Context, u, k, v string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return p.fakePrefs.SetUserPref(ctx, u, k, v)
+}
+
+func (p endedPrefs) DeleteUserPref(ctx context.Context, u, k string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return p.fakePrefs.DeleteUserPref(ctx, u, k)
+}
+
+// leftRequest is a GET of a person whose browser has already gone: its context is cancelled.
+func leftRequest(path string) *http.Request {
+	ctx, cancel := context.WithCancel(auth.WithPrincipal(context.Background(), model.Principal{Subject: "local:op"}))
+	cancel()
+	return httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+}
+
+// Why (#1516): the sort the person picked is saved while the page is built. A browser that left before the write
+// (a quick second click, a closed tab) must not cost the choice: the preference is a single local write that is
+// cheaper to finish than to lose, and the next visit would show the old order.
+func TestSortChoiceIsSavedWhenTheBrowserLeaves(t *testing.T) {
+	prefs := newFakePrefs()
+	h := &handler{d: Deps{Prefs: endedPrefs{prefs}}, log: slog.New(slog.DiscardHandler)}
+	h.sortOf(leftRequest("/devices?sort=firmware&dir=desc"), "devices", tableSort{"name", "asc"})
+	rows, _ := prefs.UserPrefs(t.Context(), "local:op")
+	if rows["sort.devices"] != `{"k":"firmware","d":"desc"}` {
+		t.Errorf("saved %q: the choice was lost with the request", rows["sort.devices"])
+	}
+}
 
 // Why: a string sort puts 15.10.0 before 15.9.0; fleets are updated by version.
 func TestCompareVersions(t *testing.T) {

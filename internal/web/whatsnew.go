@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -154,8 +155,10 @@ func (h *handler) markNewsSeen(r *http.Request) {
 		return
 	}
 	val, _ := marshalPref(latest)
-	if err := h.d.Prefs.SetUserPref(r.Context(), p.Subject, prefNewsSeen, val); err != nil {
-		h.log.WarnContext(r.Context(), "record what's new visit", "err", err)
+	// One local write: the mark is stored whether or not the browser still waits for the page (#1516).
+	ctx := context.WithoutCancel(r.Context())
+	if err := h.d.Prefs.SetUserPref(ctx, p.Subject, prefNewsSeen, val); err != nil {
+		h.log.WarnContext(ctx, "record what's new visit", "err", err)
 	}
 }
 

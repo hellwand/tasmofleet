@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -431,13 +432,15 @@ func (h *handler) savePref(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// One local write: it is stored whether or not the browser still waits for the answer (#1516).
+	ctx := context.WithoutCancel(r.Context())
 	if val == "" {
-		err = h.d.Prefs.DeleteUserPref(r.Context(), p.Subject, key)
+		err = h.d.Prefs.DeleteUserPref(ctx, p.Subject, key)
 	} else {
-		err = h.d.Prefs.SetUserPref(r.Context(), p.Subject, key, val)
+		err = h.d.Prefs.SetUserPref(ctx, p.Subject, key, val)
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r.WithContext(ctx), err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

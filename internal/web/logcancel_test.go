@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/backup"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/store"
 )
@@ -44,6 +46,18 @@ func (e *env) serveWithContext(t *testing.T, ctx context.Context, path string) {
 	req := httptest.NewRequest(http.MethodGet, "/tf"+path, nil).WithContext(ctx)
 	req.Header.Set("X-Test-Role", "admin")
 	e.srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
+}
+
+// postWithContext posts form as an admin straight through the router with the given request context, like
+// serveWithContext does for a page. A test leaves the request part-way by cancelling ctx from inside a fake (#1516).
+func (e *env) postWithContext(t *testing.T, ctx context.Context, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/tf"+path, strings.NewReader(form.Encode())).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Test-Role", "admin")
+	rec := httptest.NewRecorder()
+	e.srv.Config.Handler.ServeHTTP(rec, req)
+	return rec
 }
 
 // stabilityReadFails is a store read that fails the way a database read does when its context ends: with the context's
@@ -226,5 +240,25 @@ func TestCancelQuietLowersOnlyWhatTheClientCaused(t *testing.T) {
 	slog.New(cancelQuiet{slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})}).ErrorContext(gone, "write failed", "err", context.Canceled)
 	if !strings.Contains(buf.String(), "level=ERROR") {
 		t.Errorf("an ERROR record must stay ERROR: %s", buf.String())
+	}
+}
+
+// Why (#1516): once a write is accepted, its work no longer belongs to the browser, so an error from the work is the
+// work's own and keeps its level. The work is detached from the request, but its logger used to see the request's
+// context: a context.Canceled out of the work (a shutdown, a cancel inside the service) was lowered to debug because
+// the person had left, and the half-done bulk delete left no line in a normal log.
+func TestWorkErrorAfterTheBrowserLeftStillWarns(t *testing.T) {
+	logs := captureLog(t)
+	e, bb := cleanupEnv(t)
+	bb.res, bb.err = backup.BulkResult{Files: 2}, context.Canceled
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	e.postWithContext(t, ctx, "/devices/backups/unreferenced/delete", url.Values{"csrf": {"tok"}, "confirm": {"1"}, "path": {"a"}})
+	line := logLineOf(logs.String(), "bulk backup action stopped by an error")
+	if line == "" {
+		t.Fatalf("the handler never logged the stopped action:\n%s", logs)
+	}
+	if !strings.Contains(line, "level=WARN") {
+		t.Errorf("want WARN, got: %s", line)
 	}
 }

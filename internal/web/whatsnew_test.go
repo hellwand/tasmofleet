@@ -73,6 +73,18 @@ func TestWhatsNewMarksVisit(t *testing.T) {
 	}
 }
 
+// Why (#1516): opening What's new clears the dot for good. A browser that left before the write must not bring the
+// dot back on the next page, so the mark is stored whether or not the request still lives.
+func TestNewsSeenIsStoredWhenTheBrowserLeaves(t *testing.T) {
+	prefs := newFakePrefs()
+	h := &handler{d: Deps{Prefs: endedPrefs{prefs}}, log: slog.New(slog.DiscardHandler)}
+	h.markNewsSeen(leftRequest("/whats-new"))
+	rows, _ := prefs.UserPrefs(t.Context(), "local:op")
+	if latest := changelog.Latest(changelog.Embedded()); seenVersion(rows) != latest {
+		t.Errorf("seen %q, want %q: the mark was lost with the request", seenVersion(rows), latest)
+	}
+}
+
 // Why: the dot is drawn on every page from h.page; a user who never opened What's new gets
 // exactly one hint, not one per release in the history.
 func TestNewsCountFirstVisit(t *testing.T) {

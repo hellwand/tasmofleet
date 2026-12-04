@@ -551,8 +551,9 @@ func (h *handler) device(w http.ResponseWriter, r *http.Request) (model.Device, 
 	return d, true
 }
 
-// refreshProblem is the sentence under a failed "Refresh identity".
-func (h *handler) refreshProblem(r *http.Request, err error) string {
+// refreshProblem is the sentence under a failed "Refresh identity". ctx is the context the probe ran under, so the log
+// line keeps its level when the browser has left.
+func (h *handler) refreshProblem(ctx context.Context, err error) string {
 	// Another device answered at the stored address (#65): the prober says what and why.
 	var refused interface{ Refusal() string }
 	if errors.As(err, &refused) {
@@ -561,7 +562,7 @@ func (h *handler) refreshProblem(r *http.Request, err error) string {
 	if msg, ok := deviceProblem(err); ok {
 		return "Identity not refreshed. " + msg
 	}
-	h.log.WarnContext(r.Context(), "identity probe failed", "err", err)
+	h.log.WarnContext(ctx, "identity probe failed", "err", err)
 	return "Identity not refreshed. The device sent an answer that did not fit. The server log has the details."
 }
 

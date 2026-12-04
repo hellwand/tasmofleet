@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/netip"
@@ -65,8 +66,10 @@ func (h *handler) sortOf(r *http.Request, table string, def tableSort) tableSort
 	if changed && h.d.Prefs != nil {
 		if p, ok := auth.FromContext(r.Context()); ok && p.Subject != "" {
 			if v, err := marshalPref(sortPref{K: ts.Key, D: ts.Dir}); err == nil {
-				if err := h.d.Prefs.SetUserPref(r.Context(), p.Subject, "sort."+table, v); err != nil {
-					h.log.WarnContext(r.Context(), "save sort preference", "err", err)
+				// One local write: it is saved whether or not the browser still waits for the page (#1516).
+				ctx := context.WithoutCancel(r.Context())
+				if err := h.d.Prefs.SetUserPref(ctx, p.Subject, "sort."+table, v); err != nil {
+					h.log.WarnContext(ctx, "save sort preference", "err", err)
 				}
 			}
 		}

@@ -294,6 +294,28 @@ func TestSavePrefAuthAndPerUser(t *testing.T) {
 	}
 }
 
+// Why (#1516): the column choice of a table is one local write. A browser that left before the answer (the person
+// clicked on) must not cost the choice or the reset: the next visit would show the old layout.
+func TestSavePrefIsStoredWhenTheBrowserLeaves(t *testing.T) {
+	fp := newFakePrefs()
+	e := setupWith(t, func(d *Deps) { d.Prefs = endedPrefs{fp} })
+	for _, c := range []struct{ body, want string }{
+		{`{"w":{"name":30}}`, `{"w":{"name":30}}`},
+		{`{}`, ""},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		req := httptest.NewRequest(http.MethodPost, "/tf/prefs/table.devices", strings.NewReader(c.body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-Role", "operator")
+		rec := httptest.NewRecorder()
+		e.srv.Config.Handler.ServeHTTP(rec, req)
+		if got := fp.rows["test:operator"]["table.devices"]; got != c.want {
+			t.Errorf("body %s: stored %q, want %q (status %d): the write died with the request", c.body, got, c.want, rec.Code)
+		}
+	}
+}
+
 // Why: unknown columns, oversize bodies and unknown keys are refused before
 // anything is stored.
 func TestSavePrefRejectsBadInput(t *testing.T) {
