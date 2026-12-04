@@ -563,7 +563,16 @@ func TestFilesSupported(t *testing.T) {
 		{"14.6.0", lfs, true},
 		{"14.6.0.2", lfs, true},
 		{"15.1.0-dev", lfs, true},
-		{"14.5.0", lfs, false}, // UfsList has no date before 14.6.0
+		{"14.6.0-dev", lfs, false},                      // a pre-release of 14.6.0 is older than it (#1054): fail closed, no file backup
+		{"16.0.0(release-solo1)single-core", lfs, true}, // Status 2 of a single-core ESP32 build
+		{"v16.0.0", lfs, true},
+		{" 16.0.0 ", lfs, true},
+		{"16", lfs, false},       // one field is no Tasmota version
+		{"16.0", lfs, true},      // two fields are the shortest form that reads
+		{"16.0.", lfs, false},    // an empty field does not read
+		{"16.0.0x", lfs, false},  // trailing text is not guessed away
+		{"16.0.0 x", lfs, false}, // nor after a space
+		{"14.5.0", lfs, false},   // UfsList has no date before 14.6.0
 		{"14.5.9", lfs, false},
 		{"13.9.0", lfs, false},
 		{"9.5.0", lfs, false}, // 9 < 14 although "9" > "14" as text
@@ -575,6 +584,24 @@ func TestFilesSupported(t *testing.T) {
 	} {
 		if got := FilesSupported(tc.version, tc.info); got != tc.want {
 			t.Errorf("FilesSupported(%q, %+v) = %v, want %v", tc.version, tc.info, got, tc.want)
+		}
+	}
+}
+
+// versionAtLeast reads at most four fields, Tasmota's development builds: a fifth field never decides, and an
+// unreadable minimum is never met.
+func TestVersionAtLeastFieldLimit(t *testing.T) {
+	for _, tc := range []struct {
+		v, min string
+		want   bool
+	}{
+		{"14.6.0.1.0", "14.6.0.1.9", true},
+		{"14.6.0.0", "14.6.0.1.9", false},
+		{"16.0.0", "garbage", false},
+		{"16.0.0", "16", false},
+	} {
+		if got := versionAtLeast(tc.v, tc.min); got != tc.want {
+			t.Errorf("versionAtLeast(%q, %q) = %v, want %v", tc.v, tc.min, got, tc.want)
 		}
 	}
 }

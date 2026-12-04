@@ -360,3 +360,27 @@ func TestGuardRule9SettingsMigration(t *testing.T) {
 		t.Fatal("Guard let an unreadable device version through to 16.1.0")
 	}
 }
+
+// TestGuardRule9RefusesVersionsOutsideTheStrictForm: the migration stop must read the device version before it
+// lets a release past the step through (#892); a version outside the plain numeric form is refused, never guessed
+// as new enough (#1054 moved the order into tasmotaver, the strict gate stays here). An artifact release with a
+// suffix, a v or an image name never reaches the comparison: it is not a firmware server URL. A numeric release
+// whose field overflows does, and is refused there.
+func TestGuardRule9RefusesVersionsOutsideTheStrictForm(t *testing.T) {
+	var tests []guardCase
+	for _, bad := range []struct {
+		v           string
+		releaseWant error
+	}{
+		{"16.0.0-rc1", ErrFilenameMismatch},
+		{"v16.0.0", ErrFilenameMismatch},
+		{"16.0.0(release-tasmota)", ErrFilenameMismatch},
+		{"99999999999999999999.0.0", errBadVersion},
+	} {
+		a, u := artAt("16.1.0", artTasmota)
+		tests = append(tests, guardCase{name: "device " + bad.v, id: withVersion(idESP8266, bad.v), a: a, url: u, c: Choice{Release: "16.1.0"}, want: errBadVersion})
+		a, u = artAt(bad.v, artTasmota)
+		tests = append(tests, guardCase{name: "release " + bad.v, id: withVersion(idESP8266, "16.0.0"), a: a, url: u, c: Choice{Release: bad.v}, want: bad.releaseWant})
+	}
+	runGuard(t, tests)
+}

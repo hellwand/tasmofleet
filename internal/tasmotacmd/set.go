@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 // Set is the pinned catalogues, oldest version first.
@@ -44,27 +45,17 @@ func NewSet(cats []*Catalogue) (*Set, error) {
 	return s, nil
 }
 
-// ParseVersion reads "16.0.0" or "16.0.0.3" (a development or patch build); the fourth field is
-// dropped, such a build is judged like its release.
+// ParseVersion reads "16.0.0" or "16.0.0.3" (a development or patch build) with the one Tasmota
+// grammar (tasmotaver), so also "v16.0.0" and "16.0.0(release-tasmota)". The catalogues are per
+// release: the fourth field is dropped on purpose, such a build is judged like its release. A
+// pre-release ("16.0.0-rc1") or any other number of fields is no release a catalogue is made for.
 func ParseVersion(v string) ([3]int, bool) {
-	parts := strings.Split(strings.TrimSpace(v), ".")
-	if len(parts) < 3 || len(parts) > 4 {
+	ver, ok := tasmotaver.Parse(strings.TrimSpace(v))
+	f := ver.Fields()
+	if !ok || len(f) < 3 || len(f) > 4 || ver.Suffix() != "" {
 		return [3]int{}, false
 	}
-	var out [3]int
-	for i := range 3 {
-		n, err := strconv.Atoi(parts[i])
-		if err != nil || n < 0 {
-			return [3]int{}, false
-		}
-		out[i] = n
-	}
-	if len(parts) == 4 {
-		if _, err := strconv.Atoi(parts[3]); err != nil {
-			return [3]int{}, false
-		}
-	}
-	return out, true
+	return [3]int(f[:3]), true // the cut to the release, see above
 }
 
 func cmpVer(a, b [3]int) int {

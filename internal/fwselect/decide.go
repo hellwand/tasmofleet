@@ -2,11 +2,9 @@ package fwselect
 
 import (
 	"fmt"
-	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 // decide implements §7.3. An empty policy means the default, only-newer.
@@ -73,37 +71,28 @@ func migrationStop(id model.Identity, release string) error {
 	return nil
 }
 
-// compareVersions compares dotted numeric versions field by field; missing
-// fields count as zero.
+// compareVersions compares dotted numeric versions with the one Tasmota order (tasmotaver); missing fields count
+// as zero. Only the plain numeric form is compared (isNumericVersion): a suffix, a v, an image name, an empty or an
+// overflowing field is errBadVersion, never a guess (safety rule 1).
 func compareVersions(a, b string) (int, error) {
-	fa, err := versionFields(a)
+	va, err := strictVersion(a)
 	if err != nil {
 		return 0, err
 	}
-	fb, err := versionFields(b)
+	vb, err := strictVersion(b)
 	if err != nil {
 		return 0, err
 	}
-	// Pad to equal length: missing fields are zero.
-	n := max(len(fa), len(fb))
-	pa, pb := make([]int, n), make([]int, n)
-	copy(pa, fa)
-	copy(pb, fb)
-	return slices.Compare(pa, pb), nil
+	return tasmotaver.Compare(va, vb), nil
 }
 
-func versionFields(v string) ([]int, error) {
+func strictVersion(v string) (tasmotaver.Version, error) {
 	if !isNumericVersion(v) {
-		return nil, fmt.Errorf("%w: %q", errBadVersion, v)
+		return tasmotaver.Version{}, fmt.Errorf("%w: %q", errBadVersion, v)
 	}
-	parts := strings.Split(v, ".")
-	out := make([]int, len(parts))
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %q: %w", errBadVersion, v, err)
-		}
-		out[i] = n
+	ver, ok := tasmotaver.Parse(v)
+	if !ok {
+		return tasmotaver.Version{}, fmt.Errorf("%w: %q: a field does not fit an int", errBadVersion, v)
 	}
-	return out, nil
+	return ver, nil
 }

@@ -1,6 +1,7 @@
 package fwselect
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hellwand/tasmofleet/internal/model"
@@ -115,6 +116,27 @@ func TestCompareVersions(t *testing.T) {
 		}
 		if err != nil || got != tt.want {
 			t.Errorf("compareVersions(%q,%q) = %d,%v, want %d", tt.a, tt.b, got, err, tt.want)
+		}
+	}
+}
+
+// TestDecideRefusesVersionsOutsideTheStrictForm: safety rule 1, never guess. The shared grammar (#1054) reads a
+// pre-release, a leading v and a Status 2 image name, but fwselect compares only the plain numeric form it was
+// given by detection and the release index; anything else is errBadVersion, on the device side and on the
+// release side, whatever the policy.
+func TestDecideRefusesVersionsOutsideTheStrictForm(t *testing.T) {
+	for _, bad := range []string{"16.0.0-rc1", "v16.0.0", "16.0.0(release-tasmota)", "99999999999999999999.0.0"} {
+		for _, policy := range []model.UpdatePolicy{model.PolicyOnlyNewer, model.PolicyReinstall, model.PolicyAllowDowngrade} {
+			if _, err := Decide(model.Identity{Version: bad, Variant: "tasmota"}, Choice{Release: "16.0.0", Policy: policy}); !errors.Is(err, errBadVersion) {
+				t.Errorf("Decide(device %q, %s) = %v, want errBadVersion", bad, policy, err)
+			}
+			if _, err := Decide(model.Identity{Version: "15.0.0", Variant: "tasmota"}, Choice{Release: bad, Policy: policy}); !errors.Is(err, errBadVersion) {
+				t.Errorf("Decide(release %q, %s) = %v, want errBadVersion", bad, policy, err)
+			}
+		}
+		// A device past the migration floor still has its version read when the target is past the step.
+		if _, err := Decide(model.Identity{Version: bad, Variant: "tasmota"}, Choice{Release: "16.1.0"}); !errors.Is(err, errBadVersion) {
+			t.Errorf("Decide(device %q to 16.1.0) = %v, want errBadVersion", bad, err)
 		}
 	}
 }

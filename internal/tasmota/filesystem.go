@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 // Flash file system types as Tasmota's UfsType reports them
@@ -168,48 +170,26 @@ func FilesSupported(fwVersion string, info FSInfo) bool {
 	return info.HasFlash() && versionAtLeast(fwVersion, MinFilesFirmware)
 }
 
-// versionAtLeast compares the leading dotted numeric fields ("16.0.0",
-// "14.6.0.2", "15.1.0-dev"). Unreadable input is never "at least".
+// versionAtLeast compares with the one Tasmota order (tasmotaver): "16.0.0", "14.6.0.2",
+// "16.0.0(release-tasmota)"; a pre-release such as "14.6.0-dev" is older than its release.
+// Unreadable input is never "at least".
 func versionAtLeast(v, min string) bool {
-	a, ok1 := numericFields(v)
-	b, ok2 := numericFields(min)
+	a, ok1 := readVersion(v)
+	b, ok2 := readVersion(min)
 	if !ok1 || !ok2 {
 		return false
 	}
-	for i := 0; i < 4; i++ {
-		var x, y int
-		if i < len(a) {
-			x = a[i]
-		}
-		if i < len(b) {
-			y = b[i]
-		}
-		if x != y {
-			return x > y
-		}
-	}
-	return true
+	return tasmotaver.Compare(a, b) >= 0
 }
 
-func numericFields(v string) ([]int, bool) {
-	v = strings.TrimSpace(v)
-	end := 0
-	for end < len(v) && (v[end] == '.' || (v[end] >= '0' && v[end] <= '9')) {
-		end++
+// readVersion is the file backup's input policy: at least two fields, and only the first four
+// (a Tasmota development build) count.
+func readVersion(s string) (tasmotaver.Version, bool) {
+	v, ok := tasmotaver.Parse(strings.TrimSpace(s))
+	if !ok || len(v.Fields()) < 2 {
+		return tasmotaver.Version{}, false
 	}
-	parts := strings.Split(strings.TrimSuffix(v[:end], "."), ".")
-	if len(parts) < 2 {
-		return nil, false
-	}
-	out := make([]int, 0, len(parts))
-	for _, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 || n > 1<<20 {
-			return nil, false
-		}
-		out = append(out, n)
-	}
-	return out, true
+	return v.Truncate(4), true
 }
 
 // CheckFSPath validates a device path: leading slash, at most 49 bytes, valid

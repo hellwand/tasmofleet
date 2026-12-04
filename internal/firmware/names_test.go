@@ -76,6 +76,26 @@ func TestValidRelease(t *testing.T) {
 	}
 }
 
+// A pre-release is older than its release (#1054): the cache, the release list and the device position must not
+// treat 16.0.0-rc1 as 16.0.0, or a device on the pre-release counts as up to date and the release is never offered.
+// A version the grammar cannot read orders as 0, below every release.
+func TestCompareVersionsPreRelease(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{
+		{"16.0.0-rc1", "16.0.0", -1}, {"16.0.0", "16.0.0-rc1", 1}, {"16.0.0-rc1", "16.0.0-rc2", -1},
+		{"v16.0.0", "16.0.0", 0}, {"16.0.0(release-tasmota)", "16.0.0", 0}, {"16.x", "0.0.1", -1},
+	} {
+		if got := compareVersions(tc.a, tc.b); got != tc.want {
+			t.Errorf("compareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+	if got := ComparePosition("16.0.0", model.Identity{Version: "16.0.0-rc1"}); got != PosBelow {
+		t.Errorf("a device on 16.0.0-rc1 is %q against 16.0.0, want below: the release must be offered", got)
+	}
+}
+
 // Prune keeps the "newest" releases, so ordering must be numeric per dotted
 // field: 16.0.0 > 15.10.0 > 15.9.0 (a string sort gets this wrong).
 func TestCompareVersions(t *testing.T) {

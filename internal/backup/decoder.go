@@ -11,13 +11,13 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 const (
@@ -233,39 +233,21 @@ func firstLine(s string, n int) string {
 }
 
 // CompareVersions compares dotted numeric versions ("16.0.0", "16.0.0.0",
-// "15.1.0.2"); missing components count as 0 and a non-numeric tail such as
-// "(release-tasmota)" is ignored. It returns -1, 0 or 1.
+// "15.1.0.2") with the one Tasmota order (tasmotaver); missing components count
+// as 0 and a non-numeric tail such as "(release-tasmota)" is ignored. It returns
+// -1, 0 or 1.
 func CompareVersions(a, b string) int {
-	pa, pb := versionParts(a), versionParts(b)
-	for i := 0; i < len(pa) || i < len(pb); i++ {
-		var x, y int
-		if i < len(pa) {
-			x = pa[i]
-		}
-		if i < len(pb) {
-			y = pb[i]
-		}
-		if x != y {
-			if x < y {
-				return -1
-			}
-			return 1
-		}
-	}
-	return 0
+	return tasmotaver.Compare(parseVersion(a), parseVersion(b))
+}
+
+// parseVersion is this package's input policy: the first dotted number in v (versionRe), whatever surrounds it.
+func parseVersion(v string) tasmotaver.Version {
+	ver, _ := tasmotaver.Parse(versionRe.FindString(strings.TrimSpace(v))) // unreadable (no number, an overflowing field) is the zero Version, no parts
+	return ver
 }
 
 func versionParts(v string) []int {
-	m := versionRe.FindString(strings.TrimSpace(v))
-	var out []int
-	for _, p := range strings.Split(strings.TrimPrefix(m, "v"), ".") {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			break
-		}
-		out = append(out, n)
-	}
-	return out
+	return parseVersion(v).Fields()
 }
 
 // CheckDecoder returns ErrDecoderOutdated when the decoder is older than the

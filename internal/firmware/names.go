@@ -3,10 +3,10 @@ package firmware
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 // Additional errors of this package.
@@ -124,37 +124,10 @@ func parseName(file string) (nameInfo, error) {
 	return info, nil
 }
 
-// compareVersions compares dotted versions numerically per field. A suffix
-// such as "-rc1" is ignored; missing fields count as 0.
+// compareVersions orders versions with the one Tasmota order (tasmotaver): numerically per field, missing fields
+// count as 0, a pre-release ("16.0.0-rc1") before its release. A version that does not parse orders as 0.
 func compareVersions(a, b string) int {
-	fa, fb := versionFields(a), versionFields(b)
-	for i := 0; i < len(fa) || i < len(fb); i++ {
-		var x, y int
-		if i < len(fa) {
-			x = fa[i]
-		}
-		if i < len(fb) {
-			y = fb[i]
-		}
-		if x != y {
-			if x > y {
-				return 1
-			}
-			return -1
-		}
-	}
-	return 0
-}
-
-func versionFields(v string) []int {
-	var out []int
-	for _, f := range strings.Split(strings.TrimPrefix(v, "v"), ".") {
-		end := 0
-		for end < len(f) && f[end] >= '0' && f[end] <= '9' {
-			end++
-		}
-		n, _ := strconv.Atoi(f[:end]) // empty or overflowing field counts as 0
-		out = append(out, n)
-	}
-	return out
+	va, _ := tasmotaver.Parse(a) // unreadable is the zero Version, ordered as 0: a sort must still place it
+	vb, _ := tasmotaver.Parse(b) // as above
+	return tasmotaver.Compare(va, vb)
 }

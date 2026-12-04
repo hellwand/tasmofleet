@@ -57,6 +57,7 @@ linters:
               "**/internal/tasmotacmd/*.go",
               "**/internal/tasmotacmd/extract/*.go",
               "**/internal/transport/choose*.go",
+              "**/internal/tasmotaver/*.go",
               "!$test",
             ]
           deny:

@@ -65,6 +65,29 @@ func TestSetPicksTheCatalogueThatJudgesAVersion(t *testing.T) {
 	}
 }
 
+// TestSetReadsTheVersionFormsOfOneGrammar: the catalogue that judges a device's commands is picked by the one
+// Tasmota version grammar (#1054), so a release tag with its v or a Status 2 version with its image name picks the
+// same catalogue as the bare release. What is no release a catalogue was made for (a pre-release, a short or a
+// five-field version, nothing) is not judged at all: a guessed catalogue would warn about commands wrongly.
+func TestSetReadsTheVersionFormsOfOneGrammar(t *testing.T) {
+	s := testSet(t)
+	for _, ver := range []string{"v14.4.1", "14.4.1(release-tasmota)", " 14.4.1 "} {
+		c, m, ok := s.For(ver)
+		if !ok {
+			t.Errorf("For(%q) did not read the version", ver)
+			continue
+		}
+		if c.Tasmota != "14.4.1" || m != MatchExact {
+			t.Errorf("For(%q) = %v %v, want 14.4.1 exact", ver, c.Tasmota, m)
+		}
+	}
+	for _, ver := range []string{"14.4.1-rc1", "14.4", "14.4.1.2.3", "", "14.4.+1", "14.4.1.-2"} {
+		if _, _, ok := s.For(ver); ok {
+			t.Errorf("For(%q) judged a version no catalogue is made for", ver)
+		}
+	}
+}
+
 func dev(name, ver, chip, variant string) FleetDevice {
 	return FleetDevice{Name: name, Version: ver, Env: Env{Chip: chip, Variant: variant}}
 }
