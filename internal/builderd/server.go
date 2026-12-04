@@ -60,6 +60,7 @@ type Server struct {
 
 // New prepares the directories and returns the builder. Whatever a previous run left in WorkDir (work trees
 // with profile passwords, images, logs) and every unfinished clone is removed: a restart forgets all builds.
+// New also makes the whole process not dumpable (hideFromBuilds), and fails where it cannot.
 func New(cfg Config) (*Server, error) {
 	if cfg.Token == "" {
 		return nil, errors.New("builderd: no token")
@@ -67,13 +68,17 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Jobs < 1 || cfg.Timeout <= 0 {
 		return nil, errors.New("builderd: jobs and timeout must be positive")
 	}
+	// before any build can run: build code must not read the token from the builder's /proc entries
+	if err := hideFromBuilds(); err != nil {
+		return nil, err
+	}
 	if cfg.Runner == nil {
 		cfg.Runner = ExecRunner{}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	env := childEnv(cfg.Env, cfg.CacheDir)
+	env := ChildEnv(cfg.Env, cfg.CacheDir)
 	if cfg.Source == nil {
 		cfg.Source = gitSource{url: TasmotaRepo, runner: cfg.Runner, env: env}
 	}

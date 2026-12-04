@@ -21,7 +21,7 @@ internal/tasmotaver       PURE: the one Tasmota version grammar and order (Parse
 internal/fwselect         PURE: identity detection, artifact selection, image header check, safety guard, plan
 internal/firmware         upstream sources, firmware cache, device-facing firmware HTTP server
 internal/builderapi       wire types and request validation of the builder API, shared by builderd and internal/builder (stdlib only)
-internal/builderd         builder service: token API, one PlatformIO build at a time, source cache, process-group kill (#896)
+internal/builderd         builder service: token API, one PlatformIO build at a time, source cache, process-group kill, not dumpable (#896)
 internal/ota              PURE state machine (machine.go) + engine (engine.go)
 internal/mqttbus          optional MQTT connection (paho), topic decoding
 internal/mqttcmd          commands over MQTT: publish, reply correlation, one in flight per device (SAFETY)

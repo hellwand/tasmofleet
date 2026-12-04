@@ -117,11 +117,14 @@ func run() error {
 	return nil
 }
 
-// platformioVersion asks pio once at startup; a builder without PlatformIO refuses to start.
+// platformioVersion asks pio once at startup; a builder without PlatformIO refuses to start. pio gets the
+// environment of a build (builderd.ChildEnv), so the token is not in this process either.
 func platformioVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "pio", "--version").Output()
+	cmd := exec.CommandContext(ctx, "pio", "--version")
+	cmd.Env = builderd.ChildEnv(os.Environ(), cacheDir)
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("PlatformIO (pio --version): %w", err)
 	}

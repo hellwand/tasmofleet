@@ -10,7 +10,8 @@
 #  - edge (main.yml, push to main): builds and pushes :edge.
 #  - check (pr.yml, pull requests that touch the builder or its image): build and smoke run, nothing is pushed.
 # linux/amd64 only (decided in #896). Before anything is pushed, the image is built, loaded and started: PlatformIO
-# and git are there, the user is not root, the container becomes healthy and the API answers only with the token.
+# and git are there, the user is not root, the image has no HEALTHCHECK, a process of user 65532 cannot read the
+# builder's /proc/1/environ, and the API answers only with the token.
 # Docker Hub: the same build is pushed under the same tags when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist (the
 # `dockerhub` environment, see _image.yml). Unlike _image.yml, the previous :edge of Docker Hub is not deleted
 # after a push; ghcr-cleanup.yml prunes the untagged versions of this package on ghcr.
@@ -147,7 +148,7 @@ jobs:
           docker run --rm --entrypoint pio $i --version
           docker run --rm --entrypoint git $i --version
           token=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          cid=$(docker run -d --health-interval=2s --health-start-period=1s -e TASMOFLEET_BUILDER_TOKEN="$token" -p 127.0.0.1:8095:8095 $i)
+          cid=$(docker run -d -e TASMOFLEET_BUILDER_TOKEN="$token" -p 127.0.0.1:8095:8095 $i)
           trap 'docker logs "$cid" 2>&1 | tail -n 20; docker rm -f "$cid" >/dev/null' EXIT
           ok=
           for _ in $(seq 1 30); do
@@ -156,12 +157,13 @@ jobs:
           done
           [ -n "$ok" ] || { echo "no healthy answer on :8095 within 30 s" >&2; exit 1; }
           echo
-          # the image's HEALTHCHECK sends the token itself
-          for _ in $(seq 1 30); do
-            [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy ] && break
-            sleep 1
-          done
-          [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = healthy ] || { echo "the container did not become healthy" >&2; exit 1; }
+          # no HEALTHCHECK (its docker exec would hand the token to user 65532), and a process of the build user
+          # cannot read the builder's environment (docs/security/firmware-builder.md, B9)
+          [ "$(docker image inspect -f '{{.Config.Healthcheck}}' $i)" = '<nil>' ]
+          if out=$(docker exec -u 65532:65532 "$cid" cat /proc/1/environ 2>&1); then
+            echo "user 65532 can read the builder's environment" >&2; exit 1
+          fi
+          case "$out" in *"Permission denied"*) ;; *) echo "reading /proc/1/environ as 65532 failed, but not with Permission denied" >&2; exit 1 ;; esac
           # every route needs the token (B1, docs/security/firmware-builder.md)
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/v1/health)" = 401 ]
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

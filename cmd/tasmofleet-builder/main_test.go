@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +64,28 @@ func TestBadJobsAndTimeoutAreRefused(t *testing.T) {
 			if _, err := loadSettings(env(map[string]string{"TASMOFLEET_BUILDER_TOKEN": token, k: bad}), 8); err == nil {
 				t.Errorf("%s=%s accepted", k, bad)
 			}
+		}
+	}
+}
+
+// The startup `pio --version` is a dumpable process of the user build code runs as: whatever its environment holds
+// a build (or a process a build left behind in a restarted container) can read from /proc. So it gets the same
+// environment as a build, without the token.
+func TestPlatformIOProbeGetsNoToken(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pio"), []byte("#!/bin/sh\nenv\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TASMOFLEET_BUILDER_TOKEN", token)
+	out, err := platformioVersion(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the offending lines are reported: the probe's whole environment does not belong in a test log.
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "TASMOFLEET_BUILDER_") || strings.Contains(line, token) {
+			t.Errorf("pio --version got the token in its environment: %s", line)
 		}
 	}
 }

@@ -12,9 +12,9 @@ do not. Nothing in the main image changes if you leave it out.
 
 > [!WARNING]
 > **A profile's code runs inside the builder.** A `platformio_tasmota_cenv.ini` can name build scripts, and the headers
-> are compiled, so whoever may send a build may run code in the container, with the token and with the cache. Run the
-> builder only for profiles of people you trust, with no Docker socket, no other mounts and no route to anything but
-> the internet and TasmoFleet. See [the accepted risks](security/firmware-builder.md#residual-risks-accepted-homelab).
+> are compiled, so whoever may send a build may run code in the container, with the builder's rights over `/work` and
+> the cache (the token is kept out of its reach). Run the builder only for profiles of people you trust, with no
+> Docker socket, no other mounts and no route to anything but the internet and TasmoFleet. See [the accepted risks](security/firmware-builder.md#residual-risks-accepted-homelab).
 
 ## Image
 
@@ -22,8 +22,10 @@ do not. Nothing in the main image changes if you leave it out.
 release of TasmoFleet it was built with) and `edge` (the current `main`). **linux/amd64 only**: there is no arm64
 image. It is Python 3.13 (Debian slim, pinned by digest), git, PlatformIO Core 6.2.0 in its own virtualenv and the
 `tasmofleet-builder` binary, about 380 MB unpacked. It runs as UID/GID 65532, listens on container port 8095 and has
-two volumes: `/cache` and `/work`. Its health check calls `/v1/health` with the token from the container's own
-environment.
+two volumes: `/cache` and `/work`. The image has **no health check**, on purpose: `/v1/health` needs the token, and
+Docker runs a health check with `docker exec`, whose process carries the container's environment (the token) as the
+user build code runs as, so a build could read the token from it. TasmoFleet notices a builder that does not answer
+from its own calls; to check one by hand, see [the token](#the-token).
 
 ## Compose
 
@@ -49,6 +51,9 @@ volumes:
   builder-cache:
   builder-work:
 ```
+
+Do not add `init: true` (or `--init`, or `"init": true` in Docker's daemon.json): Docker's init process would hold the
+token in its environment, readable by build code.
 
 Named volumes work out of the box. For a bind mount the directory must belong to UID 65532, otherwise Docker creates it
 as root and the build fails: `mkdir -p /srv/builder/cache /srv/builder/work && chown -R 65532:65532 /srv/builder`. On
@@ -84,9 +89,15 @@ included. To check a running builder by hand:
 curl -H "Authorization: Bearer $TOKEN" http://tasmofleet-builder:8095/v1/health
 ```
 
-The answer names the builder version, the PlatformIO version and whether a build is running. Changing the token means
-recreating the container with the new value; there is nothing else to rotate, because the builder holds no other
-secret than the passwords inside the profile files of the build that is running.
+The answer names the builder version, the PlatformIO version and whether a build is running. Run that `curl` from
+TasmoFleet's host or another container, not with `docker exec` inside the builder: every `docker exec` (Unraid's
+console for the container too) starts a process with the container's environment, token included, as the user build
+code runs as, so while it runs a build can read the token from it. The builder process itself hides its environment
+from builds. If you did exec into the builder while a profile you do not trust could run, change the token.
+
+Changing the token means recreating the container with the new value and giving it to TasmoFleet; there is nothing
+else to rotate, because the builder holds no other secret than the passwords inside the profile files of the build
+that is running. Recreating the container also ends every process a build left behind.
 
 ## Network
 

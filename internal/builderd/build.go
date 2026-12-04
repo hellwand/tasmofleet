@@ -51,9 +51,10 @@ func notOTAImage(env string) bool {
 	return strings.Contains(e, "factory") || strings.Contains(e, "safeboot")
 }
 
-// childEnv is the environment of every child: the builder's own without its TASMOFLEET_BUILDER_ variables
-// (the token stays out of build scripts' environment), with the shared PlatformIO directory.
-func childEnv(base []string, cacheDir string) []string {
+// ChildEnv is the environment of every child, the startup `pio --version` of cmd/tasmofleet-builder included: the
+// builder's own without its TASMOFLEET_BUILDER_ variables (the token stays out of build scripts' environment), with
+// the shared PlatformIO directory.
+func ChildEnv(base []string, cacheDir string) []string {
 	out := make([]string, 0, len(base)+1)
 	for _, kv := range base {
 		if strings.HasPrefix(kv, "TASMOFLEET_BUILDER_") || strings.HasPrefix(kv, "PLATFORMIO_CORE_DIR=") {

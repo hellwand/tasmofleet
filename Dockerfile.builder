@@ -40,8 +40,8 @@ RUN apt-get update \
  && mkdir -p /cache /work \
  && chown 65532:65532 /cache /work
 COPY --from=build /out/tasmofleet-builder /usr/local/bin/tasmofleet-builder
-# PLATFORMIO_CORE_DIR is set per build by the builder itself (internal/builderd/build.go, under /cache); HOME
-# only has to be writable for the `pio --version` the builder runs at startup.
+# PLATFORMIO_CORE_DIR is set by the builder itself for every pio it starts, the startup `pio --version` included
+# (ChildEnv in internal/builderd/build.go, under /cache); HOME is a writable home for tools that expect one.
 ENV PATH=/opt/platformio/bin:$PATH \
     HOME=/home/builder
 USER 65532:65532
@@ -50,7 +50,8 @@ USER 65532:65532
 VOLUME ["/cache", "/work"]
 # The API (bearer token required on every route, TASMOFLEET_BUILDER_TOKEN). Plain HTTP: keep it on a private network.
 EXPOSE 8095
-# /v1/health needs the token like every route (B1), so the check reads TASMOFLEET_BUILDER_TOKEN from the container's own
-# environment (docker runs it with docker exec, not through the builder, so the children of a build never see it).
-HEALTHCHECK --interval=30s --timeout=6s --start-period=15s CMD ["python", "-c", "import os, urllib.request as u; p = os.environ.get('TASMOFLEET_BUILDER_LISTEN', ':8095').rsplit(':', 1)[1]; u.urlopen(u.Request('http://127.0.0.1:' + p + '/v1/health', headers={'Authorization': 'Bearer ' + os.environ['TASMOFLEET_BUILDER_TOKEN']}), timeout=4)"]
+# No HEALTHCHECK, on purpose: /v1/health needs the token (B1), and docker runs a health check with docker exec, which
+# hands the check the container's environment, token included, as user 65532: the user build code runs as, which can
+# read that process's /proc/<pid>/environ. TasmoFleet learns whether the builder answers from its own API calls.
+# The builder itself hides its /proc entries from builds (internal/builderd/dumpable_linux.go).
 ENTRYPOINT ["/usr/local/bin/tasmofleet-builder"]

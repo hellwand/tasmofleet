@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,18 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "read-environ":
+		// a build process trying the builder's environment, where the token sits (dumpable_linux_test.go)
+		_, err := os.ReadFile(filepath.Join("/proc", os.Getenv("BUILDERD_TARGET"), "environ"))
+		switch {
+		case err == nil:
+			fmt.Fprint(os.Stderr, "readable")
+		case errors.Is(err, fs.ErrPermission):
+			fmt.Fprint(os.Stderr, "denied")
+		default:
+			fmt.Fprint(os.Stderr, err)
+		}
 		os.Exit(0)
 	case "parent", "parent-exit", "parent-exit-pipe":
 		gc := exec.Command(os.Args[0])
