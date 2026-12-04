@@ -57,7 +57,7 @@ type sinceRow struct {
 
 // HasOlder reports whether the fleet runs a version older than the release ("Changes since").
 func (p releasePage) HasOlder() bool {
-	return p.Oldest != "" && compareVersions(p.Oldest, p.Version) < 0
+	return p.Oldest != "" && firmware.CompareVersions(p.Oldest, p.Version) < 0
 }
 
 // releaseData builds the page; ok is false when the feed is loaded and has no such release.
@@ -126,7 +126,7 @@ func olderVersions(below []deviceRef, devs []model.Device) []versionCount {
 	for v, c := range n {
 		out = append(out, versionCount{v, c})
 	}
-	sort.Slice(out, func(i, j int) bool { return compareVersions(out[i].Version, out[j].Version) > 0 })
+	sort.Slice(out, func(i, j int) bool { return firmware.CompareVersions(out[i].Version, out[j].Version) > 0 })
 	return out
 }
 

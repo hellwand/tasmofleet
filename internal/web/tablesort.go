@@ -8,11 +8,11 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/auth"
+	"github.com/hellwand/tasmofleet/internal/firmware"
 	"github.com/hellwand/tasmofleet/internal/model"
 )
 
@@ -123,49 +123,6 @@ func (s tableSort) values(v url.Values) url.Values {
 
 // ---- comparators ----
 
-// compareVersions orders Tasmota versions numerically ("15.10.0" after "15.9.0")
-// and a pre-release ("16.0.0-rc1", "16.0.0.1") by its numeric parts too; a
-// release sorts after its own pre-release suffix.
-func compareVersions(a, b string) int {
-	pa, sa := versionParts(a)
-	pb, sb := versionParts(b)
-	for i := 0; i < max(len(pa), len(pb)); i++ {
-		var x, y int
-		if i < len(pa) {
-			x = pa[i]
-		}
-		if i < len(pb) {
-			y = pb[i]
-		}
-		if c := cmp.Compare(x, y); c != 0 {
-			return c
-		}
-	}
-	switch {
-	case sa == sb:
-		return 0
-	case sa == "":
-		return 1 // 16.0.0 is newer than 16.0.0-rc1
-	case sb == "":
-		return -1
-	}
-	return strings.Compare(sa, sb)
-}
-
-func versionParts(v string) (nums []int, suffix string) {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	core, suf, _ := strings.Cut(v, "-")
-	parts := strings.Split(core, ".")
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil { // "15.6.0abc": the rest counts as a suffix
-			return nums, strings.Join(parts[i:], ".")
-		}
-		nums = append(nums, n)
-	}
-	return nums, suf
-}
-
 // compareAddresses orders IP addresses numerically, names after them.
 func compareAddresses(a, b string) int {
 	ia, ea := netip.ParseAddr(a)
@@ -246,7 +203,7 @@ func sortDevices(rows []deviceRow, s tableSort) {
 			return cmp.Compare(healthSeverity(a.Health.State), healthSeverity(b.Health.State)), true, true
 		}
 	case "firmware":
-		key = byStr(func(r deviceRow) string { return r.Device.Identity.Version }, compareVersions)
+		key = byStr(func(r deviceRow) string { return r.Device.Identity.Version }, firmware.CompareVersions)
 	case "family":
 		key = byStr(func(r deviceRow) string { return string(r.Device.Identity.Family) }, lower)
 	case "address":

@@ -540,7 +540,7 @@ func (c *cache) newestUpstreamMinimal(ctx context.Context) (model.Artifact, stri
 			cands = append(cands, a)
 		}
 	}
-	sort.Slice(cands, func(i, j int) bool { return compareVersions(cands[i].Release, cands[j].Release) > 0 })
+	sort.Slice(cands, func(i, j int) bool { return CompareVersions(cands[i].Release, cands[j].Release) > 0 })
 	for _, a := range cands {
 		if a, ok, err := c.cached(ctx, a.Release, minimalFile); err == nil && ok {
 			return a, c.path(a.Release, minimalFile), nil

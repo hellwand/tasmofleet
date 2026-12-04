@@ -1385,7 +1385,7 @@ func fwRelLinks(v view, p firmwarePage, r releaseView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if p.Oldest != "" && compareVersions(p.Oldest, r.Version) < 0 {
+		if p.Oldest != "" && firmware.CompareVersions(p.Oldest, r.Version) < 0 {
 			var templ_7745c5c3_Var54 string
 			templ_7745c5c3_Var54, templ_7745c5c3_Err = templ.JoinStringErrs(" · ")
 			if templ_7745c5c3_Err != nil {

@@ -18,7 +18,7 @@ func OldestVersion(devs []model.Device) string {
 	oldest := ""
 	for _, d := range devs {
 		v := d.Identity.Version
-		if v != "" && (oldest == "" || compareVersions(v, oldest) < 0) {
+		if v != "" && (oldest == "" || CompareVersions(v, oldest) < 0) {
 			oldest = v
 		}
 	}
@@ -29,16 +29,16 @@ func OldestVersion(devs []model.Device) string {
 // than to, newest first. The release from itself is not included: the fleet
 // already runs it. Empty when from is "" or not older than to.
 func ReleasesBetween(rels []Release, from, to string) []Release {
-	if from == "" || to == "" || compareVersions(from, to) >= 0 {
+	if from == "" || to == "" || CompareVersions(from, to) >= 0 {
 		return nil
 	}
 	var out []Release
 	for _, r := range rels {
-		if compareVersions(r.Version, from) > 0 && compareVersions(r.Version, to) <= 0 {
+		if CompareVersions(r.Version, from) > 0 && CompareVersions(r.Version, to) <= 0 {
 			out = append(out, r)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return compareVersions(out[i].Version, out[j].Version) > 0 })
+	sort.Slice(out, func(i, j int) bool { return CompareVersions(out[i].Version, out[j].Version) > 0 })
 	return out
 }
 

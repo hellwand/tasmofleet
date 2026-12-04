@@ -26,7 +26,7 @@ func ComparePosition(release string, id model.Identity) Position {
 	if id.Version == "" {
 		return PosUnknown
 	}
-	switch c := compareVersions(id.Version, release); {
+	switch c := CompareVersions(id.Version, release); {
 	case c < 0:
 		return PosBelow
 	case c > 0:
@@ -41,7 +41,7 @@ func ComparePosition(release string, id model.Identity) Position {
 func Latest(rels []Release) string {
 	best := ""
 	for _, r := range rels {
-		if best == "" || compareVersions(r.Version, best) > 0 {
+		if best == "" || CompareVersions(r.Version, best) > 0 {
 			best = r.Version
 		}
 	}

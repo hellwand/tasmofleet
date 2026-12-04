@@ -524,7 +524,7 @@ func sortCached(arts []model.Artifact) {
 		if (a.Custom != "") != (b.Custom != "") {
 			return a.Custom == ""
 		}
-		if c := compareVersions(a.Release, b.Release); c != 0 {
+		if c := firmware.CompareVersions(a.Release, b.Release); c != 0 {
 			return c > 0
 		}
 		return a.Filename < b.Filename

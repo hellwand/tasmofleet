@@ -203,7 +203,7 @@ func (c *cache) releasesOf(idx []srcIndex) []Release {
 		sort.Strings(r.Files)
 		out = append(out, r)
 	}
-	sort.Slice(out, func(i, j int) bool { return compareVersions(out[i].Version, out[j].Version) > 0 })
+	sort.Slice(out, func(i, j int) bool { return CompareVersions(out[i].Version, out[j].Version) > 0 })
 	return out
 }
 
@@ -644,7 +644,7 @@ func (c *cache) Prune(ctx context.Context, keep int) (DeleteResult, error) {
 	for r := range byRel {
 		rels = append(rels, r)
 	}
-	sort.Slice(rels, func(i, j int) bool { return compareVersions(rels[i], rels[j]) > 0 })
+	sort.Slice(rels, func(i, j int) bool { return CompareVersions(rels[i], rels[j]) > 0 })
 	for i, rel := range rels {
 		if i < keep {
 			continue

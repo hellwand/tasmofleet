@@ -50,25 +50,6 @@ func TestSortChoiceIsSavedWhenTheBrowserLeaves(t *testing.T) {
 	}
 }
 
-// Why: a string sort puts 15.10.0 before 15.9.0; fleets are updated by version.
-func TestCompareVersions(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		want int
-	}{
-		{"15.9.0", "15.10.0", -1},
-		{"16.0.0", "16.0.0", 0},
-		{"16.0.0-rc1", "16.0.0", -1},
-		{"v16.0.0", "15.99.9", 1},
-		{"16.0", "16.0.0", 0},
-		{"16.0.0.1", "16.0.0", 1},
-	} {
-		if got := compareVersions(c.a, c.b); got != c.want {
-			t.Errorf("compareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
-		}
-	}
-}
-
 func TestCompareAddresses(t *testing.T) {
 	if compareAddresses("172.31.13.9", "172.31.13.10") >= 0 {
 		t.Error("addresses must compare numerically")
@@ -122,6 +103,29 @@ func TestSortDevices(t *testing.T) {
 		if got := names(r); got != c.want {
 			t.Errorf("sort %s %s = %q, want %q", c.key, c.dir, got, c.want)
 		}
+	}
+}
+
+// Why (#1054): the Firmware column must use the one version order (firmware.CompareVersions, internal/tasmotaver)
+// that the Firmware page and the "Changes since" link use, not a copy that can drift. Stored versions are plain
+// numeric (fwselect applyVersion), so real data sorts as before; the rows use forms the old web copy read
+// differently (an image name, "15.6.0abc") to pin that the column calls the shared function. A missing version
+// stays last.
+func TestSortDevicesFirmwareUsesTheOneVersionOrder(t *testing.T) {
+	rows := []deviceRow{
+		row("rel", "16.0.0(release-tasmota)", "", model.HealthOnline, 0, 0),
+		row("rc", "16.0.0-rc1", "", model.HealthOnline, 0, 0),
+		row("old", "15.5.0", "", model.HealthOnline, 0, 0),
+		row("junk", "15.6.0abc", "", model.HealthOnline, 0, 0),
+		row("none", "", "", model.HealthOnline, 0, 0),
+	}
+	sortDevices(rows, tableSort{"firmware", "asc"})
+	if got, want := names(rows), "junk old rc rel none "; got != want {
+		t.Errorf("firmware asc = %q, want %q", got, want)
+	}
+	sortDevices(rows, tableSort{"firmware", "desc"})
+	if got, want := names(rows), "rel rc old junk none "; got != want {
+		t.Errorf("firmware desc = %q, want %q", got, want)
 	}
 }
 

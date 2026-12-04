@@ -321,7 +321,7 @@ templ fwReleaseCard(v view, p firmwarePage, r releaseView) {
 templ fwRelLinks(v view, p firmwarePage, r releaseView) {
 	<span class="fw-rel-links">
 		<a href={ templ.SafeURL(relURL(v.Base, r.Version, false)) }>Release notes</a>
-		if p.Oldest != "" && compareVersions(p.Oldest, r.Version) < 0 {
+		if p.Oldest != "" && firmware.CompareVersions(p.Oldest, r.Version) < 0 {
 			{ " · " }
 			<a href={ templ.SafeURL(relURL(v.Base, r.Version, true)) }>Changes since { p.Oldest }</a>
 		}

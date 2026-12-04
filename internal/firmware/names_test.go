@@ -87,8 +87,8 @@ func TestCompareVersionsPreRelease(t *testing.T) {
 		{"16.0.0-rc1", "16.0.0", -1}, {"16.0.0", "16.0.0-rc1", 1}, {"16.0.0-rc1", "16.0.0-rc2", -1},
 		{"v16.0.0", "16.0.0", 0}, {"16.0.0(release-tasmota)", "16.0.0", 0}, {"16.x", "0.0.1", -1},
 	} {
-		if got := compareVersions(tc.a, tc.b); got != tc.want {
-			t.Errorf("compareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		if got := CompareVersions(tc.a, tc.b); got != tc.want {
+			t.Errorf("CompareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
 	}
 	if got := ComparePosition("16.0.0", model.Identity{Version: "16.0.0-rc1"}); got != PosBelow {
@@ -105,10 +105,16 @@ func TestCompareVersions(t *testing.T) {
 	}{
 		{"16.0.0", "15.3.0", 1}, {"15.10.0", "15.9.0", 1}, {"15.9.0", "15.10.0", -1},
 		{"16.0.0", "16.0.0", 0}, {"16.0", "16.0.0", 0}, {"16.1.0-rc1", "16.0.0", 1},
+		{"v16.0.0", "15.99.9", 1}, {"16.0.0.1", "16.0.0", 1}, {"16.0.0-rc1", "16.0.0-rc2", -1},
+		// Status 2 appends the image name; it is not part of the order.
+		{"16.0.0(release-tasmota)", "16.0.0", 0},
+		// Unparseable orders as 0, below every release: the page's "Changes since" link (HasOlder) and the list
+		// behind it (ReleasesBetween) use this same function, so they cannot disagree about such a device.
+		{"15.6.0abc", "15.5.0", -1}, {"15.6.0abc", "garbage", 0}, {"", "15.5.0", -1},
 	}
 	for _, tc := range tests {
-		if got := compareVersions(tc.a, tc.b); got != tc.want {
-			t.Errorf("compareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		if got := CompareVersions(tc.a, tc.b); got != tc.want {
+			t.Errorf("CompareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
 	}
 }
