@@ -156,6 +156,7 @@ type Deps struct {
 	OTA       OTA              // optional: the transaction engine; it runs backups and commands without a firmware cache too
 	DeviceCmd DeviceCmd        // optional: power toggle and console
 	Firmware  firmware.Cache   // optional: nil without FIRMWARE_BASE_URL; updates need it and OTA
+	Builder   Builder          // optional: the firmware builder (#895); its pages answer "switched off" while BUILDER_URL is empty
 	Import    ImportService    // optional: TasmoAdmin web import
 	Discovery Discovery        // optional
 	Artifacts ArtifactLister
@@ -378,6 +379,9 @@ func Handler(d Deps) (http.Handler, error) {
 		h.registerFirmwareManage(route, adm)
 		h.registerFirmwareCustom(route, adm)
 	}
+	if d.Builder != nil {
+		h.registerBuilder(route, adm)
+	}
 	if d.Prefs != nil {
 		route("POST /prefs/{key}", op, h.savePref)
 	}
@@ -442,7 +446,7 @@ type view struct {
 	Version  string // the running version, as About prints it (shell header)
 	News     int    // releases new since the user last opened What's new (N5, avatar dot)
 	Simple   bool   // Simple mode for this request (h.simpleMode); only view builders read it, never a permission or guard
-	Features struct{ Updates, Transactions, Firmware, Policy, Templates, Settings, Import, Discovery, DeviceCmd, SysConfig, Snapshots, Backups, BulkCommand, BulkBackup, BulkRestart bool }
+	Features struct{ Updates, Transactions, Firmware, Builder, Policy, Templates, Settings, Import, Discovery, DeviceCmd, SysConfig, Snapshots, Backups, BulkCommand, BulkBackup, BulkRestart bool }
 	Banner   string // a standing notice for admins, e.g. no device networks yet
 	Static   bool   // style guide only: partials render their open variant (data-static)
 	// SortPath is the page URL the sort links of its tables return to when the
@@ -452,11 +456,13 @@ type view struct {
 }
 
 var flashes = map[string]string{
-	"saved":     "Saved.",
-	"imported":  "Imported.",
-	"reverted":  "Reverted: a new version with the old rules was saved.",
-	"added":     "Device added.",
-	"deleted":   "Device deleted.",
+	"saved":    "Saved.",
+	"imported": "Imported.",
+	"reverted": "Reverted: a new version with the old rules was saved.",
+	"added":    "Device added.",
+	"deleted":  "Device deleted.",
+	// the firmware builder's profiles (#895)
+	"profile-added": "Profile added.", "profile-saved": "Profile saved.", "profile-deleted": "Profile deleted.",
 	"restarted": "Restart sent. The device is back in a few seconds.",
 }
 
@@ -506,6 +512,7 @@ func (h *handler) view(r *http.Request, title, nav string, data any) view {
 	v.Features.Transactions = h.d.OTA != nil
 	v.Features.Updates = h.d.updatesOn() // an update needs a firmware file; the transactions do not
 	v.Features.Firmware = h.d.Firmware != nil
+	v.Features.Builder = h.d.builderOn() // read per request: the builder is switched on and off in the settings
 	v.Features.Policy = h.d.Policy != nil
 	v.Features.Templates = h.d.Policy != nil && h.d.Templates != nil // the page is registered under the same condition (registerGPIOTemplates)
 	v.Features.Settings = h.d.Settings != nil
@@ -688,25 +695,10 @@ type leftItem struct {
 // explanation instead of a bare 404: a bookmark to /firmware or /transactions
 // keeps making sense when the feature is off.
 func (h *handler) registerUnavailable(route func(string, func(http.Handler) http.Handler, http.HandlerFunc), op func(http.Handler) http.Handler) {
-	const switchedOffText = "This feature is switched off. An admin can turn it on."
 	const noOTA = "Firmware updates are switched off because no firmware base URL is set. Devices fetch firmware from TasmoFleet over plain http, so they need an address to reach it at."
 	explain := func(title string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			base := httpx.BasePath(r.Context())
-			nav := navOfPath(r.URL.Path)
-			// An operator cannot fix the setting: the page says the feature is off and who can turn it on, and shows
-			// the address of the page, not the name of a variable. An admin gets the setting's name in the mono line
-			// and one way on, to the card that holds it (#1326); with no settings page the admin has the operator's.
-			e := errView{Code: "Feature switched off", Title: title, Body: switchedOffText, Path: base + r.URL.Path}
-			v := h.errorView(r, title, nav, e)
-			e.Primary, e.Secondary = wayButtons(v, base)
-			if v.IsAdmin {
-				e.Body, e.Path = noOTA, "FIRMWARE_BASE_URL"
-				if h.d.SysConfig != nil {
-					e.Primary, e.Secondary = ui.Btn{Label: "Open the firmware settings", Kind: "primary", Href: base + firmwareSettingsPath}, ui.Btn{}
-				}
-			}
-			h.show(w, r, http.StatusNotFound, "error", v, errPage(e))
+			h.offPage(w, r, title, offAdmin{Body: noOTA, Setting: "FIRMWARE_BASE_URL", Href: firmwareSettingsPath, Label: "Open the firmware settings"})
 		}
 	}
 	if h.d.OTA == nil {
@@ -719,6 +711,31 @@ func (h *handler) registerUnavailable(route func(string, func(http.Handler) http
 		route("GET /firmware", op, explain("Firmware is switched off"))
 		route("GET /firmware/releases/{version}", op, explain("Firmware is switched off"))
 	}
+}
+
+const switchedOffText = "This feature is switched off. An admin can turn it on."
+
+// offAdmin is what an admin's switched-off page says in place of the operator's sentence: why the feature is off,
+// the name of the setting in the mono line and the card that holds it (#1326).
+type offAdmin struct{ Body, Setting, Href, Label string }
+
+// offPage answers the page of a switched-off feature (404). An operator cannot fix the setting: the page says the
+// feature is off and who can turn it on, and shows the address of the page, not the name of a variable. An admin
+// gets the setting's name in the mono line and one way on, to the card that holds it; with no settings page the admin
+// has the operator's.
+func (h *handler) offPage(w http.ResponseWriter, r *http.Request, title string, adm offAdmin) {
+	base := httpx.BasePath(r.Context())
+	nav := navOfPath(r.URL.Path)
+	e := errView{Code: "Feature switched off", Title: title, Body: switchedOffText, Path: base + r.URL.Path}
+	v := h.errorView(r, title, nav, e)
+	e.Primary, e.Secondary = wayButtons(v, base)
+	if v.IsAdmin {
+		e.Body, e.Path = adm.Body, adm.Setting
+		if h.d.SysConfig != nil {
+			e.Primary, e.Secondary = ui.Btn{Label: adm.Label, Kind: "primary", Href: base + adm.Href}, ui.Btn{}
+		}
+	}
+	h.show(w, r, http.StatusNotFound, "error", v, errPage(e))
 }
 
 // firmwareSettingsPath is the Firmware source card on System, Advanced, where FIRMWARE_BASE_URL is set (#1326).

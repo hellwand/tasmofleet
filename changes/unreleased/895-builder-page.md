@@ -1,0 +1,4 @@
+---
+section: Added
+---
+Admins get **Updates, Builder** (`/firmware/builder`) while the firmware builder is on and the mode is not Simple (Simple only hides the entry; the address still opens the page): a table of build profiles with their chip family, environment, Tasmota release, files (name, size and short SHA-256, never the content) and last build, a form to add a profile from your own `user_config_override.h`, `platformio_tasmota_cenv.ini` and CA header files, and on each profile's page a form to change it or replace single files, a Build button and Delete with a confirmation. A build has its own page that follows the redacted log live and, once it is done, links to the update page with the image chosen. Operators get 403 and no menu entry; with the builder off the address explains which setting to set (#895, #896, thanks @Noschvie)

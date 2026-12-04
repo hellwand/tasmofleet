@@ -31,11 +31,15 @@ const (
 )
 
 // uploadLimits maps the multipart upload routes to their body caps: the
-// TasmoAdmin import (memory only) and the custom firmware upload (streamed to
-// a temp file by the firmware package).
+// TasmoAdmin import (memory only), the custom firmware upload (streamed to
+// a temp file by the firmware package) and the firmware builder's profile
+// forms (memory only, four files of at most 256 KiB).
 var uploadLimits = map[string]int64{
 	importUploadPath:     maxImportBody,
 	web.CustomUploadPath: firmware.MaxCustomUpload,
+	// the firmware builder's profile forms (#895): the four build files and a few fields
+	web.BuilderCreatePath: web.BuilderUploadLimit,
+	web.BuilderFilesPath:  web.BuilderUploadLimit,
 }
 
 // guardBodies runs before the CSRF middleware, which parses form bodies. On

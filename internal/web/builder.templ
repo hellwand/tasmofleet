@@ -1,0 +1,242 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/web/ui"
+)
+
+// The firmware builder pages (#895, #896), built from the ui components. A file is shown by name, size and short
+// SHA-256 only, never its content.
+
+// bldState is how a build state reads: the badge's tone and word.
+func bldState(s model.BuildState) (ui.Tone, string) {
+	switch s {
+	case model.BuildQueued:
+		return ui.ToneNeutral, "Waiting"
+	case model.BuildRunning:
+		return ui.ToneAccent, "Building"
+	case model.BuildSucceeded:
+		return ui.ToneOK, "Built"
+	case model.BuildCancelled:
+		return ui.ToneNeutral, "Cancelled"
+	}
+	return ui.ToneDanger, "Failed"
+}
+
+func bldID(id int64) string { return strconv.FormatInt(id, 10) }
+
+// bldFileLine is one stored file: its size and the short SHA-256, the full value in the title.
+func bldFileLine(f model.BuildFile) string { return sizeNoWrap(f.Size) + " · " + shortHash(f.SHA256) }
+
+templ builderContent(p bldPage) {
+	<div class="page-builder">
+		@ui.PageHeader("Firmware builder", "Build your own Tasmota firmware from your own build files. A finished image joins your custom firmware.")
+		if p.Active != nil {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Text: bldRunningText(*p.Active),
+				Action: &ui.Btn{Label: "Open the build", Href: p.Base + BuilderPath + "/builds/" + bldID(int64(p.Active.ID))}})
+		}
+		@ui.CardStacks(2) {
+			@ui.CardStack(2) {
+				@bldProfilesCard(p)
+			}
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "Add a profile", Sub: "A profile is your build files for one chip family and one Tasmota release.", Rank: 2, ID: "add-profile", LabelledBy: "bld-add-h"}) {
+					@bldFormBody(p.Add)
+				}
+			}
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "How it works", Rank: 3, ID: "bld-how", LabelledBy: "bld-how-h"}) {
+					<p>TasmoFleet sends the profile to your builder container, which builds the firmware of the Tasmota release you name and returns the image. TasmoFleet checks that the image matches the chip family and keeps it with your custom firmware, ready for an update.</p>
+					<p>Build files can hold Wi-Fi and MQTT passwords. TasmoFleet stores them encrypted, sends them only to the builder you set, and never shows or returns them: this page lists each file by name, size and checksum.</p>
+				}
+			}
+		}
+	</div>
+}
+
+templ bldProfilesCard(p bldPage) {
+	<section class="devcard" id="profiles" aria-label="Build profiles">
+		if len(p.Rows) == 0 {
+			@ui.Empty("No profiles yet.", "Add a profile with your build files to build your first firmware.")
+		} else {
+			@ui.Table(ui.TableData{
+				Class: "dense", Caption: "Build profiles",
+				Cols: []ui.TableCol{{Label: "Profile"}, {Label: "Chip family"}, {Label: "Environment"}, {Label: "Tasmota"}, {Label: "Files"}, {Label: "Last build"}},
+			}) {
+				for _, r := range p.Rows {
+					<tr>
+						<td class="p1" data-label="Profile"><a href={ templ.SafeURL(p.Base + BuilderPath + "/profiles/" + bldID(int64(r.P.ID))) }>{ r.P.Name }</a></td>
+						<td data-label="Chip family"><span class="mono">{ string(r.P.Family) }</span></td>
+						<td data-label="Environment"><span class="mono">{ r.P.Env }</span></td>
+						<td data-label="Tasmota"><span class="mono">{ r.P.TasmotaTag }</span></td>
+						<td data-label="Files">
+							<div class="bld-files">
+								for _, f := range r.P.Files {
+									<div class="bld-file" title={ f.SHA256 }><span class="mono">{ f.Name }</span> <span class="bld-file-s">{ bldFileLine(f) }</span></div>
+								}
+							</div>
+						</td>
+						<td data-label="Last build">
+							if r.HasLast {
+								<a href={ templ.SafeURL(p.Base + BuilderPath + "/builds/" + bldID(int64(r.Last.ID))) }>@bldStateBadge(r.Last.State)</a>
+							} else {
+								<span class="pol-none">Not built yet</span>
+							}
+						</td>
+					</tr>
+				}
+			}
+		}
+	</section>
+}
+
+templ bldStateBadge(s model.BuildState) {
+	@ui.Badge(bldState(s))
+}
+
+// bldFormBody is the profile form: the add form of the list and the change form of a profile's page. The browser posts
+// it with htmx as multipart (the body guard of package app lets only these two routes through, with the CSRF token
+// in the header, like the custom firmware upload); the answer lands in the result element.
+templ bldFormBody(f bldForm) {
+	<form class="fw-upload" hx-encoding="multipart/form-data" hx-swap="innerHTML" hx-target={ "#bld-result-" + bldID(int64(f.ID)) } hx-post={ f.Base + bldFormPath(f) }>
+		if f.ID != 0 {
+			<input type="hidden" name="profile" value={ bldID(int64(f.ID)) }/>
+		}
+		<label class="ufield"><span class="ufield-label">Name</span><input name="name" value={ f.Name } maxlength="40" required placeholder="Living room sensors"/></label>
+		<label class="ufield">
+			<span class="ufield-label">Chip family</span>
+			<select name="family" required>
+				if f.Family == "" {
+					<option value="" selected disabled>Choose</option>
+				}
+				for _, o := range f.Families {
+					<option value={ o.Value } selected?={ o.Checked }>{ o.Label }</option>
+				}
+			</select>
+			<span class="ufield-help">The image must match it, or TasmoFleet refuses it.</span>
+		</label>
+		<label class="ufield"><span class="ufield-label">Environment</span><input name="env" value={ f.Env } required class="mono" pattern="[A-Za-z0-9_.\-]{1,64}" placeholder="tasmota32" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label>
+		<label class="ufield"><span class="ufield-label">Tasmota release</span><input name="tasmota" value={ f.Tag } required class="mono" pattern="v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?" placeholder="v15.0.1" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The release tag to build, for example v15.0.1.</span></label>
+		for _, in := range f.Files {
+			<label class="ufield">
+				<span class="ufield-label mono">{ in.Name }</span>
+				<input type="file" name={ in.Name }/>
+				<span class="ufield-help">
+					{ in.Help }
+					if in.Stored != nil {
+						{ " " }Stored: { bldFileLine(*in.Stored) }. Choose a file to replace it.
+					}
+				</span>
+			</label>
+		}
+		<div id={ "bld-result-" + bldID(int64(f.ID)) } aria-live="polite"></div>
+		<div class="udlg-foot">
+			@ui.Button(ui.Btn{Label: f.SubmitLabel, Kind: "primary", Type: "submit"})
+		</div>
+	</form>
+}
+
+func bldFormPath(f bldForm) string {
+	if f.ID == 0 {
+		return BuilderCreatePath
+	}
+	return BuilderFilesPath
+}
+
+// bldResult is the answer to an upload: why it was refused, or that it was saved.
+templ bldResult(tone ui.Tone, text string) {
+	@ui.Banner(ui.BannerData{Tone: tone, Text: text, Alert: tone == ui.ToneDanger})
+}
+
+templ builderProfileContent(d bldProfile) {
+	<div class="page-builder">
+		@ui.PageHeader(d.P.Name, "Chip family "+string(d.P.Family)+", environment "+d.P.Env+", Tasmota "+d.P.TasmotaTag+".")
+		if d.Error != "" {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.Error, Alert: true})
+		}
+		if d.Active != nil {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Text: bldRunningText(*d.Active),
+				Action: &ui.Btn{Label: "Open the build", Href: d.Base + BuilderPath + "/builds/" + bldID(int64(d.Active.ID))}})
+		}
+		@ui.CardStacks(2) {
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "Build", Rank: 1, ID: "bld-build", LabelledBy: "bld-build-h"}) {
+					<p>{ bldBuildText(d.P) }</p>
+					<form method="post" action={ templ.SafeURL(d.Base + BuilderPath + "/profiles/" + bldID(int64(d.P.ID)) + "/build") }>
+						<input type="hidden" name="csrf" value={ d.CSRF }/>
+						<div class="btn-row">
+							if d.Active != nil {
+								@ui.Button(ui.Btn{Label: "Build", Kind: "primary", DisabledReason: "A build is already running.", ReasonID: "bld-busy-reason"})
+							} else {
+								@ui.Button(ui.Btn{Label: "Build", Kind: "primary", Type: "submit"})
+							}
+							@ui.Button(ui.Btn{Label: "Delete profile", Kind: "danger-link", Href: d.Base + BuilderPath + "/profiles/" + bldID(int64(d.P.ID)) + "/delete"})
+						</div>
+					</form>
+				}
+				@ui.CardOf(ui.CardData{Title: "Builds", Rank: 3, ID: "bld-history", LabelledBy: "bld-history-h"}) {
+					if len(d.Builds) == 0 {
+						<p>This profile has not been built yet.</p>
+					} else {
+						@ui.Table(ui.TableData{Class: "dense", Caption: "Builds of this profile", Cols: []ui.TableCol{{Label: "Build"}, {Label: "Result"}, {Label: "Started"}}}) {
+							for _, b := range d.Builds {
+								<tr>
+									<td class="p1" data-label="Build"><a href={ templ.SafeURL(d.Base + BuilderPath + "/builds/" + bldID(int64(b.B.ID))) }>{ "#" + bldID(int64(b.B.ID)) }</a></td>
+									<td data-label="Result">@bldStateBadge(b.B.State)</td>
+									<td data-label="Started"><time { ui.StampAttrs(b.B.StartedAt, ui.StampDateTime)... }>{ ui.StampText(b.B.StartedAt, ui.StampDateTime) }</time></td>
+								</tr>
+							}
+						}
+					}
+				}
+			}
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "Change the profile", Sub: "Files you choose replace the stored ones. The others stay.", Rank: 2, ID: "change-profile", LabelledBy: "bld-change-h"}) {
+					@bldFormBody(d.Change)
+				}
+			}
+		}
+	</div>
+}
+
+templ builderBuildContent(d bldBuild) {
+	<div class="page-builder">
+		@ui.PageHeader(d.B.ProfileName+" #"+bldID(int64(d.B.ID)), "Tasmota "+d.B.TasmotaTag+", environment "+d.B.Env+".")
+		@builderBuildCard(d)
+	</div>
+}
+
+// builderBuildCard is the build's state and log; the event stream replaces it until the build ends (the last one has
+// no stream attributes, so the browser closes the connection).
+templ builderBuildCard(d bldBuild) {
+	@ui.CardOf(ui.CardData{Tag: "div", ID: "build", Class: "bld-build", Attrs: d.cardAttrs(), Aria: "Build " + bldID(int64(d.B.ID))}) {
+		<p>@ui.Badge(bldState(d.B.State))</p>
+		if d.B.Error != "" {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.B.Error, Alert: true})
+		}
+		if d.UpdateURL != "" {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneOK, Text: "The image is ready as " + d.ImageLabel + " in your custom firmware.",
+				Action: &ui.Btn{Label: "Update devices with it", Href: d.Base + d.UpdateURL}})
+		}
+		@ui.KV(bldFacts(d))
+		if d.B.Log == "" {
+			<p class="bld-nolog">No output yet.</p>
+		} else {
+			<pre class="log bld-log" tabindex="0" aria-label="Build log">{ d.B.Log }</pre>
+		}
+		<div class="btn-row">
+			if d.Running() {
+				<form method="post" action={ templ.SafeURL(d.Base + BuilderPath + "/builds/" + bldID(int64(d.B.ID)) + "/cancel") }>
+					<input type="hidden" name="csrf" value={ d.CSRF }/>
+					@ui.Button(ui.Btn{Label: "Cancel build", Kind: "danger", Type: "submit"})
+				</form>
+			}
+			if d.ProfileURL != "" {
+				@ui.Button(ui.Btn{Label: "Back to the profile", Href: d.Base + d.ProfileURL})
+			}
+			@ui.Button(ui.Btn{Label: "All profiles", Href: d.Base + BuilderPath})
+		</div>
+	}
+}

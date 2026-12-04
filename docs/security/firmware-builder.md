@@ -32,7 +32,7 @@ inside the profile files of the build that is running.
 
 Code: `internal/builder` (client, service, log redaction; a SAFETY package), `internal/store/builds.go` (migration
 0055), the settings `BUILDER_URL` and `BUILDER_TOKEN` (`internal/config`, `internal/sysconfig`), the wiring in
-`internal/app/builder.go`. TasmoFleet talks to the builder only; no device, no broker. A built image enters the custom
+`internal/app/builder.go`, the pages `internal/web/builder.go` and `builder.templ` (admin only). TasmoFleet talks to the builder only; no device, no broker. A built image enters the custom
 firmware path, so [custom-firmware.md](custom-firmware.md) (C1 to C11) and the Guard apply to it unchanged.
 
 | ID  | Threat | Rule | Test |
@@ -45,6 +45,9 @@ firmware path, so [custom-firmware.md](custom-firmware.md) (C1 to C11) and the G
 | T6  | A built image is offered to the wrong devices | The family comes from the image header (AddCustom); an image of another family than the profile's is deleted again and the build fails. The bytes must match the size and SHA-256 the builder reported. | `TestFamilyMismatchFailsAndLeavesNoImage`, `TestImageProblemsFailTheBuild` |
 | T7  | The builder keeps the unredacted log and the image (with the compiled-in passwords) | After every final state TasmoFleet sends DELETE for the build; at start it sends DELETE for builds a previous run left active, and at stop for the running one. | `TestBuildStoresTheImageAndNoReadCarriesFileContents`, `TestStopAndRestartEndEveryActiveBuild` |
 | T8  | A build stays "running" forever and blocks the next one | One poller per build, which ends with it: a 404 (the builder restarted), a minute without an answer, a settings change, a cancel or a stop end the build. Rows a crash left active are failed at start. | `TestLostBuildFails`, `TestBuilderErrorsAreShortAndRedacted`, `TestABuilderThatStopsAnsweringFailsTheBuildAfterAMinute`, `TestStopWhileTheBuilderHangs`, `TestAHangingStartHoldsNothingUp`, `TestCancelBuild` |
+| T9  | An operator, or a viewer with no session, uses or reads the profiles; or a page shows a file | Every builder route is registered with the admin guard, which runs before the "switched off" answer, so an operator gets 403 and never the page that names `BUILDER_URL`. The pages list a file by name, size and short SHA-256 only; no route downloads one. The upload routes read only the four allow-listed file inputs as a stream (each at most 256 KiB + 1 byte, the body capped in `internal/app/guard.go`), need the CSRF token in the header like the custom upload, and answer refusals with fixed texts that never hold a byte of a file. Audit rows hold names, tag, env and file names. | `TestBuilderPagesAdminOnly`, `TestBuilderNeverRendersFileContent`, `TestBuilderReadsOnlyTheFourFiles`, `TestGuardBodiesBuilderUploadsNeedHeaderTokenAndAreCapped` |
+| T10 | A page works while the builder is meant to be off | The pages ask one rule on every request (`Deps.builderOn`: the service is on and the firmware cache exists), so switching the builder off or on in the settings acts at once, without a restart; the menu entry follows the same rule. | `TestBuilderOffShowsExplainAndSwitchesOnLive`, `TestBuilderWithoutFirmwareCacheNamesTheFirmwareSetting` |
+| T11 | A change of a profile loses its metadata | The change form starts from the stored profile; a field it leaves out keeps its value, and `UpdateProfile` checks the merged result. | `TestBuilderReplaceKeepsTheProfileMetadata` |
 
 ## Residual risks (accepted, homelab)
 

@@ -1,0 +1,568 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hellwand/tasmofleet/internal/builder"
+	"github.com/hellwand/tasmofleet/internal/builderapi"
+	"github.com/hellwand/tasmofleet/internal/firmware"
+	"github.com/hellwand/tasmofleet/internal/fwselect"
+	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/ota"
+	"github.com/hellwand/tasmofleet/internal/secretbox"
+	"github.com/hellwand/tasmofleet/internal/store"
+)
+
+// bldEnv is a web server with the real store, the real firmware cache and the real builder service. The builder is
+// pointed at a loopback port nothing listens on: the profile pages never dial it, and a build started here fails at
+// once, which the build page then shows.
+type bldEnv struct {
+	*env
+	st    *store.SQLite
+	svc   *builder.Service
+	cache firmware.Cache
+}
+
+const bldDeadURL = "http://127.0.0.1:1"
+
+func builderEnv(t *testing.T, on bool, mutate ...func(*Deps)) *bldEnv {
+	t.Helper()
+	dir := t.TempDir()
+	box, err := secretbox.LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(dir, "tasmofleet.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cache, err := firmware.New(firmware.Options{Dir: filepath.Join(dir, "fw"), BaseURL: "http://172.31.12.61",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Inspect: func(h []byte) (model.ChipFamily, error) {
+			info, err := fwselect.InspectImage(h)
+			return info.Family, err
+		}}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := builder.New(builder.Options{Store: st, Images: cache.(builder.Images)})
+	t.Cleanup(svc.Close)
+	if on {
+		svc.Configure(bldDeadURL, "token-0123456789abcdef")
+	}
+	o := &fakeOTA{items: map[model.DeviceID]ota.PreviewItem{}}
+	e := setupWith(t, func(d *Deps) {
+		d.Firmware, d.Artifacts, d.OTA, d.Jobs, d.Batches, d.Builder = cache, st, o, &fakeJobs{}, fakeBatches{}, svc
+		for _, m := range mutate {
+			m(d)
+		}
+	})
+	return &bldEnv{env: e, st: st, svc: svc, cache: cache}
+}
+
+// marker is a secret a build file holds; no page, answer or audit row may ever contain it.
+const bldMarker = "WIFI-PASSWORD-hunter2-MARKER"
+
+// bldFiles is the four build files, each holding the marker.
+func bldFiles(extra string) map[string][]byte {
+	files := map[string][]byte{}
+	for _, n := range builderapi.AllowedFiles {
+		files[n] = []byte("// " + n + " " + bldMarker + extra + "\n")
+	}
+	return files
+}
+
+func bldValid(name string) [][2]string {
+	return [][2]string{{"name", name}, {"family", "esp32"}, {"env", "tasmota32"}, {"tasmota", "v15.0.1"}}
+}
+
+// bldPost posts a multipart profile form the way the browser (htmx) does.
+func (b *bldEnv) bldPost(t *testing.T, role, path string, fields [][2]string, files map[string][]byte) (*result, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range fields {
+		if err := mw.WriteField(f[0], f[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range builderapi.AllowedFiles { // an input with no file chosen sends an empty part
+		fw, err := mw.CreateFormFile(n, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write(files[n])
+	}
+	_ = mw.Close()
+	return b.bldPostRaw(t, role, path, mw.FormDataContentType(), &buf)
+}
+
+func (b *bldEnv) bldPostRaw(t *testing.T, role, path, ct string, body io.Reader) (*result, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, b.srv.URL+"/tf"+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("HX-Request", "true")
+	if role != "" {
+		req.Header.Set("X-Test-Role", role)
+	}
+	resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, _ := io.ReadAll(resp.Body)
+	return &result{StatusCode: resp.StatusCode, Header: resp.Header}, string(out)
+}
+
+func (b *bldEnv) addProfile(t *testing.T, name string) model.BuildProfile {
+	t.Helper()
+	resp, body := b.bldPost(t, "admin", BuilderCreatePath, bldValid(name), bldFiles(""))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add profile: %d %s", resp.StatusCode, body)
+	}
+	ps, err := b.svc.Profiles(context.Background())
+	if err != nil || len(ps) == 0 {
+		t.Fatalf("profiles %v %v", ps, err)
+	}
+	for _, p := range ps {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("profile %q not stored", name)
+	return model.BuildProfile{}
+}
+
+// Why (#895): a build file can hold Wi-Fi and MQTT passwords and the builder sends it to a container, so only an
+// admin may add, change, delete or build: an operator is refused with 403 on every route, with the builder on and
+// with it off (an operator must never get the page that names BUILDER_URL), has no menu entry, and nothing is
+// stored.
+func TestBuilderPagesAdminOnly(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		b := builderEnv(t, on)
+		routes := []struct{ method, path string }{
+			{"GET", BuilderPath}, {"GET", BuilderPath + "/profiles/1"}, {"GET", BuilderPath + "/profiles/1/delete"},
+			{"POST", BuilderPath + "/profiles/1/delete"}, {"POST", BuilderPath + "/profiles/1/build"},
+			{"GET", BuilderPath + "/builds/1"}, {"GET", BuilderPath + "/builds/1/stream"}, {"POST", BuilderPath + "/builds/1/cancel"},
+		}
+		for _, rt := range routes {
+			for role, want := range map[string]int{"operator": http.StatusForbidden, "": http.StatusUnauthorized} {
+				var form url.Values
+				if rt.method == "POST" {
+					form = url.Values{"confirm": {"yes"}}
+				}
+				resp, body := b.do(t, rt.method, rt.path, role, form)
+				if resp.StatusCode != want {
+					t.Errorf("on=%v %s %s as %q: %d, want %d", on, rt.method, rt.path, role, resp.StatusCode, want)
+				}
+				if strings.Contains(body, "BUILDER_URL") {
+					t.Errorf("on=%v %s %s as %q names the setting to someone who may not change it", on, rt.method, rt.path, role)
+				}
+			}
+		}
+		for _, path := range []string{BuilderCreatePath, BuilderFilesPath} {
+			if resp, _ := b.bldPost(t, "operator", path, bldValid("nope"), bldFiles("")); resp.StatusCode != http.StatusForbidden {
+				t.Errorf("on=%v operator upload to %s: %d, want 403", on, path, resp.StatusCode)
+			}
+		}
+		if ps, _ := b.svc.Profiles(context.Background()); len(ps) != 0 {
+			t.Errorf("on=%v a refused caller stored %v", on, ps)
+		}
+		_, op := b.do(t, "GET", "/firmware", "operator", nil)
+		if strings.Contains(op, `href="/tf/firmware/builder"`) {
+			t.Errorf("on=%v the operator's menu offers the builder", on)
+		}
+	}
+}
+
+// Why (#895, safety rule 4): the profile's files are secrets. Whatever the person posts, no answer and no audit
+// row may carry a byte of a file: not the list, not the profile page with its change form, not the success answer,
+// not a refusal (too large, wrong tag, missing name), not a build page. Only the name, size and a short SHA-256
+// are shown, so the person can tell the files apart.
+func TestBuilderNeverRendersFileContent(t *testing.T) {
+	b := builderEnv(t, true)
+	files := bldFiles("")
+	resp, ans := b.bldPost(t, "admin", BuilderCreatePath, bldValid("sensors"), files)
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("HX-Redirect"), "/tf"+BuilderPath) {
+		t.Fatalf("create: %d %q %s", resp.StatusCode, resp.Header.Get("HX-Redirect"), ans)
+	}
+	seen := []string{ans}
+	p := b.addProfileNamed(t, "sensors")
+
+	for _, path := range []string{BuilderPath, BuilderPath + "/profiles/" + strconv.Itoa(int(p.ID)), BuilderPath + "/profiles/" + strconv.Itoa(int(p.ID)) + "/delete"} {
+		r, page := b.do(t, "GET", path, "admin", nil)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, r.StatusCode)
+		}
+		seen = append(seen, page)
+	}
+	_, list := b.do(t, "GET", BuilderPath, "admin", nil)
+	for _, n := range builderapi.AllowedFiles {
+		sum := sha256.Sum256(files[n])
+		short := shortHash(hex.EncodeToString(sum[:]))
+		if !strings.Contains(list, n) || !strings.Contains(list, short) || !strings.Contains(list, sizeNoWrap(int64(len(files[n])))) {
+			t.Errorf("the list lacks the name, size or short checksum of %s (%s):\n%.2500s", n, short, list)
+		}
+	}
+
+	// A change that is refused, in each way a refusal can come.
+	big := bldFiles("")
+	big[builderapi.FileCenv] = append([]byte(bldMarker), bytes.Repeat([]byte("x"), builderapi.MaxFileSize)...)
+	for name, tc := range map[string]struct {
+		fields [][2]string
+		files  map[string][]byte
+		status int
+	}{
+		"file too large": {bldValid("x"), big, http.StatusRequestEntityTooLarge},
+		"bad tag":        {[][2]string{{"name", "x"}, {"family", "esp32"}, {"env", "tasmota32"}, {"tasmota", "15.0"}}, bldFiles(""), http.StatusUnprocessableEntity},
+		"bad env":        {[][2]string{{"name", "x"}, {"family", "esp32"}, {"env", "a b/c"}, {"tasmota", "v15.0.1"}}, bldFiles(""), http.StatusUnprocessableEntity},
+		"no name":        {[][2]string{{"name", ""}, {"family", "esp32"}, {"env", "tasmota32"}, {"tasmota", "v15.0.1"}}, bldFiles(""), http.StatusUnprocessableEntity},
+		"no family":      {[][2]string{{"name", "x"}, {"family", ""}, {"env", "tasmota32"}, {"tasmota", "v15.0.1"}}, bldFiles(""), http.StatusUnprocessableEntity},
+		"duplicate name": {bldValid("sensors"), bldFiles(""), http.StatusConflict},
+		"no file at all": {bldValid("y"), nil, http.StatusUnprocessableEntity},
+	} {
+		r, body := b.bldPost(t, "admin", BuilderCreatePath, tc.fields, tc.files)
+		if r.StatusCode != tc.status {
+			t.Errorf("%s: status %d, want %d: %s", name, r.StatusCode, tc.status, body)
+		}
+		seen = append(seen, body)
+	}
+
+	// A replace: only the chosen file changes, and the answer is no echo of it.
+	r, body := b.bldPost(t, "admin", BuilderFilesPath, [][2]string{{"profile", strconv.Itoa(int(p.ID))}}, map[string][]byte{builderapi.FileCenv: []byte("[env:x] " + bldMarker)})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("replace: %d %s", r.StatusCode, body)
+	}
+	seen = append(seen, body)
+
+	// A build page of a build seeded in the store.
+	id, err := b.st.CreateFirmwareBuild(context.Background(), model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, TasmotaTag: "v15.0.1", Env: "tasmota32",
+		State: model.BuildFailed, Error: "the build failed: compile error", Log: "Compiling tasmota.ino\n*** [firmware.elf] Error 1\n", StartedBy: "admin", StartedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, bp := b.do(t, "GET", BuilderPath+"/builds/"+strconv.Itoa(int(id)), "admin", nil)
+	seen = append(seen, bp)
+
+	for i, s := range seen {
+		if strings.Contains(s, bldMarker) || strings.Contains(s, "user_config_override.h "+bldMarker) {
+			t.Errorf("answer %d carries file content: %.300s", i, s)
+		}
+	}
+	for _, ev := range b.aud.events {
+		if strings.Contains(ev.Detail, bldMarker) || strings.Contains(ev.Target, bldMarker) {
+			t.Errorf("audit row %s carries file content: %s", ev.Action, ev.Detail)
+		}
+	}
+}
+
+func (b *bldEnv) addProfileNamed(t *testing.T, name string) model.BuildProfile {
+	t.Helper()
+	ps, err := b.svc.Profiles(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ps {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("profile %q not stored", name)
+	return model.BuildProfile{}
+}
+
+// Why (#895): the form posts five text fields and the four allow-listed files and nothing else. A file part under
+// any other name (a path, a different file) must be refused before anything is read into memory, and an input with
+// no file chosen must not become an empty file.
+func TestBuilderReadsOnlyTheFourFiles(t *testing.T) {
+	b := builderEnv(t, true)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range bldValid("odd") {
+		_ = mw.WriteField(f[0], f[1])
+	}
+	fw, _ := mw.CreateFormFile("../../etc/passwd", "passwd")
+	_, _ = fw.Write([]byte(bldMarker))
+	_ = mw.Close()
+	r, body := b.bldPostRaw(t, "admin", BuilderCreatePath, mw.FormDataContentType(), &buf)
+	if r.StatusCode != http.StatusBadRequest || strings.Contains(body, bldMarker) {
+		t.Errorf("unknown file part: %d %s", r.StatusCode, body)
+	}
+	// Chosen: one file; the other three inputs are empty parts.
+	r, body = b.bldPost(t, "admin", BuilderCreatePath, bldValid("one"), map[string][]byte{builderapi.FileUserConfigOverride: []byte("#define X 1\n")})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("one file: %d %s", r.StatusCode, body)
+	}
+	p := b.addProfileNamed(t, "one")
+	if len(p.Files) != 1 || p.Files[0].Name != builderapi.FileUserConfigOverride {
+		t.Errorf("an empty file input became a file: %+v", p.Files)
+	}
+	if ps, _ := b.svc.Profiles(context.Background()); len(ps) != 1 {
+		t.Errorf("the refused upload stored a profile: %+v", ps)
+	}
+}
+
+// Why (#895): UpdateProfile writes name, family, env and tag exactly as given. A replace that only chooses a file
+// must not blank them (the profile would turn invalid, or lose its name), so the handler starts from the stored
+// profile. The replaced file's checksum changes, the others stay.
+func TestBuilderReplaceKeepsTheProfileMetadata(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "garage")
+	before := map[string]string{}
+	for _, f := range p.Files {
+		before[f.Name] = f.SHA256
+	}
+	r, body := b.bldPost(t, "admin", BuilderFilesPath, [][2]string{{"profile", strconv.Itoa(int(p.ID))}}, map[string][]byte{builderapi.FileUserConfigOverride: []byte("#define Y 2\n")})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("replace: %d %s", r.StatusCode, body)
+	}
+	got, err := b.svc.Profile(context.Background(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "garage" || got.Family != model.ChipESP32 || got.Env != "tasmota32" || got.TasmotaTag != "v15.0.1" {
+		t.Errorf("the replace changed the metadata: %+v", got)
+	}
+	for _, f := range got.Files {
+		if f.Name == builderapi.FileUserConfigOverride {
+			if f.SHA256 == before[f.Name] {
+				t.Errorf("the chosen file was not replaced")
+			}
+		} else if f.SHA256 != before[f.Name] {
+			t.Errorf("%s changed though no file was chosen for it", f.Name)
+		}
+	}
+	// The change form posts new metadata too.
+	r, body = b.bldPost(t, "admin", BuilderFilesPath, [][2]string{{"profile", strconv.Itoa(int(p.ID))}, {"tasmota", "v15.1.0"}}, nil)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("tag change: %d %s", r.StatusCode, body)
+	}
+	if got, _ = b.svc.Profile(context.Background(), p.ID); got.TasmotaTag != "v15.1.0" || got.Name != "garage" {
+		t.Errorf("tag change: %+v", got)
+	}
+	if r, _ := b.bldPost(t, "admin", BuilderFilesPath, [][2]string{{"profile", "999"}}, nil); r.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown profile: %d", r.StatusCode)
+	}
+}
+
+// Why (#895, #896): the builder is switched on and off on the settings page while TasmoFleet runs. While it is off
+// the pages answer like every switched-off feature, naming the setting an admin has to set (BUILDER_URL and its
+// card, or FIRMWARE_BASE_URL when the cache is missing), and the menu has no entry. After it is switched on, the
+// very same request works: no restart, no second code path.
+func TestBuilderOffShowsExplainAndSwitchesOnLive(t *testing.T) {
+	b := builderEnv(t, false, func(d *Deps) { d.SysConfig = aclBrokerService(t) })
+	r, body := b.do(t, "GET", BuilderPath, "admin", nil)
+	if r.StatusCode != http.StatusNotFound || !strings.Contains(body, "BUILDER_URL") || !strings.Contains(body, "#card-builder") {
+		t.Errorf("builder off: %d, want the explain page with BUILDER_URL and its card:\n%.1500s", r.StatusCode, body)
+	}
+	if strings.Contains(body, `href="/tf/firmware/builder"`) {
+		t.Errorf("the menu offers the builder while it is off")
+	}
+	if r, _ = b.bldPost(t, "admin", BuilderCreatePath, bldValid("x"), bldFiles("")); r.StatusCode != http.StatusNotFound {
+		t.Errorf("an upload while the builder is off: %d", r.StatusCode)
+	}
+	if ps, _ := b.svc.Profiles(context.Background()); len(ps) != 0 {
+		t.Errorf("a profile was stored while the builder was off: %v", ps)
+	}
+
+	b.svc.Configure(bldDeadURL, "token-0123456789abcdef") // the settings page does this on save
+	r, body = b.do(t, "GET", BuilderPath, "admin", nil)
+	if r.StatusCode != http.StatusOK || !strings.Contains(body, "Add a profile") {
+		t.Errorf("builder switched on: %d, want the page:\n%.800s", r.StatusCode, body)
+	}
+	_, fw := b.do(t, "GET", "/firmware", "admin", nil)
+	if !strings.Contains(fw, `href="/tf/firmware/builder"`) {
+		t.Errorf("the menu lacks the builder entry while it is on")
+	}
+
+	b.svc.Configure("", "")
+	if r, _ = b.do(t, "GET", BuilderPath, "admin", nil); r.StatusCode != http.StatusNotFound {
+		t.Errorf("switched off again: %d", r.StatusCode)
+	}
+}
+
+// Why (#896): the builder keeps the finished image in the firmware cache. Without a firmware base URL there is no
+// cache, and the page must name that setting, not BUILDER_URL, which would send the admin to the wrong card.
+func TestBuilderWithoutFirmwareCacheNamesTheFirmwareSetting(t *testing.T) {
+	st := builderEnv(t, true).st
+	svc := builder.New(builder.Options{Store: st})
+	t.Cleanup(svc.Close)
+	svc.Configure(bldDeadURL, "token-0123456789abcdef")
+	e := setupWith(t, func(d *Deps) { d.Builder, d.SysConfig = svc, aclBrokerService(t) })
+	r, body := e.do(t, "GET", BuilderPath, "admin", nil)
+	if r.StatusCode != http.StatusNotFound || !strings.Contains(body, "FIRMWARE_BASE_URL") || strings.Contains(body, "BUILDER_URL") {
+		t.Errorf("no firmware cache: %d\n%.1500s", r.StatusCode, body)
+	}
+}
+
+// Why (#1051): Simple mode only hides. The builder has no menu entry there, but its address still opens the page,
+// exactly as in Full, and the entry is back in Full.
+func TestBuilderSimpleModeHidesTheEntryNotThePage(t *testing.T) {
+	var simple atomic.Bool
+	b := builderEnv(t, true, func(d *Deps) { simpleSwitch(d, &simple) })
+	entry := `href="/tf/firmware/builder"`
+	_, full := b.do(t, "GET", "/firmware", "admin", nil)
+	if !strings.Contains(full, entry) {
+		t.Fatalf("Full: no builder entry")
+	}
+	simple.Store(true)
+	if _, page := b.do(t, "GET", "/firmware", "admin", nil); strings.Contains(page, entry) {
+		t.Errorf("Simple: the menu still offers the builder")
+	}
+	if r, body := b.do(t, "GET", BuilderPath, "admin", nil); r.StatusCode != http.StatusOK || !strings.Contains(body, "Add a profile") {
+		t.Errorf("Simple: the builder page answers %d", r.StatusCode)
+	}
+}
+
+// Why (#895): a profile that is deleted by mistake cannot be brought back (its files are sealed and never shown),
+// so the delete asks first. The GET page changes nothing, the POST needs the confirmation field, and a profile
+// whose build runs is kept.
+func TestBuilderDeleteAsksFirst(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "doomed")
+	id := strconv.Itoa(int(p.ID))
+	r, page := b.do(t, "GET", BuilderPath+"/profiles/"+id+"/delete", "admin", nil)
+	if r.StatusCode != http.StatusOK || !strings.Contains(page, "Delete the profile doomed?") || !strings.Contains(page, "btn-danger-solid") {
+		t.Fatalf("confirm page: %d\n%.1200s", r.StatusCode, page)
+	}
+	if _, err := b.svc.Profile(context.Background(), p.ID); err != nil {
+		t.Fatalf("opening the confirmation deleted the profile: %v", err)
+	}
+	if r, _ = b.do(t, "POST", BuilderPath+"/profiles/"+id+"/delete", "admin", url.Values{}); r.StatusCode == http.StatusSeeOther {
+		t.Errorf("a post without the confirmation deleted the profile")
+	}
+	if _, err := b.svc.Profile(context.Background(), p.ID); err != nil {
+		t.Fatalf("an unconfirmed post deleted the profile: %v", err)
+	}
+	r, _ = b.do(t, "POST", BuilderPath+"/profiles/"+id+"/delete", "admin", url.Values{"confirm": {"yes"}})
+	if r.StatusCode != http.StatusSeeOther || !strings.Contains(r.Header.Get("Location"), "profile-deleted") {
+		t.Errorf("confirmed delete: %d %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	if _, err := b.svc.Profile(context.Background(), p.ID); err == nil {
+		t.Errorf("the profile is still there")
+	}
+	if r, _ = b.do(t, "GET", BuilderPath+"/profiles/"+id, "admin", nil); r.StatusCode != http.StatusNotFound {
+		t.Errorf("deleted profile page: %d", r.StatusCode)
+	}
+}
+
+// Why (#896): a build the builder cannot take (here: nothing listens) fails at once and says so on its page; the
+// start is audited with its result, and a second start while one is active is refused with words, not a 500.
+func TestBuilderStartShowsTheFailureAndAuditsIt(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "start-me")
+	r, _ := b.do(t, "POST", BuilderPath+"/profiles/"+strconv.Itoa(int(p.ID))+"/build", "admin", url.Values{})
+	loc := r.Header.Get("Location")
+	if r.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/tf"+BuilderPath+"/builds/") {
+		t.Fatalf("start: %d %q", r.StatusCode, loc)
+	}
+	rr, page := b.do(t, "GET", strings.TrimPrefix(loc, "/tf"), "admin", nil)
+	if rr.StatusCode != http.StatusOK || !strings.Contains(page, "Failed") || strings.Contains(page, "sse-connect") {
+		t.Errorf("a failed build page: %d (no stream expected)\n%.2000s", rr.StatusCode, page)
+	}
+	var started bool
+	for _, ev := range b.aud.events {
+		if ev.Action == "firmware.builder.build.start" && ev.Result == "failed" && strings.Contains(ev.Detail, "start-me") {
+			started = true
+		}
+	}
+	if !started {
+		t.Errorf("the start was not audited: %+v", b.aud.events)
+	}
+}
+
+// Why (#896): the build page has three faces. A running build holds the event stream and offers Cancel; a failed
+// one shows why and holds no stream (the browser would reconnect for ever); a successful one links to the update
+// page with the image already chosen, and leaves the link out when the image is gone.
+func TestBuilderBuildPageStates(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "faces")
+	mk := func(s model.FirmwareBuild) string {
+		s.ProfileID, s.ProfileName, s.TasmotaTag, s.Env, s.StartedBy, s.StartedAt = p.ID, p.Name, "v15.0.1", "tasmota32", "admin", time.Now()
+		id, err := b.st.CreateFirmwareBuild(context.Background(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return BuilderPath + "/builds/" + strconv.Itoa(int(id))
+	}
+	_, running := b.do(t, "GET", mk(model.FirmwareBuild{State: model.BuildRunning, Log: "Compiling\n"}), "admin", nil)
+	for _, want := range []string{`sse-connect="/tf` + BuilderPath + `/builds/`, `sse-swap="build"`, "Cancel build", "Building", "Compiling"} {
+		if !strings.Contains(running, want) {
+			t.Errorf("running page lacks %q", want)
+		}
+	}
+	_, failed := b.do(t, "GET", mk(model.FirmwareBuild{State: model.BuildFailed, Error: "the build failed: undefined reference"}), "admin", nil)
+	if !strings.Contains(failed, "undefined reference") || strings.Contains(failed, "sse-connect") || strings.Contains(failed, "Cancel build") {
+		t.Errorf("failed page: stream or cancel offered, or the reason missing:\n%.1500s", failed)
+	}
+
+	// A built image: an uploaded custom image stands for what the builder stored.
+	ct, body := uploadForm(t, [][2]string{{"label", "faces #9"}, {"version", "15.0.1"}, {"variant", ""}}, "tasmota32.bin", headerOf(t, "tasmota32.bin"))
+	if r, out := b.uploadFirmware(t, "admin", ct, body); r.StatusCode != http.StatusOK {
+		t.Fatalf("image: %d %s", r.StatusCode, out)
+	}
+	imgs, err := b.cache.(firmware.Custom).CustomImages(context.Background())
+	if err != nil || len(imgs) != 1 {
+		t.Fatalf("images %v %v", imgs, err)
+	}
+	img := imgs[0]
+	_, ok := b.do(t, "GET", mk(model.FirmwareBuild{State: model.BuildSucceeded, ArtifactID: img.Artifact.ID}), "admin", nil)
+	if want := `href="/tf/updates/new?release=custom:` + img.Artifact.Custom + `"`; !strings.Contains(strings.ReplaceAll(ok, "&amp;", "&"), want) {
+		t.Errorf("succeeded page lacks the update link %s:\n%.2500s", want, ok)
+	}
+	goneURL := mk(model.FirmwareBuild{State: model.BuildSucceeded, ArtifactID: img.Artifact.ID})
+	if _, err := b.cache.(builder.Images).Delete(context.Background(), img.Artifact.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, gone := b.do(t, "GET", goneURL, "admin", nil)
+	if strings.Contains(gone, "updates/new") {
+		t.Errorf("the update link is offered for an image that no longer exists")
+	}
+	if r, _ := b.do(t, "GET", BuilderPath+"/builds/999999", "admin", nil); r.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown build: %d", r.StatusCode)
+	}
+}
+
+// Why (#896): the stream is the live log. It sends the state it finds and, for a build that has ended, exactly one
+// fragment without stream attributes and then closes: a stream that stays open for a finished build holds a slot
+// of the user's stream budget for ever.
+func TestBuilderStreamEndsWithTheBuild(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "streamed")
+	id, err := b.st.CreateFirmwareBuild(context.Background(), model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, TasmotaTag: "v15.0.1", Env: "tasmota32",
+		State: model.BuildSucceeded, Log: "done\n", StartedBy: "admin", StartedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		_, out := b.do(t, "GET", BuilderPath+"/builds/"+strconv.Itoa(int(id))+"/stream", "admin", nil)
+		done <- out
+	}()
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "event: build") || !strings.Contains(out, "done") || strings.Contains(out, "sse-connect") {
+			t.Errorf("stream of a finished build:\n%.1200s", out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream of a finished build stayed open")
+	}
+}

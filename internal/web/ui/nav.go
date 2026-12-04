@@ -38,7 +38,7 @@ func NavGroup(nav string) string {
 		return "dashboard"
 	case "devices", "device", "discovery", "policy", "backups", "templates":
 		return "devices"
-	case "updates", "transactions", "firmware":
+	case "updates", "transactions", "firmware", "builder":
 		return "updates"
 	case "system", "snapshots", "users", "audit", "about", "styleguide", "account":
 		return "system"
@@ -110,6 +110,7 @@ func (d ShellData) Groups() []NavGroupData {
 	add("updates",
 		entry{"transactions", "Activity", "/transactions", d.Transactions, false},
 		entry{"firmware", "Firmware", "/firmware", d.Firmware, false},
+		entry{"builder", "Builder", "/firmware/builder", d.Builder && !d.Simple, true},
 	)
 	add("system",
 		entry{"settings", "Settings", "/settings/system", d.SysConfig, true},

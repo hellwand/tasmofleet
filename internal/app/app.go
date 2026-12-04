@@ -805,6 +805,9 @@ func (a *runtime) webDeps(guard web.Guard, rows []web.KV) web.Deps {
 	if a.deviceCmd != nil {
 		deps.DeviceCmd = lockedDeviceCmd{DeviceCmd: a.deviceCmd, g: g}
 	}
+	if a.builder != nil { // a typed nil in the interface would be "set": the pages ask the service whether it is on
+		deps.Builder = a.builder
+	}
 	if a.engine != nil {
 		deps.OTA, deps.Firmware = lockedOTA{OTA: a.engine, g: g}, a.cache
 		if a.deviceCmd != nil {

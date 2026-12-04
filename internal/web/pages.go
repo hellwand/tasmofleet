@@ -509,7 +509,12 @@ func navOfPath(p string) string {
 			return "snapshots"
 		}
 		return "system"
-	case "transactions", "firmware", "policy", "users", "audit", "about":
+	case "firmware":
+		if second == "builder" {
+			return "builder"
+		}
+		return segs[0]
+	case "transactions", "policy", "users", "audit", "about":
 		return segs[0]
 	}
 	return ""

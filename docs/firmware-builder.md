@@ -4,8 +4,9 @@ The firmware builder is a second container, `tasmofleet-builder`, that compiles 
 profile at a time: a Tasmota release tag, a PlatformIO env and the profile's files (`user_config_override.h`,
 `platformio_tasmota_cenv.ini` and the local CA headers). It answers only to a bearer token and hands out the OTA image
 (`<env>.bin.gz` or `<env>.bin`), never a factory or safeboot image. This page is about running the image and about
-what TasmoFleet does with it ([TasmoFleet's side](#tasmofleets-side)); the page for build profiles arrives in a later
-step of [#217](https://github.com/hellwand/tasmofleet/issues/217). The threat model is in
+what TasmoFleet does with it ([TasmoFleet's side](#tasmofleets-side)) and about the page where you manage profiles and
+builds ([Build profiles and builds](#build-profiles-and-builds)), part of
+[#217](https://github.com/hellwand/tasmofleet/issues/217). The threat model is in
 [security/firmware-builder.md](security/firmware-builder.md).
 
 **It is off by default.** TasmoFleet works without it and starts nothing here: you run this container yourself, or you
@@ -182,6 +183,31 @@ if it is not the profile's family, the image is deleted again and the build fail
 is stored as a single-core (`tasmota32solo1`) image; any other ESP32 env as the dual-core `tasmota32` build, so give a
 solo1 build an env name with `solo1` in it. A rebuild that produces exactly the bytes of an image already stored fails
 with "this exact file is already stored": that image is still there.
+
+## Build profiles and builds
+
+Once the builder is on (Address and Token set, and the firmware cache on), admins find **Updates, Builder**
+(`/firmware/builder`). The page is admin only: operators have no menu entry and get 403. With the builder off, the
+address answers with the page of a switched-off feature that names the setting (`BUILDER_URL`, or `FIRMWARE_BASE_URL`
+when the cache is missing). Simple mode only hides the menu entry; the address still opens the page.
+
+- **Profiles** lists every profile with its chip family, PlatformIO environment, Tasmota release, its files (name,
+  size and the short SHA-256 of each) and the state of its last build.
+- **Add a profile**: a name (unique, at most 40 characters), the chip family, the environment (for example `tasmota32`),
+  the Tasmota release tag (for example `v15.0.1`) and up to four files: `user_config_override.h`,
+  `platformio_tasmota_cenv.ini`, `local_ca_descriptor.h` and `local_ca_data.h`, each at most 256 KiB. At least one file is
+  needed. The files are uploaded as they are; there is no editor.
+- A profile's page has **Change the profile** (name, family, environment and release; a file you choose replaces the
+  stored one, the others stay), **Build** and **Delete profile** (after a confirmation page; a profile whose build runs is
+  kept). The builds of the profile are listed there too.
+- **Build** starts the build and opens its page: the redacted log, followed live (the page keeps an event stream open
+  while the build is active and closes it when the build ends), the result, **Cancel build** while it runs, and, after
+  a success, **Update devices with it**, which opens the update page with the image chosen. The image is delivered to
+  devices by the normal update, so it goes the usual way (MQTT first where the device is set up for it).
+
+The pages never show or return a file's content: the files are sealed in the database (see
+[the security notes](security/firmware-builder.md#tasmofleet-side-895-896)). Profile changes, deletes, build starts and
+cancels are in the audit log (`firmware.builder.*`) with names and versions, never content.
 
 If TasmoFleet stops or restarts during a build, the build is cancelled on the builder and marked failed. If the
 builder restarts, it forgets its builds; TasmoFleet marks the build failed ("the builder no longer knows this build").

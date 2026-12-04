@@ -16995,3 +16995,26 @@ dialog.udlg.udlg-wide {
   font-size: var(--fs-small);
   color: var(--color-text-2);
 }
+
+/* firmware builder (#895): a profile's files in the list, the build log */
+.bld-files {
+  min-width: 0;
+}
+.bld-file {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-8);
+  overflow-wrap: anywhere;
+}
+.bld-file-s {
+  font: 400 var(--fs-small) var(--font-mono);
+  color: var(--color-text-3);
+  white-space: nowrap;
+}
+.bld-log {
+  max-height: 32rem;
+  margin-bottom: var(--sp-12);
+}
+.bld-nolog {
+  color: var(--color-text-3);
+}

@@ -270,3 +270,39 @@ func TestTemplatesIsTheLastDevicesTabAndNeedsItsService(t *testing.T) {
 		}
 	}
 }
+
+// Why (#895): the builder runs builds with the person's own files, so it is an admin's page; the menu offers it only
+// to an admin, only while the builder is on, and not in Simple mode (#1051: the mode only hides, the page still opens
+// by its address, see TestBuilderSimpleModeHidesTheEntryNotThePage). It sits in Updates after Firmware, and a page
+// of the builder lights its own entry, not Firmware.
+func TestMenuOffersTheBuilderToAdminsOutsideSimpleMode(t *testing.T) {
+	d := admin()
+	d.Builder = true
+	if got, want := labels(d.Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;]Updates[Activity;Firmware;Builder;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"; got != want {
+		t.Errorf("admin menu with the builder\n got %s\nwant %s", got, want)
+	}
+	d.Simple = true
+	if got := labels(d.Groups()); strings.Contains(got, "Builder") {
+		t.Errorf("Simple menu offers the builder: %s", got)
+	}
+	op := operator()
+	op.Builder = true
+	if got := labels(op.Groups()); strings.Contains(got, "Builder") {
+		t.Errorf("an operator's menu offers the admin-only builder: %s", got)
+	}
+	if got := labels(admin().Groups()); strings.Contains(got, "Builder") {
+		t.Errorf("the menu offers the builder while it is off: %s", got)
+	}
+	if NavGroup("builder") != "updates" {
+		t.Errorf("the builder is a page of the Updates group, not %q", NavGroup("builder"))
+	}
+	on := admin()
+	on.Builder, on.Nav, on.Path = true, "builder", "/firmware/builder"
+	for _, g := range on.Groups() {
+		for _, it := range g.Items {
+			if it.Current != (it.Key == "builder") {
+				t.Errorf("on the builder page %s is current=%v", it.Label, it.Current)
+			}
+		}
+	}
+}

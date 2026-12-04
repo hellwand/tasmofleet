@@ -249,6 +249,55 @@ func TestGuardBodiesCustomFirmwareUploadNeedsHeaderTokenAndIsCapped(t *testing.T
 	}
 }
 
+// Why (#895): the builder's profile forms carry build files that can hold passwords, so they are multipart routes
+// like the custom upload: the CSRF token must come in the header (else the CSRF middleware would parse the files
+// itself), the body is capped near the four files' limit, and a wrong or missing token never reaches the handler.
+// Any other path under the builder stays closed to multipart.
+func TestGuardBodiesBuilderUploadsNeedHeaderTokenAndAreCapped(t *testing.T) {
+	var reached bool
+	var read int64
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		n, _ := io.Copy(io.Discard, r.Body)
+		read = n
+		w.WriteHeader(204)
+	})
+	tokens := tokenFn(func(*http.Request) string { return "tok" })
+	csrf, err := httpx.NewCSRF(tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := guardBodies(tokens, csrf.Middleware(next))
+	do := func(path, hdr string, size int) int {
+		reached, read = false, 0
+		req := httptest.NewRequest("POST", path, strings.NewReader(strings.Repeat("a", size)))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+		if hdr != "" {
+			req.Header.Set("X-CSRF-Token", hdr)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, path := range []string{web.BuilderCreatePath, web.BuilderFilesPath} {
+		if c := do(path, "tok", 100); c != 204 || !reached {
+			t.Errorf("%s with the header token: %d", path, c)
+		}
+		if c := do(path, "", 100); c != 415 || reached {
+			t.Errorf("%s without the header token: %d", path, c)
+		}
+		if c := do(path, "wrong", 100); c != 403 || reached {
+			t.Errorf("%s with a wrong token: %d", path, c)
+		}
+		if do(path, "tok", web.BuilderUploadLimit+4096); read > web.BuilderUploadLimit {
+			t.Errorf("%s: the handler read %d bytes, the cap is %d", path, read, web.BuilderUploadLimit)
+		}
+	}
+	if c := do("/firmware/builder/profiles/1/delete", "tok", 100); c != 415 || reached {
+		t.Errorf("another builder path accepts multipart: %d", c)
+	}
+}
+
 // Why (#151): the scrape token is a setting on the page. Saving it must apply to
 // the very next /metrics request (no restart), removing it must close the
 // endpoint to remote scrapers again, and the environment variable must keep
