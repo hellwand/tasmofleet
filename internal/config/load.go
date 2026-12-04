@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/builderapi"
 	"github.com/hellwand/tasmofleet/internal/schedule"
 )
 
@@ -465,7 +466,9 @@ func (c Config) validateOperational(bad func(key, msg string)) {
 }
 
 // validateBuilder checks the firmware builder's address (#896): http or https with a host, no user info (the
-// token goes in its own field) and nothing after the path a request could not use. Empty is off.
+// token goes in its own field) and nothing after the path a request could not use. Empty is off. Plain http://
+// only to a local host (builderapi.PlainHTTPHost, #895): the token and the profile passwords go there in clear.
+// The message never repeats the address.
 func (c Config) validateBuilder(bad func(key, msg string)) {
 	if strings.ContainsAny(c.BuilderToken, "\r\n\x00") {
 		bad("BUILDER_TOKEN", "must be one line")
@@ -481,6 +484,8 @@ func (c Config) validateBuilder(bad func(key, msg string)) {
 		bad("BUILDER_URL", "must not contain a user name or password; the token has its own field")
 	case u.RawQuery != "" || u.Fragment != "":
 		bad("BUILDER_URL", "must not contain a query or a fragment")
+	case u.Scheme == "http" && !builderapi.PlainHTTPHost(u.Hostname()):
+		bad("BUILDER_URL", builderapi.PlainHTTPRule)
 	}
 }
 

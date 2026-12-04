@@ -102,7 +102,7 @@ var fields = []Field{
 	{Key: "FIRMWARE_KEEP_RELEASES", Group: GroupFirmware, Label: "Keep the newest firmware versions", Apply: Live,
 		Help: "After each check for new versions and once a day, cached firmware older than the newest this many versions is deleted. Files a queued or running update needs and uploads stay. 0 = keep all."},
 	{Key: "BUILDER_URL", Group: GroupFirmware, Label: "Firmware builder address", Apply: Live, StepUp: StepUpAlways,
-		Help: "Optional. Address of a tasmofleet-builder container, e.g. http://tasmofleet-builder:8095; a builder on another host through a TLS proxy with https://. Build profiles, with their Wi-Fi and MQTT passwords, are sent here. Empty = off."},
+		Help: "Optional. Address of a tasmofleet-builder container, e.g. http://tasmofleet-builder:8095. Plain http:// only to a local builder: a single name such as a Docker service, localhost, or a private, loopback or link-local IP address; any other host needs https:// (a TLS proxy in front of the builder). Build profiles, with their Wi-Fi and MQTT passwords, are sent here. Empty = off."},
 	{Key: "BUILDER_TOKEN", Group: GroupFirmware, Label: "Firmware builder token", Apply: Live, Secret: true,
 		Help: "Write-only. The builder's TASMOFLEET_BUILDER_TOKEN. Sent only to the address it was entered for; change the address and it must be entered again."},
 

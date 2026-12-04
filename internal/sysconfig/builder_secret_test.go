@@ -38,7 +38,7 @@ func TestBuilderTokenIsBoundToItsAddressAndTheAddressNeedsAStepUp(t *testing.T) 
 		t.Errorf("BUILDER_TOKEN field = %+v, want a live secret", f)
 	}
 	var ve *ValidationError
-	for _, u := range []string{"http://evil.example:8095", "https://builder:8095", "http://builder:8096", "http://builder:8095/x"} {
+	for _, u := range []string{"https://evil.example:8095", "https://builder:8095", "http://builder:8096", "http://builder:8095/x"} {
 		if _, err := apply(map[string]string{"BUILDER_URL": u}); !errors.As(err, &ve) || ve.Fields["BUILDER_TOKEN"] == "" {
 			t.Errorf("%s without the token: %v, want the token asked for again", u, err)
 		}
@@ -71,8 +71,8 @@ func TestUnreadableOrForeignBuilderTokenTurnsTheBuilderOff(t *testing.T) {
 	}
 
 	st = newMem()
-	st.rows["BUILDER_URL"] = store.SystemSetting{Key: "BUILDER_URL", Value: "http://builder-secret-path.lan:8095"}
-	st.rows["BUILDER_TOKEN"] = store.SystemSetting{Key: "BUILDER_TOKEN", Value: "tok", Secret: true, Target: "http://old.lan:8095"}
+	st.rows["BUILDER_URL"] = store.SystemSetting{Key: "BUILDER_URL", Value: "https://builder-secret-path.lan:8095"}
+	st.rows["BUILDER_TOKEN"] = store.SystemSetting{Key: "BUILDER_TOKEN", Value: "tok", Secret: true, Target: "https://old.lan:8095"}
 	var buf bytes.Buffer
 	cfg, err := loadCfg(baseEnv())
 	if err != nil {

@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -31,12 +34,13 @@ const (
 	maxJSON     = 64 << 10 // a status or created answer
 	maxErrBody  = 4 << 10  // an error answer: only its short error field is used
 	maxLogChunk = 1 << 20  // one poll of the log; the rest comes with the next poll
-	maxErrText  = 200      // runes of the builder's error field kept
+	maxErrText  = 200      // runes of a builder text kept, counted after redaction (redactor.errText)
 )
 
 // remoteError is an answer of the builder other than the expected one: its status code and the short error field
-// of builderapi.ErrorBody, capped and without control characters. A raw body is never kept: a misdirected
-// address or a proxy can echo the request, which holds the profile files.
+// of builderapi.ErrorBody (at most maxErrBody), without control characters. A raw body is never kept: a
+// misdirected address or a proxy can echo the request, which holds the profile files. The field is not cut here:
+// the service redacts it before it cuts it (redactor.errText), so a password across the cut leaves no half.
 type remoteError struct {
 	status int
 	msg    string
@@ -62,13 +66,17 @@ type client struct {
 	hc    *http.Client
 }
 
-// newClient accepts an http:// or https:// address with a host and no user info (config validates the same).
-// The client uses no proxy from the environment (the token and the profile files go to this address only) and
-// follows no redirect.
+// newClient accepts an http:// or https:// address with a host and no user info, and http:// only to a local host
+// (builderapi.PlainHTTPHost); config validates the same. The client uses no proxy from the environment (the token
+// and the profile files go to this address only) and follows no redirect. Over http:// it also dials only a local
+// address (plainDial), because a single-label name can resolve to any address.
 func newClient(rawURL, token string, roots *x509.CertPool) (*client, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return nil, errors.New("builder: the address must be http:// or https:// with a host")
+	}
+	if u.Scheme == "http" && !builderapi.PlainHTTPHost(u.Hostname()) {
+		return nil, errors.New("builder: " + builderapi.PlainHTTPRule)
 	}
 	tr := &http.Transport{
 		Proxy:                 nil,
@@ -78,8 +86,21 @@ func newClient(rawURL, token string, roots *x509.CertPool) (*client, error) {
 		MaxIdleConns:          2,
 		IdleConnTimeout:       time.Minute,
 	}
+	if u.Scheme == "http" {
+		tr.DialContext = (&net.Dialer{Timeout: requestTimeout, Control: plainDial}).DialContext
+	}
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &client{base: strings.TrimRight(u.String(), "/"), token: token, hc: hc}, nil
+}
+
+// plainDial refuses a plain-HTTP connection to an address outside builderapi.PlainHTTPAddr. It runs after the name
+// is resolved and before the connection is made, so nothing is sent to such an address.
+func plainDial(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil || !builderapi.PlainHTTPAddr(ap.Addr()) {
+		return errors.New("builder: the address resolved to a host that is not local; " + builderapi.PlainHTTPRule)
+	}
+	return nil
 }
 
 // do sends one request and returns the response when its status is want; any other status is a *remoteError
@@ -106,18 +127,14 @@ func (c *client) do(ctx context.Context, method, path string, body io.Reader, wa
 	return nil, &remoteError{status: resp.StatusCode, msg: cleanText(eb.Error)}
 }
 
-// cleanText caps a text from the builder and drops control characters.
+// cleanText drops control characters from a text of the builder.
 func cleanText(s string) string {
-	s = strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
 	}, s)
-	if r := []rune(s); len(r) > maxErrText {
-		s = string(r[:maxErrText]) + "..."
-	}
-	return s
 }
 
 func (c *client) getJSON(ctx context.Context, method, path string, body io.Reader, want int, v any) error {

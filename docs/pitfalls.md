@@ -561,6 +561,13 @@ own and collect it with the next build. Like the webhook secret, `BUILDER_TOKEN`
 without the token the client sends nothing. When you add a setting that names where a secret goes, bind the secret
 to it the same way.
 
+### Redact a whole text before you cut it (#895)
+
+A redactor matches whole values. A text cut first (a line at a length limit, an error at 200 characters) can end in
+the middle of a password, and then neither part matches: half of it is stored. `internal/builder` therefore redacts
+every builder text before it caps it (`redactor.errText`), and replaces a log line longer than 64 KiB as a whole
+instead of passing it on in parts. When you add a limit to a text that may carry a secret, put it after the redaction.
+
 ### The builder forgets builds, and the same bytes are refused (#896)
 
 `builderd` keeps one build record in memory: a restart answers 404 for every id, and the next POST drops the previous

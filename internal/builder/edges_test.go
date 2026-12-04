@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,6 +123,64 @@ func TestBuilderErrorsAreShortAndRedacted(t *testing.T) {
 		len(got.Error) > 300 || strings.ContainsRune(got.Error, '\x07') {
 		t.Fatalf("a builder that stopped answering: %+v", got)
 	}
+}
+
+// Why (CLAUDE.md safety rule 4, #895): a builder text is cut to 200 characters for the page. Cut before it is
+// redacted, a profile password across the cut matches nowhere and its first half is stored; so every builder text
+// (an error answer to the request that carried the profile, the error of a failed build, a refused removal in the
+// log) is redacted first and cut after.
+func TestBuilderTextsAreRedactedBeforeTheyAreCut(t *testing.T) {
+	across := strings.Repeat("y", 190) + " wifi-secret-1 " + strings.Repeat("z", 100)
+	h, _ := edgeHarness(t, map[string]http.HandlerFunc{"POST /v1/builds": jsonAnswer(400, builderapi.ErrorBody{Error: across})})
+	if got := h.build(); got.State != model.BuildFailed || strings.Contains(got.Error, "wifi-sec") || !strings.Contains(got.Error, "yyy") {
+		t.Fatalf("refused request: %+v", got)
+	}
+
+	logged := &syncWriter{}
+	h, _ = edgeHarness(t, map[string]http.HandlerFunc{
+		"GET /v1/builds/{id}":    jsonAnswer(200, builderapi.Build{State: builderapi.StateFailed, Error: across}),
+		"DELETE /v1/builds/{id}": jsonAnswer(500, builderapi.ErrorBody{Error: "cannot remove, wifi-secret-1 echoed"}),
+	})
+	h.svc.log = slog.New(slog.NewTextHandler(logged, nil))
+	got := h.build()
+	if got.State != model.BuildFailed || strings.Contains(got.Error, "wifi-sec") || !strings.HasPrefix(got.Error, "the build failed: yyy") {
+		t.Fatalf("failed build: %+v", got)
+	}
+	if out := logged.String(); strings.Contains(out, "wifi-secret-1") || !strings.Contains(out, "did not remove") {
+		t.Fatalf("the log of a refused removal: %s", out)
+	}
+}
+
+// Why (CLAUDE.md safety rule 4, #895): a build script that prints its environment or a request it made shows the
+// builder token; the stored log must not, the token lets anyone who reads it start builds.
+func TestTheBuilderTokenIsHiddenInTheLog(t *testing.T) {
+	h, _ := edgeHarness(t, map[string]http.HandlerFunc{
+		"GET /v1/builds/{id}": jsonAnswer(200, builderapi.Build{State: builderapi.StateFailed, Error: "x"}),
+		"GET /v1/builds/{id}/log": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "Authorization: Bearer "+testToken+"\n")
+		},
+	})
+	if got := h.build(); strings.Contains(got.Log, testToken) || !strings.Contains(got.Log, "Bearer [hidden]") {
+		t.Fatalf("log = %q", got.Log)
+	}
+}
+
+// syncWriter is a log the service's goroutines write while the test reads it.
+type syncWriter struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // Why: an answer that is not the builder's (junk, no id, a redirect to another host) must fail the build at once;

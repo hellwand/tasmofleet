@@ -1048,7 +1048,8 @@ The same Guard applies; audit: `firmware.custom.upload`, `firmware.custom.use`,
 
 ### 8.7 Firmware builder, TasmoFleet side (package `builder`, #895, #896)
 
-Optional and off by default. `BUILDER_URL` (http or https with a host, no user info; step-up) and `BUILDER_TOKEN`
+Optional and off by default. `BUILDER_URL` (https with a host, or http only to a local host by
+`builderapi.PlainHTTPHost`, also checked against the dialled address; no user info; step-up) and `BUILDER_TOKEN`
 (secret, bound to the whole trimmed address like `NOTIFY_WEBHOOK_SECRET`) are live settings in the Firmware group;
 `runtime.applyLiveSettings` hands them to `builder.Service.Configure`. The builder is on only with an address and a
 bound, readable token; otherwise nothing is sent and no goroutine runs. The container itself (`tasmofleet-builder`,

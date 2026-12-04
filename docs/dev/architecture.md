@@ -20,7 +20,7 @@ internal/tasmotacmd       PURE: Tasmota command catalogues, one per pinned versi
 internal/tasmotaver       PURE: the one Tasmota version grammar and order (Parse, Compare); callers keep their own policy for unreadable input
 internal/fwselect         PURE: identity detection, artifact selection, image header check, safety guard, plan
 internal/firmware         upstream sources, firmware cache, device-facing firmware HTTP server
-internal/builderapi       wire types and request validation of the builder API, shared by builderd and internal/builder (stdlib only)
+internal/builderapi       wire types and request validation of the builder API and the plain-HTTP host rule, shared by builderd, internal/builder and config (stdlib only)
 internal/builderd         builder service: token API, one PlatformIO build at a time, source cache, process-group kill (#896)
 internal/builder          TasmoFleet's side of the builder: build profiles (sealed files), the builder client, builds, log redaction; images go through firmware.Custom (SAFETY, #895, #896)
 internal/ota              PURE state machine (machine.go) + engine (engine.go)
@@ -81,7 +81,7 @@ internal/deps            build-tagged file pinning third-party modules in go.mod
   POSTs to the push service of each browser an admin subscribed, Google FCM, Mozilla autopush, Apple, Microsoft; justified in spec 14.5,
   details in `docs/security/web-push.md`), OIDC discovery and the SSO connection test in
   `auth` are the configured exceptions, and so is the firmware builder client in `builder` (#896: only to the
-`BUILDER_URL` an admin set with step-up, no proxy, no redirects; spec 8.7), and so is the `healthcheck` client in `cmd/tasmofleet`,
+`BUILDER_URL` an admin set with step-up, no proxy, no redirects, plain http only to a local host; spec 8.7), and so is the `healthcheck` client in `cmd/tasmofleet`,
   which only calls the service's own loopback address).
 
 ## Generated code: templ

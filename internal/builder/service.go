@@ -149,7 +149,7 @@ func (s *Service) Recover(ctx context.Context) error {
 	for _, b := range builds {
 		if cl != nil && b.RemoteID != "" {
 			if err := cl.remove(ctx, b.RemoteID); err != nil && !isNotFound(err) {
-				s.log.Warn("firmware build: the builder did not remove an orphaned build", "build", b.ID, "err", err)
+				s.log.Warn("firmware build: the builder did not remove an orphaned build", "build", b.ID, "err", newRedactor(nil, cl.token).errText(err.Error()))
 			}
 		}
 		b.State, b.Error, b.FinishedAt = model.BuildFailed, "TasmoFleet restarted during the build", s.now()
@@ -347,7 +347,7 @@ func (s *Service) StartBuild(ctx context.Context, actor string, id model.BuildPr
 	// longer follows, which is told to drop it with the client (and token) it was sent with.
 	s.mu.Unlock()
 	if err := cl.remove(ctx, b.RemoteID); err != nil && !isNotFound(err) {
-		s.log.Warn("firmware build: the builder did not remove the build", "build", b.ID, "err", err)
+		s.log.Warn("firmware build: the builder did not remove the build", "build", b.ID, "err", r.red.errText(err.Error()))
 	}
 	b.State, b.Error, b.FinishedAt = model.BuildFailed, reason, s.now()
 	s.save(ctx, b)
@@ -371,14 +371,14 @@ func (s *Service) send(ctx context.Context, cl *client, actor string, id model.B
 	if b.ID, err = s.st.CreateFirmwareBuild(ctx, b); err != nil {
 		return model.FirmwareBuild{}, nil, err
 	}
-	red := newRedactor(files)
+	red := newRedactor(files, cl.token)
 	pctx, cancel := context.WithCancel(ctx)
 	unhook := context.AfterFunc(s.life, cancel)
 	b.RemoteID, err = cl.create(pctx, request(p.TasmotaTag, p.Env, files))
 	unhook()
 	cancel()
 	if err != nil {
-		b.State, b.Error, b.FinishedAt = model.BuildFailed, red.redact(err.Error()), s.now()
+		b.State, b.Error, b.FinishedAt = model.BuildFailed, red.errText(err.Error()), s.now()
 		if s.life.Err() != nil {
 			b.Error = "TasmoFleet stopped during the build"
 		}
@@ -440,7 +440,7 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 			// Time, not a count of polls: a builder that accepts the connection and never answers makes each
 			// poll wait requestTimeout, so a count would take many minutes.
 			if s.now().Sub(answered) >= maxSilence {
-				b.State, b.Error = model.BuildFailed, "the builder did not answer: "+r.red.redact(err.Error())
+				b.State, b.Error = model.BuildFailed, "the builder did not answer: "+r.red.errText(err.Error())
 				s.finish(ctx, r, b, logs)
 				return
 			}
@@ -475,7 +475,7 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 		case builderapi.StateFailed, builderapi.StateCancelled:
 			fallthrough
 		default: // a state this version does not know is no success either
-			b.State, b.Error = model.BuildFailed, "the build failed: "+r.red.redact(cleanText(st.Error))
+			b.State, b.Error = model.BuildFailed, "the build failed: "+r.red.errText(st.Error)
 		}
 		s.finish(ctx, r, b, logs)
 		return
@@ -485,7 +485,7 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 // finish writes the final state, removes the build from the builder and frees the slot.
 func (s *Service) finish(ctx context.Context, r *running, b model.FirmwareBuild, logs *lineRedactor) {
 	if err := r.cl.remove(ctx, b.RemoteID); err != nil && !isNotFound(err) {
-		s.log.Warn("firmware build: the builder did not remove the build", "build", b.ID, "err", err)
+		s.log.Warn("firmware build: the builder did not remove the build", "build", b.ID, "err", r.red.errText(err.Error()))
 	}
 	b.Log, b.FinishedAt = appendTail(b.Log, logs.flush()), s.now()
 	s.save(ctx, b)

@@ -101,7 +101,8 @@ secret than the passwords inside the profile files of the build that is running.
 
 The builder serves plain HTTP. On another host the token, the profile files (with Wi-Fi and MQTT passwords) and the
 finished image would cross the network in clear text. Put a TLS reverse proxy in front of it, publish only the proxy,
-and give TasmoFleet the proxy's `https://` URL, not `http://<host>:8095`. Any proxy that forwards the `Authorization`
+and give TasmoFleet the proxy's `https://` URL, not `http://<host>:8095`: TasmoFleet refuses plain `http://` to any host
+that is not local (see [TasmoFleet's side](#tasmofleets-side)). Any proxy that forwards the `Authorization`
 header and allows request bodies of at least 2 MiB will do (a build runs in the background; TasmoFleet polls it, so
 no request is long). Restrict the proxy to the addresses of TasmoFleet as well.
 
@@ -155,8 +156,14 @@ the token, a peer could have started builds, and builds can change the cache.
 TasmoFleet uses the builder when two settings are set in **System, Settings, Advanced, Firmware builder**:
 
 - **Address** (`BUILDER_URL`): `http://tasmofleet-builder:8095` on a shared Docker network, or the
-  `https://` address of the TLS proxy in front of a builder on another host. Changing it needs a step-up, because it
-  decides where the profile files with their Wi-Fi and MQTT passwords are sent. Empty (the default) means off:
+  `https://` address of the TLS proxy in front of a builder on another host. Plain `http://` is accepted only for a
+  local builder: a single name without a dot (a Docker service or container name such as `tasmofleet-builder`, or
+  `localhost`), or a loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) or link-local IP address. Any other
+  host needs `https://`: a name with a dot such as `builder.lan` or `builder.home.arpa` (use `https://` or the IP
+  address), a public address, and also 100.64.0.0/10 (a Tailscale address: use `https://` or a single-label MagicDNS
+  name). TasmoFleet refuses such an address when you save it, and over `http://` it also checks the address a name
+  resolves to before it connects. Changing it needs a step-up, because it decides where the profile files with their
+  Wi-Fi and MQTT passwords are sent. Empty (the default) means off:
   TasmoFleet then sends nothing anywhere and works as without the builder; stored build profiles stay as they are.
 - **Token** (`BUILDER_TOKEN`): the builder's `TASMOFLEET_BUILDER_TOKEN`. Write-only. It is bound to
   the address it was entered for: a changed address (another host, port, scheme or path) needs the token entered again
@@ -168,9 +175,12 @@ redirect and no proxy from its environment when it talks to the builder, and it 
 (`FIRMWARE_BASE_URL`) for builds: the image goes there.
 
 A build sends the profile's tag, env and files, then asks the builder every 2 seconds for the state and the new part of
-the log. TasmoFleet keeps the last 256 KiB of the log, with the values of `#define` and `-D` names that contain PASS,
-PWD, KEY, SECRET or TOKEN (four characters or more) and the same values anywhere else in the log replaced by
-`[hidden]`. This is best effort: a value that is split, encoded or built at compile time can still show. When the build
+the log. TasmoFleet keeps the last 256 KiB of the log, with these replaced by `[hidden]`: the values of `#define`,
+`-D`, ini and `NAME=value` names that contain PASS, PWD, KEY, SECRET, TOKEN, PSK, AUTH or CRED, or the part PW (any
+length); the same values from the profile files anywhere else in the log (four characters or more: a shorter one is
+hidden only next to its name, hiding `1` or `on` everywhere would make the log unreadable); the builder token; and the
+login in an address (`mqtt://user:password@host`). A line longer than 64 KiB is replaced by `[line hidden: too long]`.
+This is best effort: a value that is split, encoded or built at compile time can still show. When the build
 ends, TasmoFleet tells the builder to delete it (log and image), whatever the result. One build runs at a time, and the
 newest 10 builds of each profile are kept (with their logs; the images stay until you delete them on the firmware
 page).

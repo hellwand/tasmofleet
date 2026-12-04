@@ -1,5 +1,6 @@
 // Package builderapi is the wire contract of the optional firmware builder (tasmofleet-builder, #896): the
-// request and response types of its HTTP API and the validation the builder runs on every build request.
+// request and response types of its HTTP API, the validation the builder runs on every build request, and the
+// rule for which builder hosts TasmoFleet may reach over plain http:// (host.go, #895).
 // TasmoFleet's client (internal/builder) reuses the allow-list and the patterns from here, so the rule lives
 // in one place. Standard library only.
 package builderapi
