@@ -22,7 +22,8 @@ do not. Nothing in the main image changes if you leave it out.
 release of TasmoFleet it was built with) and `edge` (the current `main`). **linux/amd64 only**: there is no arm64
 image. It is Python 3.13 (Debian slim, pinned by digest), git, PlatformIO Core 6.2.0 in its own virtualenv and the
 `tasmofleet-builder` binary, about 380 MB unpacked. It runs as UID/GID 65532, listens on container port 8095 and has
-two volumes: `/cache` and `/work`.
+two volumes: `/cache` and `/work`. Its health check calls `/v1/health` with the token from the container's own
+environment.
 
 ## Compose
 

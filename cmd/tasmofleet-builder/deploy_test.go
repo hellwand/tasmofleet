@@ -148,6 +148,11 @@ func TestDockerfileKeepsWhatTheSecurityRulesAssume(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^EXPOSE ` + strings.TrimPrefix(s.listen, ":") + `$`).MatchString(text) {
 		t.Errorf("EXPOSE does not match the default listen address %s", s.listen)
 	}
+	// every route needs the token, /v1/health too, so a plain HEALTHCHECK would report "unhealthy" for ever: it has
+	// to send the token the container was started with
+	if !regexp.MustCompile(`(?m)^HEALTHCHECK .*/v1/health.*TASMOFLEET_BUILDER_TOKEN`).MatchString(text) {
+		t.Error("HEALTHCHECK must call /v1/health with TASMOFLEET_BUILDER_TOKEN")
+	}
 	// the build context of Dockerfile.builder is its own ignore file: the main .dockerignore would drop nothing
 	// of what the builder needs, but it would also copy the whole tree into the context
 	if _, err := os.Stat("../../Dockerfile.builder.dockerignore"); err != nil {

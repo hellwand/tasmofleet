@@ -48,4 +48,7 @@ USER 65532:65532
 VOLUME ["/cache", "/work"]
 # The API (bearer token required on every route, TASMOFLEET_BUILDER_TOKEN). Plain HTTP: keep it on a private network.
 EXPOSE 8095
+# /v1/health needs the token like every route (B1), so the check reads TASMOFLEET_BUILDER_TOKEN from the container's own
+# environment (docker runs it with docker exec, not through the builder, so the children of a build never see it).
+HEALTHCHECK --interval=30s --timeout=6s --start-period=15s CMD ["python", "-c", "import os, urllib.request as u; p = os.environ.get('TASMOFLEET_BUILDER_LISTEN', ':8095').rsplit(':', 1)[1]; u.urlopen(u.Request('http://127.0.0.1:' + p + '/v1/health', headers={'Authorization': 'Bearer ' + os.environ['TASMOFLEET_BUILDER_TOKEN']}), timeout=4)"]
 ENTRYPOINT ["/usr/local/bin/tasmofleet-builder"]
