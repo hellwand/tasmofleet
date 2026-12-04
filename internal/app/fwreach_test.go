@@ -291,6 +291,9 @@ func TestLearnFWReachNoOnlyFromTheConnectionFailedReport(t *testing.T) {
 		{"other failure text", model.Job{State: model.JobFailed}, model.JobEvent{Event: string(ota.EvUpgradeReport), Detail: "Failed HTTP error: 404"}, ""},
 		{"same text on another event", model.Job{State: model.JobFailed}, model.JobEvent{Event: string(ota.EvTimeout), Detail: report.Detail}, ""},
 		{"job not failed", model.Job{State: model.JobSetOtaURL}, report, ""},
+		// #1546: the job that failed on the report first puts the device's own OtaUrl back; the report is its entry.
+		{"connection failed, OtaUrl being put back", model.Job{State: model.JobRestoreOtaURL, LastError: "the device cannot reach the firmware server"}, report, model.FWReachNo},
+		{"restoring after a success", model.Job{State: model.JobRestoreOtaURL}, report, ""},
 		{"policy job", model.Job{State: model.JobFailed, Kind: model.KindPolicy}, report, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

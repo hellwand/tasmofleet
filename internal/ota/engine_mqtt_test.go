@@ -206,9 +206,9 @@ func TestEngineConnectionFailedReportEndsTheJobAfterOneUpgrade(t *testing.T) {
 		t.Fatalf("Upgrade sent %d times, want 1", n)
 	}
 	evs, _ := h.st.JobEvents(context.Background(), id)
-	last := evs[len(evs)-1]
+	last := failureEvent(evs)
 	if last.Event != string(EvUpgradeReport) || !FWUnreachableReport(last.Detail) {
-		t.Fatalf("last event %+v: the notifier learns FWReach from it", last)
+		t.Fatalf("failure event %+v: the notifier learns FWReach from it", last)
 	}
 }
 

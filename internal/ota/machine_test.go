@@ -19,6 +19,7 @@ var t0 = time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 const (
 	minimalURL = "http://fw.example:8080/fw/16.0.0/tasmota-minimal.bin.gz"
 	origURL    = "http://ota.tasmota.com/tasmota/release/tasmota.bin.gz"
+	fwURL      = "http://fw.example:8080/fw/16.0.0/tasmota.bin.gz"
 )
 
 func testCfg() Config {
@@ -59,6 +60,14 @@ func job(s model.JobState, stage model.Stage) model.Job {
 		DeadlineAt: t0.Add(-time.Hour),
 	}
 }
+
+// The failure leg (#1546): a download job that fails after it may have changed the device's OtaUrl reads the device
+// and puts the original OtaUrl back before it ends failed (failAndRestore). The reason is in LastError from there on;
+// TestStepFailureRestoresOtaURL covers the leg itself. A row that ends in it is still a failure, never a success.
+var (
+	failLeg    = model.JobRestoreOtaURL
+	probeFirst = []ActionKind{ActProbeIdentity}
+)
 
 func kinds(as []Action) []ActionKind {
 	var out []ActionKind
@@ -262,17 +271,17 @@ func TestStepBackupAndSetOtaURL(t *testing.T) {
 		},
 		{
 			name: "set_ota_url/command_failed", in: set, ev: Event{Kind: EvCommandFailed, Err: "timeout"},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, "timeout") },
 		},
 		{
 			name: "set_ota_url/timeout", in: set, ev: Event{Kind: EvTimeout},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			// Guard re-runs before OtaUrl; a refusal is final.
 			name: "set_ota_url/guard_refused", in: set, ev: Event{Kind: EvGuardRefused, Err: "family mismatch"},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, "family mismatch") },
 		},
 	})
@@ -399,14 +408,14 @@ func TestStepUpgradeIssued(t *testing.T) {
 		},
 		{
 			name: "upgrade_issued/upgrade_report Failed/Attempt = Max", in: uiMax, ev: Event{Kind: EvUpgradeReport, Err: "Failed File Not Found (404)"},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, "404") },
 		},
 		{
 			// Why (D9): the device could not even connect to the firmware server. A second Upgrade 1 would
 			// fail the same way after the same minute, so the job ends at once, whatever the attempt count.
 			name: "upgrade_issued/upgrade_report connection failed/Attempt < Max", in: ui, ev: Event{Kind: EvUpgradeReport, Err: "Failed HTTP error: connection failed"},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextFWUnreachable) },
 		},
 		{
@@ -432,7 +441,7 @@ func TestStepUpgradeIssued(t *testing.T) {
 		},
 		{
 			name: "upgrade_issued/timeout/Attempt = Max", in: uiMax, ev: Event{Kind: EvTimeout},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextNoUpgradeStart) },
 		},
 		{
@@ -444,7 +453,7 @@ func TestStepUpgradeIssued(t *testing.T) {
 		{
 			// Guard re-runs before Upgrade; Upgrade was not sent.
 			name: "upgrade_issued/guard_refused", in: ui, ev: Event{Kind: EvGuardRefused, Err: "safeboot"},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, "safeboot") },
 		},
 	})
@@ -506,7 +515,7 @@ func TestStepAwaitReboot(t *testing.T) {
 		},
 		{
 			name: "await_reboot/timeout/never dropped off, Attempt = Max", in: withAttempt(quiet, 2), ev: Event{Kind: EvTimeout},
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			name: "await_reboot/probe_offline", in: ar, ev: Event{Kind: EvProbeOffline},
@@ -619,7 +628,7 @@ func TestStepVerify(t *testing.T) {
 				return j
 			}(),
 			ev:    func() Event { e := ident(finalIdent(), minimalURL, 3); e.Identity.LanguageKnown = true; return e }(),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			name: "verify/identity/stage final, as planned, restore disabled", in: vFinal, ev: ident(finalIdent(), minimalURL, 3),
@@ -662,7 +671,7 @@ func TestStepVerify(t *testing.T) {
 		},
 		{
 			name: "verify/identity/stage final on minimal again, window over, Attempt = Max", in: withAttempt(autoNotedLate, 2), ev: ident(minimalIdent("16.0.0"), "", 0),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			// Minimal reports no uptime, so there is no reboot proof: wait.
@@ -720,7 +729,7 @@ func TestStepVerify(t *testing.T) {
 		{
 			// A full firmware that cannot name its family is not "as planned".
 			name: "verify/identity/stage final, unknown family", in: vFinal, ev: ident(unknownFam, "", 0),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
 		},
 		{
@@ -735,7 +744,7 @@ func TestStepVerify(t *testing.T) {
 		},
 		{
 			name: "verify/identity/still old version/Attempt = Max", in: withAttempt(vDirect, 2), ev: ident(plug1M(), "", 77),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextNoEffect) },
 		},
 		{
@@ -760,24 +769,24 @@ func TestStepVerify(t *testing.T) {
 		{
 			// An S2 cannot report "tasmota": a result that does is not what was installed.
 			name: "verify/identity/esp32-s2 reporting a provable variant", in: s2Job, ev: ident(s2Tasmota, "", 3),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			name: "verify/identity/wrong variant", in: vFinal, ev: ident(sensors, "", 0),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
 		},
 		{
 			name: "verify/identity/wrong language", in: vFinal, ev: ident(func() model.Identity { i := langDE; i.LanguageKnown = true; return i }(), "", 0),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			name: "verify/identity/wrong version, not old", in: vDirect, ev: ident(withVersion(finalIdent(), "15.7.0"), "", 0),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			name: "verify/identity/minimal stage, unexpected image", in: vMin, ev: ident(sensors, "", 0),
-			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			state: failLeg, actions: probeFirst,
 		},
 		{
 			// Verify and await_reboot share one deadline: a failed identity read inside the window goes back
@@ -853,6 +862,295 @@ func TestStepRestoreOtaURL(t *testing.T) {
 			name: "restore_ota_url/timeout", in: r, ev: Event{Kind: EvTimeout},
 			state: model.JobSucceeded, actions: []ActionKind{ActNotify},
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextRestoreFailed) },
+		},
+	})
+}
+
+// customESP32 is an ESP32 identity as Status 2 reports it: version, raw image tag and build time.
+func customESP32(version, image, variant, built string) model.Identity {
+	return model.Identity{Family: model.ChipESP32, Hardware: "ESP32-D0WD-V3", Version: version, Image: image, Variant: variant,
+		FWR: model.FWRFacts{Version: version + "(" + image + ")", BuildDateTime: built}}
+}
+
+// customVerifyJob is a direct ESP32 update to a custom 16.0.0 image (uploaded or built), waiting for its check.
+func customVerifyJob(before model.Identity) model.Job {
+	j := withPlan(job(model.JobVerify, model.StageFinal), model.PlanDirect)
+	j.DeadlineAt = t0.Add(time.Minute)
+	j.TargetCustom, j.TargetRelease, j.TargetVariant = "0123456789", "16.0.0", "tasmota"
+	j.IdentityBefore = before
+	return j
+}
+
+// Why (#1546): a self-compiled Tasmota reports its bare environment name ("16.0.0(tasmota32)"), which Detect reads as
+// variant unknown on purpose, so the check after an update to an uploaded or built image failed every time with
+// "unexpected firmware", although the device ran the new image. The check for a custom target must prove the new build
+// by what Status 2 says (version, image tag, build time) instead of a variant, and must stay closed for a device that
+// kept its image: the rows that must not pass are as important as the ones that must.
+func TestStepVerifyCustomImage(t *testing.T) {
+	official16 := customESP32("16.0.0", "release-tasmota32", "tasmota", "2026-11-20T09:00:00")
+	official15 := customESP32("15.2.0", "release-tasmota32", "tasmota", "2026-06-01T10:00:00")
+	selfBuilt := customESP32("16.0.0", "tasmota32", "unknown", "2026-12-01T08:00:00")
+	// What the real-device check read after the update: a builder image with its own CODE_IMAGE_STR.
+	gate := customESP32("16.0.0", "tasmota32-gate0540", "unknown", "2026-12-04T19:50:22")
+	rebuilt := selfBuilt
+	rebuilt.FWR.BuildDateTime = "2026-12-04T19:50:22"
+	bareNoTime := customESP32("16.0.0", "tasmota32", "unknown", "")
+	german := gate
+	german.Language, german.LanguageKnown = "DE", true
+	wrongVersion := customESP32("15.9.0", "tasmota32", "unknown", "2026-12-04T19:50:22")
+	otherChip := gate
+	otherChip.Hardware = "ESP32-C3"
+	noImageBefore := official16
+	noImageBefore.Image, noImageBefore.FWR = "", model.FWRFacts{}
+	ident := func(id model.Identity, up int64) Event {
+		return Event{Kind: EvIdentity, Identity: id, OtaURL: fwURL, Uptime: up}
+	}
+	official := customVerifyJob(official16)
+	official.TargetCustom = ""
+	restored := func(t *testing.T, j model.Job, as []Action) {
+		if j.LastError != "" || as[0].URL != origURL {
+			t.Fatalf("LastError %q, restore URL %q: want a success with the original OtaUrl put back", j.LastError, as[0].URL)
+		}
+	}
+	runRows(t, []row{
+		{
+			name: "official 16.0.0 to the gate's own build of 16.0.0 (image tag changed)", in: customVerifyJob(official16), ev: ident(gate, 3),
+			state: model.JobRestoreOtaURL, actions: []ActionKind{ActRestoreOtaURL}, check: restored,
+		},
+		{
+			// The same profile built again: the tag stays, the build time is the proof.
+			name: "self-built to a rebuild of the same profile (build time changed)", in: customVerifyJob(selfBuilt), ev: ident(rebuilt, 3),
+			state: model.JobRestoreOtaURL, actions: []ActionKind{ActRestoreOtaURL}, check: restored,
+		},
+		{
+			name: "official 15.2.0 to a bare 16.0.0 without build time (version changed)", in: customVerifyJob(official15), ev: ident(bareNoTime, 3),
+			state: model.JobRestoreOtaURL, actions: []ActionKind{ActRestoreOtaURL}, check: restored,
+		},
+		{
+			// The image's language is the admin's choice (C1); no target language exists to compare with.
+			name: "a German custom build on an English device", in: customVerifyJob(official16), ev: ident(german, 3),
+			state: model.JobRestoreOtaURL, actions: []ActionKind{ActRestoreOtaURL}, check: restored,
+		},
+		{
+			// Fail closed: the custom download failed and the device still runs the official 16.0.0. The variant
+			// check let this pass as long as version and variant matched the stored build.
+			name: "device kept the official 16.0.0, window open: keep waiting", in: customVerifyJob(official16), ev: ident(official16, 6000),
+			state: model.JobAwaitReboot, actions: []ActionKind{ActProbe},
+		},
+		{
+			name: "device kept its old self-built image, Attempt < Max, window over: retry", in: withDeadline(customVerifyJob(selfBuilt), t0), ev: ident(selfBuilt, 6000),
+			state: model.JobSetOtaURL, actions: []ActionKind{ActSetOtaURL},
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextCustomUnchanged) },
+		},
+		{
+			name: "device kept its old self-built image, Attempt = Max, window over: failed", in: withAttempt(withDeadline(customVerifyJob(selfBuilt), t0), 2), ev: ident(selfBuilt, 6000),
+			state: failLeg, actions: probeFirst,
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextCustomUnchanged) },
+		},
+		{
+			// An empty image tag on one side proves nothing: version and build time are equal, so it is the old image.
+			name: "no image tag read before is no proof", in: customVerifyJob(noImageBefore), ev: ident(func() model.Identity { i := official16; i.FWR = model.FWRFacts{}; return i }(), 6000),
+			state: model.JobAwaitReboot, actions: []ActionKind{ActProbe},
+		},
+		{
+			name: "another build of another version", in: customVerifyJob(selfBuilt), ev: ident(wrongVersion, 3),
+			state: failLeg, actions: probeFirst,
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
+		},
+		{
+			name: "hardware changed stays critical", in: customVerifyJob(official16), ev: ident(otherChip, 3),
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextHardwareChanged) },
+		},
+		{
+			// An official target is checked as before: a bare tag is not the release it asked for.
+			name: "official target on the gate's bare tag is not reached", in: official, ev: ident(gate, 3),
+			state: failLeg, actions: probeFirst,
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
+		},
+	})
+}
+
+// Why (#1546): await_reboot must read a custom image the way verify does. A same-version update from one self-built
+// image to another reports the same version and variant (unknown), so the official rule ("old" while version and
+// variant are unchanged) kept waiting on a device that already runs the new build, and then sent a second Upgrade.
+func TestStepAwaitRebootCustomImage(t *testing.T) {
+	selfBuilt := customESP32("16.0.0", "tasmota32", "unknown", "2026-12-01T08:00:00")
+	gate := customESP32("16.0.0", "tasmota32-gate0540", "unknown", "2026-12-04T19:50:22")
+	ar := customVerifyJob(selfBuilt)
+	ar.State = model.JobAwaitReboot
+	online := func(id model.Identity) Event { return Event{Kind: EvProbeOnline, Identity: id, Uptime: 3} }
+	runRows(t, []row{
+		{
+			name: "await_reboot/custom, same version, new image tag, never seen offline", in: ar, ev: online(gate),
+			state: model.JobVerify, actions: []ActionKind{ActProbeIdentity},
+		},
+		{
+			name: "await_reboot/custom, the old image, never seen offline", in: ar, ev: online(selfBuilt),
+			state: model.JobAwaitReboot, actions: []ActionKind{ActProbe},
+		},
+	})
+}
+
+// failureLegJob is a direct update that failed with reason and is now in the failure leg of restore_ota_url.
+func failureLegJob(reason string) model.Job {
+	j := withPlan(job(model.JobRestoreOtaURL, model.StageFinal), model.PlanDirect)
+	j.LastError = reason
+	return j
+}
+
+// Why (#1546): a download job sets OtaUrl to TasmoFleet's firmware URL before every Upgrade, and only a successful job
+// put the device's own OtaUrl back. After a failure the device kept pointing at TasmoFleet. The failure leg must put
+// it back whenever the job may have changed it and the device is the same, on a full image; it must never turn the
+// failure into a success or hide its reason; and it must write nothing where it has no business: a cancel, the
+// setting off, a push job, a device on another hardware, or on Tasmota's own minimal or safeboot fallback, which
+// continues from the stored OtaUrl by itself.
+func TestStepFailureRestoresOtaURL(t *testing.T) {
+	vDirect := withPlan(job(model.JobVerify, model.StageFinal), model.PlanDirect)
+	vDirect.DeadlineAt = t0
+	ident := func(id model.Identity, ota string) Event {
+		return Event{Kind: EvIdentity, Identity: id, OtaURL: ota, Uptime: 3}
+	}
+	sensors := finalIdent()
+	sensors.Variant = "sensors"
+	otherHW := plug1M()
+	otherHW.Hardware = "ESP8266EX"
+	unread := plug1M()
+	unread.Version, unread.Variant = "", ""
+	safeboot := model.Identity{Family: model.ChipESP8266, Version: "16.0.0", Variant: "safeboot"}
+	leg := failureLegJob(ErrTextNoEffect)
+	entered := func(reason string) func(t *testing.T, j model.Job, _ []Action) {
+		return func(t *testing.T, j model.Job, _ []Action) {
+			t.Helper()
+			wantErrContains(t, j, reason)
+			wantDeadline(t, j, 30*time.Second)
+			if !RestoreAfterFailure(j) {
+				t.Fatal("not marked as the failure leg")
+			}
+		}
+	}
+	endsWith := func(note string) func(t *testing.T, j model.Job, _ []Action) {
+		return func(t *testing.T, j model.Job, _ []Action) {
+			t.Helper()
+			want := ErrTextNoEffect
+			if note != "" {
+				want = joinNotes(ErrTextNoEffect, note)
+			}
+			if j.LastError != want {
+				t.Fatalf("LastError = %q, want %q: the reason first, then the note", j.LastError, want)
+			}
+		}
+	}
+	runRows(t, []row{
+		// Entering the leg: every failure after OtaUrl may have been set.
+		{
+			name: "enter/verify, unexpected firmware", in: vDirect, ev: ident(sensors, fwURL),
+			state: model.JobRestoreOtaURL, actions: probeFirst, check: entered(ErrTextUnexpected),
+		},
+		{
+			name: "enter/verify, still old, attempts used up", in: withAttempt(vDirect, 2), ev: ident(plug1M(), fwURL),
+			state: model.JobRestoreOtaURL, actions: probeFirst, check: entered(ErrTextNoEffect),
+		},
+		{
+			name: "enter/upgrade_issued, the device cannot reach the firmware server", in: job(model.JobUpgradeIssued, model.StageFinal),
+			ev:    Event{Kind: EvUpgradeReport, Err: "Failed HTTP error: connection failed"},
+			state: model.JobRestoreOtaURL, actions: probeFirst, check: entered(ErrTextFWUnreachable),
+		},
+		{
+			name: "enter/set_ota_url failed", in: job(model.JobSetOtaURL, model.StageFinal), ev: Event{Kind: EvCommandFailed, Err: "lost reply"},
+			state: model.JobRestoreOtaURL, actions: probeFirst, check: entered("OtaUrl failed"),
+		},
+		// No leg: a plain fail, nothing is written.
+		{
+			name: "plain/hardware changed", in: vDirect, ev: ident(otherHW, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
+		{
+			name: "plain/OtaUrl changed by someone else", in: job(model.JobUpgradeIssued, model.StageFinal), ev: Event{Kind: EvCommandOK, Err: "http://other/x.bin"},
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
+		{
+			name: "plain/device not back", in: func() model.Job { j := job(model.JobAwaitReboot, model.StageFinal); j.SeenOffline = true; return j }(), ev: Event{Kind: EvTimeout},
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
+		{
+			name: "plain/setting off", in: vDirect, ev: ident(sensors, fwURL), cfg: func(c *Config) { c.RestoreOtaURL = false },
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
+		{
+			name: "plain/no original OtaUrl recorded", in: withOrig(vDirect, ""), ev: ident(sensors, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
+		{
+			name: "plain/push job", in: func() model.Job { j := vDirect; j.Delivery = model.DeliveryPush; return j }(), ev: ident(sensors, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
+		{
+			name: "plain/cancel requested", in: withCancel(withAttempt(vDirect, 2)), ev: ident(plug1M(), fwURL),
+			state: model.JobCancelled, actions: []ActionKind{ActNotify},
+		},
+		// The leg: read, then write once, and end failed.
+		{
+			name: "leg/same device on its full image, OtaUrl still TasmoFleet's", in: leg, ev: ident(plug1M(), fwURL),
+			state: model.JobRestoreOtaURL, actions: []ActionKind{ActRestoreOtaURL},
+			check: func(t *testing.T, j model.Job, as []Action) {
+				if as[0].URL != origURL || j.LastError != ErrTextNoEffect {
+					t.Fatalf("restore URL %q, LastError %q", as[0].URL, j.LastError)
+				}
+				wantDeadline(t, j, 30*time.Second)
+			},
+		},
+		{
+			// The custom image the device runs has no variant; the device is still the same one.
+			name: "leg/same device on a self-built image", in: leg, ev: ident(withVariant(plug1M(), "unknown"), fwURL),
+			state: model.JobRestoreOtaURL, actions: []ActionKind{ActRestoreOtaURL},
+		},
+		{
+			// The job never changed it, or it is back already: no flash write.
+			name: "leg/OtaUrl is the original", in: leg, ev: ident(plug1M(), origURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(""),
+		},
+		{
+			name: "leg/device on minimal", in: leg, ev: ident(minimalIdent("15.6.0"), minimalURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextOtaURLNotRestored),
+		},
+		{
+			name: "leg/device on safeboot", in: leg, ev: ident(safeboot, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextOtaURLNotRestored),
+		},
+		{
+			name: "leg/hardware changed", in: leg, ev: ident(otherHW, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextOtaURLNotRestored),
+		},
+		{
+			name: "leg/firmware cannot be read", in: leg, ev: ident(unread, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextOtaURLNotRestored),
+		},
+		{
+			name: "leg/probe failed", in: leg, ev: Event{Kind: EvCommandFailed, Err: "timeout"},
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextRestoreFailed),
+		},
+		{
+			name: "leg/restore written", in: leg, ev: Event{Kind: EvCommandOK},
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(NoteOtaURLRestored),
+		},
+		{
+			name: "leg/restore failed", in: leg, ev: Event{Kind: EvCommandFailed, Err: "connection refused"},
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextRestoreFailed),
+		},
+		{
+			name: "leg/timeout", in: leg, ev: Event{Kind: EvTimeout},
+			state: model.JobFailed, actions: []ActionKind{ActNotify}, check: endsWith(ErrTextRestoreFailed),
+		},
+		{
+			// After a restart the leg reads the device again; it never writes blind.
+			name: "leg/resume", in: leg, ev: Event{Kind: EvResume},
+			state: model.JobRestoreOtaURL, actions: probeFirst,
+			check: func(t *testing.T, j model.Job, _ []Action) { wantDeadline(t, j, 30*time.Second) },
+		},
+		{
+			name: "leg/cancel is too late to matter", in: leg, ev: Event{Kind: EvCancel},
+			state: model.JobRestoreOtaURL, actions: nil,
 		},
 	})
 }

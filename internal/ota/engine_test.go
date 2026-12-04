@@ -824,6 +824,17 @@ func TestEngineLostUpgradeReply(t *testing.T) {
 	}
 }
 
+// failureEvent is the event that decided a job's failure: the last one, or the one that entered the failure leg
+// of restore_ota_url (#1546), after which the job only puts the device's own OtaUrl back.
+func failureEvent(evs []model.JobEvent) model.JobEvent {
+	for i := len(evs) - 1; i > 0; i-- {
+		if evs[i].To == model.JobRestoreOtaURL && evs[i].From != model.JobRestoreOtaURL {
+			return evs[i]
+		}
+	}
+	return evs[len(evs)-1]
+}
+
 // A device that never takes the update gets MaxAttempts Upgrades per
 // stage, each only after the accept window passed, then the job fails.
 func TestEngineDownloadNeverStarts(t *testing.T) {
@@ -837,8 +848,8 @@ func TestEngineDownloadNeverStarts(t *testing.T) {
 		t.Fatalf("job %s %q", j.State, j.LastError)
 	}
 	evs, _ := h.st.JobEvents(context.Background(), id)
-	if last := evs[len(evs)-1]; last.Detail != ErrTextNoUpgradeStart || last.Event != string(EvTimeout) {
-		t.Fatalf("last event %+v: the history must say why", last)
+	if last := failureEvent(evs); last.Detail != ErrTextNoUpgradeStart || last.Event != string(EvTimeout) {
+		t.Fatalf("failure event %+v: the history must say why", last)
 	}
 	retried := false
 	for _, ev := range evs {

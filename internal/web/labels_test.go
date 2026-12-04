@@ -163,3 +163,34 @@ func TestBadgeTonesAreDesignSystemTones(t *testing.T) {
 		t.Errorf("stateTone(offline) = %q, want danger", got)
 	}
 }
+
+// Why (#1546): a failed update now puts the device's own OtaUrl back before it ends failed, through the same state as
+// a successful one. The log of that leg must say that the update failed and whether the OtaUrl was put back; the
+// success wording ("New version verified") on a failed update would tell the person the opposite of what happened.
+func TestJobLogOfAFailedUpdateThatPutsTheOtaURLBack(t *testing.T) {
+	const vf, ro, fl = model.JobVerify, model.JobRestoreOtaURL, model.JobFailed
+	const reason = "unexpected firmware after upgrade: 16.0.0 unknown"
+	put := model.Job{TargetRelease: "16.0.0", State: fl, LastError: reason + "; OtaUrl put back"}
+	runLog(t, put, newPrincipalDir(nil), []logEv{
+		{vf, ro, "identity", reason, "Update failed: " + reason + ". Checking the device before putting its own OtaUrl back"},
+		{ro, ro, "identity", "", "Putting the device's own OtaUrl back"},
+		{ro, fl, "command_ok", put.LastError, "Update failed: " + put.LastError},
+	})
+	notPut := model.Job{TargetRelease: "16.0.0", State: fl, LastError: reason + "; could not restore OtaUrl"}
+	runLog(t, notPut, newPrincipalDir(nil), []logEv{
+		{vf, ro, "identity", reason, "Update failed: " + reason + ". Checking the device before putting its own OtaUrl back"},
+		{ro, ro, "identity", "", "Putting the device's own OtaUrl back"},
+		{ro, fl, "command_failed", "otaurl: connection refused", "Could not put the device's own OtaUrl back: otaurl: connection refused"},
+	})
+	// While the leg runs, the job is not failed yet: its reason in LastError marks the leg.
+	running := model.Job{TargetRelease: "16.0.0", State: ro, LastError: reason}
+	runLog(t, running, newPrincipalDir(nil), []logEv{
+		{vf, ro, "identity", reason, "Update failed: " + reason + ". Checking the device before putting its own OtaUrl back"},
+	})
+	// The success leg keeps its words.
+	ok := model.Job{TargetRelease: "16.0.0", State: model.JobSucceeded}
+	runLog(t, ok, newPrincipalDir(nil), []logEv{
+		{vf, ro, "identity", "", "New version verified, restoring the device's OtaUrl"},
+		{ro, model.JobSucceeded, "command_ok", "", "Updated to 16.0.0"},
+	})
+}

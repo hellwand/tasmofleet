@@ -181,3 +181,40 @@ func TestITCustomAndUpstreamOfTheSameVersionAreServedApart(t *testing.T) {
 	}
 	e.assertNoViolations()
 }
+
+// Why (#1546): a download job sets the device's OtaUrl to TasmoFleet's firmware server before Upgrade, and only a
+// successful job put the device's own OtaUrl back. A custom update whose download never takes effect must still end
+// failed (two Upgrades, never a success), and the device, reachable and on its own full image, must get its original
+// OtaUrl back; the job log says so.
+func TestITFailedCustomUpdatePutsTheOtaURLBack(t *testing.T) {
+	e := newItEnv(t)
+	up := e.uploadCustom(customImage(t, "tasmota.bin.gz", 0))
+	dev := e.addDevice(simulator.DeviceSpec{Profile: simulator.ProfileESP8266_4M, Faults: []simulator.Fault{{After: "Upgrade 1", Kind: simulator.FaultDownloadFail}}})
+	orig := e.ctrl[dev].OtaURL()
+	before := e.ctrl[dev].Version()
+	eng := e.start(2)
+	e.submit(eng, Request{DeviceID: dev, Release: customVersion, Custom: up.Artifact.Custom})
+	j := e.waitTerminal(dev)
+	if j.State != model.JobFailed || !strings.HasSuffix(j.LastError, "; "+NoteOtaURLRestored) {
+		t.Fatalf("job %s %q: want failed, with the OtaUrl put back%s", j.State, j.LastError, e.history())
+	}
+	if n := e.upgrades(dev); n != e.machine.MaxAttempts {
+		t.Fatalf("Upgrade sent %d times, want %d", n, e.machine.MaxAttempts)
+	}
+	e.settle(dev)
+	if c := e.ctrl[dev]; c.OtaURL() != orig || c.Version() != before {
+		t.Fatalf("device runs %s with OtaUrl %q, want %s with %q", c.Version(), c.OtaURL(), before, orig)
+	}
+	evs, err := e.st.JobEvents(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored bool
+	for _, ev := range evs {
+		restored = restored || (ev.From == model.JobRestoreOtaURL && ev.To == model.JobFailed && ev.Event == string(EvCommandOK))
+	}
+	if !restored {
+		t.Fatalf("no job event of the OtaUrl put back%s", e.history())
+	}
+	e.assertNoViolations()
+}

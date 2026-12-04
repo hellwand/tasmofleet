@@ -1144,7 +1144,8 @@ func (e *Engine) apply(ctx context.Context, j model.Job, ev Event) (model.Job, [
 	}
 	// A terminal row always carries the reason, also when an earlier
 	// retry already set the same LastError.
-	if detail == "" && (next.LastError != j.LastError || next.State.Terminal()) {
+	// The entry into the failure leg of restore_ota_url carries it too (#1546): the job failed there.
+	if detail == "" && (next.LastError != j.LastError || next.State.Terminal() || (RestoreAfterFailure(next) && !RestoreAfterFailure(j))) {
 		detail = next.LastError
 	}
 	if detail == "" && ev.Kind == EvIdentity && j.State == model.JobVerify && next.State == model.JobAwaitReboot {

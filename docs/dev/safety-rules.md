@@ -7,7 +7,10 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
    images, variant changes without explicit user choice, a release after 16.0.0 for a device
    below 10.0.0.3, and a release after 8.5.1 for a device below 8.1.0 (settings migration, #892).
    Never bypass it, never "guess".
-   Guard covers what TasmoFleet sends on its own (update jobs, restore, Make compliant). An
+   Guard covers what TasmoFleet sends on its own (update jobs, restore, Make compliant). The one
+   exception is `restore_ota_url`, which writes the device's own OtaUrl from before the job back, never a firmware
+   URL: Guard checks a TasmoFleet artifact and has nothing to check there. After a failed update (#1546) it writes
+   only after a fresh identity read shows the same hardware on a full image (never minimal or safeboot). An
    `Upgrade`/`OtaUrl` typed in the console or sent as a bulk command is the person's
    responsibility after the confirmation (`cmdpolicy.whyFirmware`); the one hard rule there is
    that it is refused while a TasmoFleet update job holds the device (`cmdpolicy.StartsFirmware`).

@@ -211,6 +211,15 @@ is stored as a single-core (`tasmota32solo1`) image; any other ESP32 env as the 
 solo1 build an env name with `solo1` in it. A rebuild that produces exactly the bytes of an image already stored fails
 with "this exact file is already stored": that image is still there.
 
+After the update, the device reports a built image under its environment name (`16.0.0(tasmota32)`) and TasmoFleet
+shows its build as unknown: a self-built image never gets a build name. The check after the update therefore does not
+look at the build name or the language. It passes when the device reports the image's version, the same chip, and a
+new build compared with what it ran before the update: another version, another image name or another build time
+(Status 2). A device that kept its old image fails the check, as does reinstalling the build that already runs.
+Whether a second build of an unchanged profile reports a new build time depends on what the builder compiles again;
+when it does not, the update to it ends as "did not take effect" although nothing is wrong (see
+[custom firmware](security/custom-firmware.md), C12).
+
 ## Build profiles and builds
 
 Once the builder is on (Address and Token set, and the firmware cache on), admins find **Updates, Builder**

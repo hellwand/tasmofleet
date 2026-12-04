@@ -46,9 +46,10 @@ func (a *runtime) learnFWReachFromJob(j model.Job) {
 
 // learnFWReachNoFromJob: the device told us over MQTT that it could not connect to the firmware server
 // and the job ended on that report (D9, D11). The machine fails such a job without a second Upgrade;
-// the detail is the device's own text.
+// the detail is the device's own text. Such a job may first put the device's own OtaUrl back (#1546): the report
+// then moves it into the failure leg of restore_ota_url, and the job ends failed on a later event.
 func (a *runtime) learnFWReachNoFromJob(j model.Job, ev model.JobEvent) {
-	if j.State != model.JobFailed || j.Kind != "" || ev.Event != string(ota.EvUpgradeReport) || !ota.FWUnreachableReport(ev.Detail) {
+	if (j.State != model.JobFailed && !ota.RestoreAfterFailure(j)) || j.Kind != "" || ev.Event != string(ota.EvUpgradeReport) || !ota.FWUnreachableReport(ev.Detail) {
 		return
 	}
 	id, detail := j.DeviceID, ev.Detail

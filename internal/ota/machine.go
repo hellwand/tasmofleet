@@ -114,7 +114,9 @@ type Config struct {
 	// takes the ESP32 a few seconds to reboot plus its Wi-Fi join; measured on a real ESP32: about 6 s
 	// to safeboot, about 11 s back to the app (#30). The window leaves a wide margin.
 	SafebootWindow time.Duration
-	RestoreOtaURL  bool // put the original OtaUrl back after success
+	// RestoreOtaURL puts the device's original OtaUrl back after the update: after success, and after a
+	// failure of a download job that may have changed it (#1546).
+	RestoreOtaURL bool
 }
 
 // DefaultConfig returns the documented defaults.
@@ -149,6 +151,13 @@ const (
 	ErrTextUnexpected      = "unexpected firmware after upgrade"
 	ErrTextRestoreFailed   = "could not restore OtaUrl"
 	ErrTextSafebootFailed  = "Upload into safeboot failed"
+	// ErrTextCustomUnchanged: a custom image cannot be told apart from what the device ran before the update
+	// (#1546). It starts with ErrTextNoEffect: the device kept its image, as far as anything can prove.
+	ErrTextCustomUnchanged = ErrTextNoEffect + ": the device reports the same build as before (version, image tag and build time)"
+	// Notes appended to the reason of a failed job once the failure leg of restore_ota_url ended (#1546). The
+	// reason stays first: putting the OtaUrl back never masks why the update failed.
+	NoteOtaURLRestored       = "OtaUrl put back"
+	ErrTextOtaURLNotRestored = "OtaUrl not put back: the device does not run a full image of its own hardware"
 )
 
 // Step is the transition function. It must be total: every (state, event)
@@ -249,7 +258,33 @@ func retry(j model.Job, now time.Time, cfg Config, reason string) (model.Job, []
 		j.LastError = reason
 		return toSetOtaURL(j, now, cfg)
 	}
-	return fail(j, now, reason)
+	return failAndRestore(j, now, cfg, reason)
+}
+
+// failAndRestore ends a job that failed after it may have changed the device's OtaUrl (#1546). A download
+// job sets OtaUrl to TasmoFleet's firmware URL before every Upgrade; without this the device kept that URL
+// after every failure, while a successful job put the original back (finalReached). The job goes to the
+// failure leg of restore_ota_url, which reads the device first (stepRestoreAfterFailure) and ends failed in
+// every case, with reason first in LastError. A plain fail stays where nothing may be written: the setting is
+// off, nothing was recorded, the person cancelled (as on success), and a push job, which never sets OtaUrl.
+// The callers keep the plain fail for a changed hardware, an OtaUrl changed by someone else and a device that
+// is not back or cannot be read.
+func failAndRestore(j model.Job, now time.Time, cfg Config, reason string) (model.Job, []Action) {
+	if !cfg.RestoreOtaURL || j.CancelRequested || j.OriginalOtaURL == "" || j.Delivery == model.DeliveryPush || j.ViaSafeboot {
+		return fail(j, now, reason)
+	}
+	j = to(j, model.JobRestoreOtaURL, now)
+	j.LastError = reason
+	j.DeadlineAt = now.Add(cfg.CommandTimeout)
+	return j, []Action{{Kind: ActProbeIdentity}}
+}
+
+// RestoreAfterFailure reports whether a job is in the failure leg of restore_ota_url (#1546): it failed and
+// is putting the device's original OtaUrl back before it ends failed. The leg is marked by the reason in
+// LastError; the success leg enters the state with LastError cleared (finalReached), so the two never mix.
+// The machine, the engine's job log detail and the views use this one predicate.
+func RestoreAfterFailure(j model.Job) bool {
+	return j.State == model.JobRestoreOtaURL && j.LastError != ""
 }
 
 func resume(j model.Job, now time.Time, cfg Config) (model.Job, []Action) {
@@ -278,6 +313,10 @@ func resume(j model.Job, now time.Time, cfg Config) (model.Job, []Action) {
 		return j, []Action{{Kind: ActProbe}}
 	case model.JobRestoreOtaURL:
 		j.DeadlineAt = now.Add(cfg.CommandTimeout)
+		if RestoreAfterFailure(j) {
+			// Read the device again before anything is written: what it runs may have changed meanwhile.
+			return j, []Action{{Kind: ActProbeIdentity}}
+		}
 		return j, []Action{{Kind: ActRestoreOtaURL, URL: j.OriginalOtaURL}}
 	case model.JobScheduled, model.JobQueued, model.JobApplying, model.JobSucceeded, model.JobFailed, model.JobCancelled:
 		// not in the transition table: the job stays unchanged
@@ -421,11 +460,12 @@ func stepSetOtaURL(j model.Job, ev Event, now time.Time, cfg Config) (model.Job,
 		j.DeadlineAt = now.Add(cfg.UpgradeAccept)
 		return j, []Action{{Kind: ActUpgrade}}
 	case EvCommandFailed:
-		return fail(j, now, withErr("OtaUrl failed", ev.Err))
+		// Whether the device took the OtaUrl is unknown (a lost reply), and an earlier attempt or stage set it.
+		return failAndRestore(j, now, cfg, withErr("OtaUrl failed", ev.Err))
 	case EvTimeout:
-		return fail(j, now, "OtaUrl timed out")
+		return failAndRestore(j, now, cfg, "OtaUrl timed out")
 	case EvGuardRefused:
-		return fail(j, now, withErr("guard refused", ev.Err))
+		return failAndRestore(j, now, cfg, withErr("guard refused", ev.Err))
 	case EvStart, EvResume, EvIdentity, EvPlanned, EvProbeOnline, EvProbeOffline, EvBackupDone, EvBackupFailed, EvUpgradeReport, EvCancel, EvStartDue, EvNotStarted:
 		// not in the transition table: the job stays unchanged
 	}
@@ -501,7 +541,7 @@ func stepUpgradeIssued(j model.Job, ev Event, now time.Time, cfg Config) (model.
 			if j.CancelRequested {
 				return cancelled(j, now, withErr(ErrTextFWUnreachable, ev.Err))
 			}
-			return fail(j, now, withErr(ErrTextFWUnreachable, ev.Err))
+			return failAndRestore(j, now, cfg, withErr(ErrTextFWUnreachable, ev.Err))
 		}
 		return retry(j, now, cfg, ev.Err)
 	case EvTimeout:
@@ -515,8 +555,8 @@ func stepUpgradeIssued(j model.Job, ev Event, now time.Time, cfg Config) (model.
 			// The upload was not sent and the device waits in safeboot.
 			return toSafebootRecover(j, now, cfg, withErr("guard refused", ev.Err), ev.Addr)
 		}
-		// Upgrade was not sent.
-		return fail(j, now, withErr("guard refused", ev.Err))
+		// Upgrade was not sent; the OtaUrl of this stage was.
+		return failAndRestore(j, now, cfg, withErr("guard refused", ev.Err))
 	case EvStart, EvResume, EvIdentity, EvPlanned, EvBackupDone, EvBackupFailed, EvCancel, EvStartDue, EvNotStarted:
 		// not in the transition table: the job stays unchanged
 	}
@@ -595,7 +635,7 @@ func stepAwaitReboot(j model.Job, ev Event, now time.Time, cfg Config) (model.Jo
 			}
 			// Online on the old image for the whole window: the
 			// download is over and failed; the device is idle.
-			return retry(j, now, cfg, ErrTextNoEffect)
+			return retry(j, now, cfg, noEffectText(j))
 		}
 		return failNotBack(j, now, ErrTextNotBack, ev.Addr)
 	case EvStart, EvResume, EvIdentity, EvPlanned, EvCommandOK, EvCommandFailed, EvGuardRefused, EvBackupDone, EvBackupFailed, EvUpgradeReport, EvCancel, EvStartDue, EvNotStarted:
@@ -623,7 +663,31 @@ func looksOld(j model.Job, id model.Identity) bool {
 	if id.Variant == "" || isIntermediate(id.Variant) {
 		return true
 	}
+	if j.TargetCustom != "" {
+		return !customImageChanged(j.IdentityBefore, id)
+	}
 	return id.Version == j.IdentityBefore.Version && id.Variant == j.IdentityBefore.Variant
+}
+
+// customImageChanged reports whether a probe proves that the device runs another build than the one it ran
+// before the update (#1546). A custom image (uploaded or built by the builder) has no variant to compare: a
+// self-compiled Tasmota reports its bare environment name, which Detect reads as unknown on purpose (spec 6.2,
+// #52), so "the variant as planned" proves nothing for it. What proves the new build is Status 2 itself, read
+// in preflight (IdentityBefore) and here over the same path: another version, another image tag, or another
+// build time (StatusFWR BuildDateTime, the compile time Tasmota builds in). Each counts only when both sides
+// were read: an empty value is no proof. A device that kept its image reports all three unchanged, so the
+// check stays closed for it. Reinstalling the very build that runs cannot be proven and ends as not taken.
+func customImageChanged(before, now model.Identity) bool {
+	differ := func(a, b string) bool { return a != "" && b != "" && a != b }
+	return differ(before.Version, now.Version) || differ(before.Image, now.Image) ||
+		differ(before.FWR.BuildDateTime, now.FWR.BuildDateTime)
+}
+
+// customReached reports whether a full image read after a custom update is the custom image: the version of the
+// image, the chip family from before, and a proven change of build (customImageChanged). Variant and language are
+// not compared: the image's content is the admin's (custom-firmware.md, C1), and no target language is known.
+func customReached(j model.Job, id model.Identity) bool {
+	return id.Version == j.TargetRelease && id.Family == j.IdentityBefore.Family && customImageChanged(j.IdentityBefore, id)
 }
 
 // Notes the engine stores on the event of an identity read that sent a job back to waiting (verify to
@@ -728,6 +792,12 @@ func stepVerify(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, []
 		j.DeadlineAt = now.Add(cfg.RebootWindow)
 		return j, probeLater(cfg)
 	}
+	if j.TargetCustom != "" {
+		if customReached(j, id) {
+			return finalReached(j, ev, now, cfg)
+		}
+		return notTaken(j, ev, now, cfg)
+	}
 	// A chip with two builds reports the shared image tag, so the variant read back is "unknown"
 	// whatever was installed (#88): compare with what Detect will read, not with the selection.
 	want := fwselect.DetectedVariant(fwselect.Selection{Family: j.IdentityBefore.Family, Variant: j.TargetVariant})
@@ -763,11 +833,15 @@ func notTaken(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, []Ac
 		before = model.Identity{Version: id.Version, Variant: variantMinimal}
 	}
 	old := id.Version == before.Version && id.Variant == before.Variant
+	if j.TargetCustom != "" && !runsIntermediate(j) && !isIntermediate(id.Variant) {
+		// The same rule as verify and await_reboot: a custom image is old until its build is proven new.
+		old = !customImageChanged(before, id)
+	}
 	if j.AutoContinueSeen && isIntermediate(id.Variant) {
 		old = true // waited once already; treat like the old image
 	}
 	if !old {
-		return fail(j, now, withErr(ErrTextUnexpected, id.Version+" "+id.Variant))
+		return failAndRestore(j, now, cfg, withErr(ErrTextUnexpected, id.Version+" "+id.Variant))
 	}
 	// Tasmota does not reboot after a failed download and answers between
 	// its download attempts. Without reboot proof, keep waiting until the
@@ -779,7 +853,17 @@ func notTaken(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, []Ac
 		return j, probeLater(cfg)
 	}
 	j.UptimeBefore = ev.Uptime
-	return retry(j, now, cfg, ErrTextNoEffect)
+	return retry(j, now, cfg, noEffectText(j))
+}
+
+// noEffectText is why a job whose device kept its image retries or fails: for a custom image it says that the
+// new build could not be told apart from the running one (customImageChanged), since that is all a probe can show.
+// The final stage of a staged update waits for the device to leave the minimal image, which the plain text says.
+func noEffectText(j model.Job) string {
+	if j.TargetCustom != "" && !runsIntermediate(j) {
+		return ErrTextCustomUnchanged
+	}
+	return ErrTextNoEffect
 }
 
 func finalReached(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, []Action) {
@@ -801,6 +885,9 @@ func afterOtaURL(j model.Job, now time.Time) (model.Job, []Action) {
 }
 
 func stepRestore(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, []Action) {
+	if RestoreAfterFailure(j) {
+		return stepRestoreAfterFailure(j, ev, now, cfg)
+	}
 	switch ev.Kind {
 	case EvCommandOK:
 		return afterOtaURL(j, now)
@@ -808,6 +895,38 @@ func stepRestore(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, [
 		j.LastError = withErr(ErrTextRestoreFailed, ev.Err)
 		return afterOtaURL(j, now)
 	case EvStart, EvResume, EvIdentity, EvPlanned, EvGuardRefused, EvProbeOnline, EvProbeOffline, EvBackupDone, EvBackupFailed, EvUpgradeReport, EvCancel, EvStartDue, EvNotStarted:
+		// not in the transition table: the job stays unchanged
+	}
+	return j, nil
+}
+
+// stepRestoreAfterFailure is the failure leg of restore_ota_url (#1546, failAndRestore). It ends failed in every
+// case, with the reason of the failure first in LastError and a note on the OtaUrl after it. The identity read
+// decides: a device that already has its original OtaUrl gets no write (the job never changed it, or it is back);
+// a device on another hardware, on the minimal or safeboot image, or whose firmware cannot be read gets none
+// either, because Tasmota's own fallback continues from the stored OtaUrl and the device is not the one the job
+// read in preflight. Otherwise the original OtaUrl is written once, over the job's pinned path.
+func stepRestoreAfterFailure(j model.Job, ev Event, now time.Time, cfg Config) (model.Job, []Action) {
+	reason := j.LastError
+	switch ev.Kind {
+	case EvIdentity:
+		id := ev.Identity
+		if ev.OtaURL == j.OriginalOtaURL {
+			return fail(j, now, reason)
+		}
+		if hardwareChanged(j.IdentityBefore, id) || id.Family != j.IdentityBefore.Family || id.Version == "" || id.Variant == "" || isIntermediate(id.Variant) {
+			return fail(j, now, joinNotes(reason, ErrTextOtaURLNotRestored))
+		}
+		j.UpdatedAt = now
+		j.DeadlineAt = now.Add(cfg.CommandTimeout)
+		return j, []Action{{Kind: ActRestoreOtaURL, URL: j.OriginalOtaURL}}
+	case EvCommandOK:
+		return fail(j, now, joinNotes(reason, NoteOtaURLRestored))
+	case EvCommandFailed, EvTimeout:
+		// The read or the write failed: the OtaUrl may still point at TasmoFleet. The error itself is on the job
+		// log event, not in LastError, where a word like "timeout" would turn the shown reason into "did not answer".
+		return fail(j, now, joinNotes(reason, ErrTextRestoreFailed))
+	case EvStart, EvResume, EvPlanned, EvGuardRefused, EvProbeOnline, EvProbeOffline, EvBackupDone, EvBackupFailed, EvUpgradeReport, EvCancel, EvStartDue, EvNotStarted:
 		// not in the transition table: the job stays unchanged
 	}
 	return j, nil

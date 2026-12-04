@@ -209,6 +209,9 @@ func eventText(e model.JobEvent, j model.Job, pr *principalDir, minimal bool) st
 	if t, ok := silentText(e, j, minimal); ok {
 		return t
 	}
+	if t, ok := restoreAfterFailureText(e, j); ok {
+		return t
+	}
 	switch {
 	case e.Event == "command_failed" && e.To == model.JobAwaitReboot:
 		return "Device busy, still flashing..."
@@ -455,6 +458,33 @@ func outcomeText(e model.JobEvent, j model.Job) (string, bool) {
 		return t, true
 	}
 	return "", false
+}
+
+// restoreAfterFailureText words the failure leg of restore_ota_url (#1546): a failed update that puts the device's own
+// OtaUrl back before it ends failed. A job is on that leg when it ended failed after the state (the success leg always
+// ends succeeded) or is in it now (ota.RestoreAfterFailure), so outcomeText's "New version verified" never shows there.
+func restoreAfterFailureText(e model.JobEvent, j model.Job) (string, bool) {
+	if e.To != model.JobRestoreOtaURL && e.From != model.JobRestoreOtaURL {
+		return "", false
+	}
+	if j.State != model.JobFailed && !ota.RestoreAfterFailure(j) {
+		return "", false
+	}
+	switch {
+	case e.From != model.JobRestoreOtaURL:
+		if e.Detail == "" {
+			return "Update failed. Checking the device before putting its own OtaUrl back", true
+		}
+		return "Update failed: " + e.Detail + ". Checking the device before putting its own OtaUrl back", true
+	case e.To == model.JobRestoreOtaURL:
+		return "Putting the device's own OtaUrl back", true
+	case e.Event == "command_failed" || e.Event == "timeout":
+		if e.Detail != "" && e.Detail != j.LastError {
+			return "Could not put the device's own OtaUrl back: " + e.Detail, true
+		}
+		return "Could not put the device's own OtaUrl back", true
+	}
+	return "Update failed: " + e.Detail, true
 }
 
 // humanReason turns an internal error or refusal text ("no build can be
