@@ -584,7 +584,7 @@ func bldFormBody(f bldForm) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" required class=\"mono\" pattern=\"[A-Za-z0-9_.\\-]{1,64}\" placeholder=\"tasmota32\" autocapitalize=\"off\" spellcheck=\"false\"><span class=\"ufield-help\">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label> <label class=\"ufield\"><span class=\"ufield-label\">Tasmota release</span><input name=\"tasmota\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" required class=\"mono\" pattern=\"[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,63}\" placeholder=\"tasmota32\" autocapitalize=\"off\" spellcheck=\"false\"><span class=\"ufield-help\">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label> <label class=\"ufield\"><span class=\"ufield-label\">Tasmota release</span><input name=\"tasmota\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

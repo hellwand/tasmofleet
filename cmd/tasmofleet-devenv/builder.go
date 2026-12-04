@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/builderapi"
 	"github.com/hellwand/tasmofleet/internal/builderd"
 )
 
@@ -54,6 +55,22 @@ func startFakeBuilder(fixtures, bind string) (addr string, stop func(), err erro
 	}, nil
 }
 
+// startBuilder starts the fake builder where builderd runs and returns the lines devenv prints for it. builderd
+// refuses to start outside Linux (it cannot hide its token from build processes there), so on any other goos devenv
+// starts no builder and prints no builder lines: devenv and the other e2e specs still run there, and the builder
+// spec skips. The lines are not TASMOFLEET_ variables: a spec that needs the builder sets it, every other run keeps
+// it off as in a default install.
+func startBuilder(goos, fixtures, bind string) (vars string, stop func(), err error) {
+	if goos != "linux" {
+		return "", func() {}, nil
+	}
+	addr, stop, err := startFakeBuilder(fixtures, bind)
+	if err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("DEVENV_BUILDER_URL=http://%s\nDEVENV_BUILDER_TOKEN=%s\n", addr, BuilderToken), stop, nil
+}
+
 // fakeTree is a Tasmota tree with only the sample files the builder places the profile files next to.
 type fakeTree struct{}
 
@@ -75,7 +92,11 @@ func (fakeTree) Fetch(_ context.Context, tag, dir string, log io.Writer) error {
 type fakePIO struct{ fixtures string }
 
 func (f fakePIO) Run(ctx context.Context, dir string, argv, _ []string, out io.Writer) error {
+	// The env names the image file and a fixture: checked here like in builderd, where it is used.
 	env := argv[slices.Index(argv, "-e")+1]
+	if !builderapi.EnvPattern.MatchString(env) {
+		return fmt.Errorf("devenv: fake pio refuses env %q", env)
+	}
 	if _, err := fmt.Fprintf(out, "devenv: fake build of env %s\nCompiling .pio/build/%s/src/tasmota.ino.cpp.o\n", env, env); err != nil {
 		return err
 	}

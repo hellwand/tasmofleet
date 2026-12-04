@@ -6,9 +6,11 @@ import (
 	"strconv"
 )
 
-// PlainHTTPRule is the plain-HTTP rule in words, for the error texts of config and the client.
-const PlainHTTPRule = "plain http:// is only for a local builder (a single name such as tasmofleet-builder, " +
-	"localhost, or a loopback, private or link-local IP address); any other host needs https://"
+// PlainHTTPRule is the plain-HTTP rule in words, for the error texts of config and the client. It names the ways
+// out, because the refused address is usually a host name with a dot (builder.lan) of a builder on the LAN.
+const PlainHTTPRule = "plain http:// sends the token and the profile's passwords unencrypted, so it is only for a " +
+	"local builder: use the builder's local IP address (such as http://192.168.1.20:8095) or its Docker service name " +
+	"(such as http://tasmofleet-builder:8095), or put the builder behind a reverse proxy and use its https:// address"
 
 // labelPattern is one DNS label as a Docker service or container name can be: letters, digits, '-' and '_', not
 // starting or ending with '-'.

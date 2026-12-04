@@ -95,7 +95,21 @@ func (s *Server) run(ctx context.Context, b *build) {
 // execute runs the steps and returns the image or a fixed error text (tag, env, names only: never build
 // output, which may echo passwords from the profile, CLAUDE.md safety rule 4). The work tree is removed
 // whatever happens, because it holds the profile files; image and log stay in the build directory.
+//
+// The env becomes pio's -e value and the image's file name. POST already ran builderapi.BuildRequest.Validate;
+// the pattern is checked again here, where it is used, so no other way to a build can hand pio an option or
+// name a path outside the work tree. The tag is checked here too, before the build directory and its log exist,
+// and again in srcCache.get, where it becomes a path of the cache.
 func (s *Server) execute(ctx context.Context, b *build) (*builderapi.Image, string) {
+	env := b.env
+	if !builderapi.EnvPattern.MatchString(env) {
+		s.log.Error("refusing a build with an invalid env", "id", b.id)
+		return nil, "the builder refused the env: it is not a PlatformIO environment name"
+	}
+	if !builderapi.TagPattern.MatchString(b.tag) {
+		s.log.Error("refusing a build with an invalid tag", "id", b.id)
+		return nil, "the builder refused the tag: it is not a Tasmota release tag"
+	}
 	dir := filepath.Join(s.cfg.WorkDir, b.id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		s.log.Error("build directory", "id", b.id, "err", err)
@@ -116,7 +130,7 @@ func (s *Server) execute(ctx context.Context, b *build) (*builderapi.Image, stri
 	}()
 
 	names := slices.Sorted(maps.Keys(b.files))
-	if _, err := fmt.Fprintf(lw, "builder: Tasmota %s, env %s, files %v\n", b.tag, b.env, names); err != nil {
+	if _, err := fmt.Fprintf(lw, "builder: Tasmota %s, env %s, files %v\n", b.tag, env, names); err != nil {
 		s.log.Error("build log", "id", b.id, "err", err)
 		return nil, "the builder could not write the build log"
 	}
@@ -135,16 +149,16 @@ func (s *Server) execute(ctx context.Context, b *build) (*builderapi.Image, stri
 	if msg := placeFiles(src, b.files, b.tag); msg != "" {
 		return nil, msg
 	}
-	argv := []string{"nice", "-n", "10", "pio", "run", "-e", b.env, "-j", strconv.Itoa(s.cfg.Jobs)}
+	argv := []string{"nice", "-n", "10", "pio", "run", "-e", env, "-j", strconv.Itoa(s.cfg.Jobs)}
 	if _, err := fmt.Fprintf(lw, "builder: %s\n", strings.Join(argv, " ")); err != nil {
 		s.log.Error("build log", "id", b.id, "err", err)
 		return nil, "the builder could not write the build log"
 	}
 	if err := s.cfg.Runner.Run(ctx, src, argv, s.env, lw); err != nil {
 		s.log.Info("pio run failed", "id", b.id, "exit", exitCode(err))
-		return nil, "the build of env " + b.env + " failed (see the build log)"
+		return nil, "the build of env " + env + " failed (see the build log)"
 	}
-	img, msg := takeImage(src, dir, b.env)
+	img, msg := takeImage(src, dir, env)
 	if msg != "" {
 		return nil, msg
 	}

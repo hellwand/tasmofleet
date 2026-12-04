@@ -22,8 +22,11 @@ do not. Nothing in the main image changes if you leave it out.
 
 `ghcr.io/hellwand/tasmofleet-builder` and `nofuturekid/tasmofleet-builder`, under the tags `latest`, `X.Y.Z` (the
 release of TasmoFleet it was built with) and `edge` (the current `main`). **linux/amd64 only**: there is no arm64
-image. It is Python 3.13 (Debian slim, pinned by digest), git, PlatformIO Core 6.2.0 in its own virtualenv and the
-`tasmofleet-builder` binary, about 380 MB unpacked. It runs as UID/GID 65532, listens on container port 8095 and has
+image. Home Assistant: there is no builder app (stage 1); run the builder on another amd64 host and give TasmoFleet
+its address by IP (`http://<IP of that host>:8095`) or through a TLS reverse proxy (`https://`), see
+[TasmoFleet's side](#tasmofleets-side). Over `http://` the token and the Wi-Fi and MQTT passwords cross your LAN
+unencrypted; use `https://` if the path to that host is not trusted, see [a builder on another host](#a-builder-on-another-host). It is Python 3.13 (Debian slim, pinned by digest), git, PlatformIO Core 6.2.0
+in its own virtualenv and the `tasmofleet-builder` binary, about 380 MB unpacked. It runs as UID/GID 65532, listens on container port 8095 and has
 two volumes: `/cache` and `/work`. The image has **no health check**, on purpose: `/v1/health` needs the token, and
 Docker runs a health check with `docker exec`, whose process carries the container's environment (the token) as the
 user build code runs as, so a build could read the token from it. TasmoFleet notices a builder that does not answer
@@ -64,8 +67,9 @@ Unraid use [deploy/unraid/tasmofleet-builder.xml](../deploy/unraid/tasmofleet-bu
 The Unraid template runs the builder on the default `bridge` network and publishes port 8095 on the Unraid host, so
 every device that reaches the host can reach the port (the token still guards it). Keep the port off the router and
 limit it with the Unraid firewall or a VLAN to the host of TasmoFleet. A TasmoFleet container on `br0` (as in its own
-template) reaches the builder at `http://<unraid host>:8095` only when Unraid's setting "Host access to custom
-networks" is on; with it off, put both containers on one custom Docker network instead.
+template) reaches the builder at `http://<IP of the Unraid server>:8095` only when Unraid's setting "Host access to
+custom networks" is on; with it off, put both containers on one custom Docker network instead. Use the IP address, not
+the server's host name: TasmoFleet refuses plain `http://` to a name with a dot (such as `tower.local`).
 
 | Variable                    | Default      | Meaning                                                                                   |
 | --------------------------- | ------------ | ----------------------------------------------------------------------------------------- |
@@ -113,8 +117,9 @@ that is running. Recreating the container also ends every process a build left b
 
 The builder serves plain HTTP. On another host the token, the profile files (with Wi-Fi and MQTT passwords) and the
 finished image would cross the network in clear text. Put a TLS reverse proxy in front of it, publish only the proxy,
-and give TasmoFleet the proxy's `https://` URL, not `http://<host>:8095`: TasmoFleet refuses plain `http://` to any host
-that is not local (see [TasmoFleet's side](#tasmofleets-side)). Any proxy that forwards the `Authorization`
+and give TasmoFleet the proxy's `https://` URL. TasmoFleet accepts plain `http://` to another host only by its private
+IP address (`http://<IP of that host>:8095`, everything then crosses the LAN in clear) and refuses it for a host name
+with a dot (see [TasmoFleet's side](#tasmofleets-side)). Any proxy that forwards the `Authorization`
 header and allows request bodies of at least 2 MiB will do (a build runs in the background; TasmoFleet polls it, so
 no request is long). Restrict the proxy to the addresses of TasmoFleet as well.
 
@@ -167,7 +172,8 @@ the token, a peer could have started builds, and builds can change the cache.
 
 TasmoFleet uses the builder when two settings are set in **System, Settings, Advanced, Firmware builder**:
 
-- **Address** (`BUILDER_URL`): `http://tasmofleet-builder:8095` on a shared Docker network, or the
+- **Address** (`BUILDER_URL`): `http://tasmofleet-builder:8095` on a shared Docker network,
+  `http://<IP of the builder's host>:8095` (such as `http://192.168.1.20:8095`) for a published port, or the
   `https://` address of the TLS proxy in front of a builder on another host. Plain `http://` is accepted only for a
   local builder: a single name without a dot (a Docker service or container name such as `tasmofleet-builder`, or
   `localhost`), or a loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) or link-local IP address. Any other

@@ -26,6 +26,13 @@ func TestValidateRefusesWhatCouldEscapeTheBuild(t *testing.T) {
 		{"env with slash", func(r *BuildRequest) { r.Env = "../tasmota" }},
 		{"env with space", func(r *BuildRequest) { r.Env = "tasmota 32" }},
 		{"env too long", func(r *BuildRequest) { r.Env = strings.Repeat("a", 65) }},
+		// The env is pio's -e value and the image's file name (<env>.bin): a leading '-' would be read as an
+		// option of pio, and "." or ".." would name the build directory itself or its parent.
+		{"option-like env", func(r *BuildRequest) { r.Env = "-h" }},
+		{"long-option env", func(r *BuildRequest) { r.Env = "--verbose" }},
+		{"env dot", func(r *BuildRequest) { r.Env = "." }},
+		{"env dot dot", func(r *BuildRequest) { r.Env = ".." }},
+		{"hidden env", func(r *BuildRequest) { r.Env = ".pio" }},
 		{"path-like file name", func(r *BuildRequest) {
 			r.Files = map[string]string{"tasmota/user_config_override.h": b64(1)}
 		}},

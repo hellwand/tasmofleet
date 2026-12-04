@@ -726,6 +726,36 @@ func TestChildGetsExactArgvAndNoToken(t *testing.T) {
 	}
 }
 
+// Why (#896): the env becomes pio's -e value and the image's file name, the tag a directory of the cache and git's
+// --branch value. POST validates both, but the build itself must not depend on that: a value that reaches execute
+// or the source cache another way must not hand pio or git an option ("-h", "--project-dir=..") or name a path
+// outside the build ("..", "."). Such a build fails before any command runs and before anything is written: a build
+// directory with a log holding the raw tag would be a leftover no one removes.
+func TestBuildRechecksTagAndEnvWhereTheyAreUsed(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, env := range []string{"-h", "--project-dir=..", ".", "..", "../x", ""} {
+		b := &build{id: "recheck", tag: "v15.0.1", env: env}
+		if img, msg := h.s.execute(context.Background(), b); img != nil || msg == "" {
+			t.Errorf("env %q: image %v, error %q; want a refusal", env, img, msg)
+		}
+	}
+	for _, tag := range []string{"..", "../escape", "-h", "--upload-pack=touch", "v1.2.3/../.."} {
+		b := &build{id: "recheck", tag: tag, env: "tasmota"}
+		if img, msg := h.s.execute(context.Background(), b); img != nil || msg == "" {
+			t.Errorf("tag %q through execute: image %v, error %q; want a refusal", tag, img, msg)
+		}
+		if tree, err := h.s.cache.get(context.Background(), tag, io.Discard); err == nil || tree != "" {
+			t.Errorf("tag %q: tree %q, err %v; want a refusal", tag, tree, err)
+		}
+	}
+	if h.run.n() != 0 || len(h.src.fetches) != 0 {
+		t.Fatalf("runner calls %d, fetches %v: nothing may run for a refused tag or env", h.run.n(), h.src.fetches)
+	}
+	if entries, err := os.ReadDir(h.work); err != nil || len(entries) != 0 {
+		t.Fatalf("work dir holds %d entries (err %v): a refused build must not create its directory", len(entries), err)
+	}
+}
+
 // The default source shallow-clones exactly the tag, with "--" before URL and directory, through the same
 // runner (process group, no token in the environment).
 func TestGitSourceClonesTheTag(t *testing.T) {

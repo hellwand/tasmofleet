@@ -117,7 +117,7 @@ templ bldFormBody(f bldForm) {
 			</select>
 			<span class="ufield-help">The image must match it, or TasmoFleet refuses it.</span>
 		</label>
-		<label class="ufield"><span class="ufield-label">Environment</span><input name="env" value={ f.Env } required class="mono" pattern="[A-Za-z0-9_.\-]{1,64}" placeholder="tasmota32" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label>
+		<label class="ufield"><span class="ufield-label">Environment</span><input name="env" value={ f.Env } required class="mono" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}" placeholder="tasmota32" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label>
 		<label class="ufield"><span class="ufield-label">Tasmota release</span><input name="tasmota" value={ f.Tag } required class="mono" pattern="v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?" placeholder="v15.0.1" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The release tag to build, for example v15.0.1.</span></label>
 		for _, in := range f.Files {
 			<label class="ufield">

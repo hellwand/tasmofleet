@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Why (#896, #895): the builder address decides where profile files with Wi-Fi and MQTT passwords are sent. Only an
 // http:// or https:// address with a host may be stored, never a login inside the address, and an empty address
@@ -51,5 +54,25 @@ func TestBuilderURLIsHTTPOrHTTPSWithAHostOnly(t *testing.T) {
 		case tc.key != "" && (len(got) != 1 || got[0] != tc.key):
 			t.Errorf("%q: errors %v, want only %s", tc.url, got, tc.key)
 		}
+	}
+}
+
+// Why (#895): the usual refused address is a builder on the LAN by a host name with a dot (http://builder.lan:8095).
+// A refusal that only states the rule leaves the admin guessing; the message names the ways out in plain words: the
+// builder's IP address, a Docker service name, or https:// behind a reverse proxy. It never repeats the address.
+func TestPlainHTTPRefusalNamesTheWayOut(t *testing.T) {
+	c := Config{BuilderURL: "http://builder.lan:8095", BuilderToken: "t"}
+	var msgs []string
+	c.validateBuilder(func(_, msg string) { msgs = append(msgs, msg) })
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %q, want one", msgs)
+	}
+	for _, want := range []string{"IP address", "http://192.168.1.20:8095", "Docker service name", "reverse proxy", "https://"} {
+		if !strings.Contains(msgs[0], want) {
+			t.Errorf("message %q does not say %q", msgs[0], want)
+		}
+	}
+	if strings.Contains(msgs[0], "builder.lan") {
+		t.Errorf("message %q repeats the address", msgs[0])
 	}
 }

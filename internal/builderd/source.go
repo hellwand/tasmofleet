@@ -2,12 +2,15 @@ package builderd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/hellwand/tasmofleet/internal/builderapi"
 )
 
 // TasmotaRepo is the upstream repository every tag is cloned from.
@@ -45,8 +48,13 @@ type srcCache struct {
 	now  func() time.Time
 }
 
-// get returns the cached tree of tag, cloning it first when it is missing.
+// get returns the cached tree of tag, cloning it first when it is missing. The tag names a directory in the cache
+// and goes on git's command line, so it is checked against builderapi.TagPattern here, where it is used, even though
+// POST validated it: a value that matches is one path element and cannot start an option.
 func (c *srcCache) get(ctx context.Context, tag string, log io.Writer) (string, error) {
+	if !builderapi.TagPattern.MatchString(tag) {
+		return "", errors.New("builderd: the tag is not a Tasmota release tag")
+	}
 	tree := filepath.Join(c.dir, tag)
 	if st, err := os.Stat(tree); err == nil && st.IsDir() {
 		return tree, c.touch(tree)

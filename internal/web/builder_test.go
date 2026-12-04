@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"html"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -719,6 +720,38 @@ func TestBuilderFormOffersEveryAllowedFile(t *testing.T) {
 	for i, in := range inputs {
 		if in.Name != builderapi.AllowedFiles[i] || in.Help == "" {
 			t.Errorf("input %d: %q with help %q, want %q with a help line", i, in.Name, in.Help, builderapi.AllowedFiles[i])
+		}
+	}
+}
+
+// Why (#896): the form's pattern attributes are a second copy of builderapi.EnvPattern and TagPattern, kept for the
+// browser's own check. If they drift, the browser lets through what the server then refuses at save ("-h", ".pio",
+// ".."), or blocks a name the server would take. Both copies must accept and refuse exactly the same values.
+func TestBuilderFormPatternsMatchTheAPI(t *testing.T) {
+	var b strings.Builder
+	if err := bldFormBody(bldForm{Base: "/tf"}).Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		input  string
+		api    *regexp.Regexp
+		values []string
+	}{
+		{"env", builderapi.EnvPattern, []string{"tasmota32", "tasmota32c3", "tasmota-4M", "my_env.v2", "a..b", strings.Repeat("a", 64),
+			"-h", "--project-dir=..", ".pio", ".", "..", "../x", "_", "", strings.Repeat("a", 65), "a b"}},
+		{"tasmota", builderapi.TagPattern, []string{"v15.0.1", "v14.2.0.3", "15.0.1", "v15.0", "v15.0.1-rc", "-h", "..", ""}},
+	}
+	for _, c := range cases {
+		m := regexp.MustCompile(`<input name="` + c.input + `"[^>]*\spattern="([^"]*)"`).FindStringSubmatch(b.String())
+		if m == nil {
+			t.Fatalf("no pattern attribute on the %s input", c.input)
+		}
+		// The browser anchors a pattern as a whole: ^(?:p)$.
+		form := regexp.MustCompile(`^(?:` + html.UnescapeString(m[1]) + `)$`)
+		for _, v := range c.values {
+			if got, want := form.MatchString(v), c.api.MatchString(v); got != want {
+				t.Errorf("%s %q: the form says %v, the API says %v", c.input, v, got, want)
+			}
 		}
 	}
 }

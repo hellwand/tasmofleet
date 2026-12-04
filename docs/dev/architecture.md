@@ -81,7 +81,7 @@ internal/deps            build-tagged file pinning third-party modules in go.mod
   POSTs to the push service of each browser an admin subscribed, Google FCM, Mozilla autopush, Apple, Microsoft; justified in spec 14.5,
   details in `docs/security/web-push.md`), OIDC discovery and the SSO connection test in
   `auth` are the configured exceptions, and so is the firmware builder client in `builder` (#896: only to the
-`BUILDER_URL` an admin set with step-up, no proxy, no redirects, plain http only to a local host; spec 8.7), and so is the `healthcheck` client in `cmd/tasmofleet`,
+  `BUILDER_URL` an admin set with step-up, no proxy, no redirects, plain http only to a local host; spec 8.7), and so is the `healthcheck` client in `cmd/tasmofleet`,
   which only calls the service's own loopback address).
 
 ## Generated code: templ

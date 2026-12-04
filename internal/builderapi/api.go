@@ -38,8 +38,10 @@ const (
 // matches cannot start with a dash.
 var TagPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+(\.\d+)?$`)
 
-// EnvPattern is a PlatformIO environment name such as tasmota32 or tasmota-sensors.
-var EnvPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+// EnvPattern is a PlatformIO environment name such as tasmota32 or tasmota-sensors. It doubles as the guard for
+// pio's command line and the image's file name: a value that matches cannot start with '-' (an option of pio) or
+// '.' (so it is never "." or ".." and never a hidden file), and holds no path separator.
+var EnvPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 
 // State of a build.
 type State string
@@ -105,7 +107,7 @@ func (r BuildRequest) Validate() (map[string][]byte, error) {
 		return nil, fmt.Errorf("%w: tasmota must be a release tag such as v15.0.1", ErrInvalid)
 	}
 	if !EnvPattern.MatchString(r.Env) {
-		return nil, fmt.Errorf("%w: env must be 1 to 64 letters, digits, '_', '.' or '-'", ErrInvalid)
+		return nil, fmt.Errorf("%w: env must be 1 to 64 letters, digits, '_', '.' or '-', starting with a letter, a digit or '_'", ErrInvalid)
 	}
 	files := make(map[string][]byte, len(r.Files))
 	total := 0

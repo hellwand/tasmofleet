@@ -5,6 +5,9 @@ import { checkTablePage, tablePageCases } from "../support/table-pages";
 // #895, #896: an admin adds a build profile from existing Tasmota build files, builds it on the builder and finds the
 // image on the update page. The builder is devenv's fake one (the real builder API with a fake git and PlatformIO),
 // so the spec needs no toolchain and no internet.
+// builderd runs only on Linux (it cannot hide its token from build processes elsewhere), so devenv starts no builder
+// on other systems and this spec has nothing to build on there (#896).
+test.skip(process.platform !== "linux", "the firmware builder runs only on Linux: devenv starts no builder here (#896)");
 let app: App;
 let env: Devenv;
 test.beforeAll(async () => {
