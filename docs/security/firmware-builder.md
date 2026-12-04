@@ -2,7 +2,8 @@
 
 Code: `cmd/tasmofleet-builder` (environment, startup, shutdown), `internal/builderd` (API, build steps, process
 group, source cache), `internal/builderapi` (wire types, the request validation). TasmoFleet's side (the client, what
-it stores, how the image reaches a device) has its own notes when it lands.
+it stores, how the image reaches a device) has its own notes when it lands. How to run the image (compose, token,
+network): [firmware builder](../firmware-builder.md).
 
 The builder is an optional container that runs PlatformIO for a Tasmota tag and a profile (the files
 `user_config_override.h`, `platformio_tasmota_cenv.ini`, `local_ca_descriptor.h`, `local_ca_data.h`). Only
@@ -37,9 +38,11 @@ inside the profile files of the build that is running.
 - **Profile code can write the shared `/cache`** (the cached Tasmota trees and PlatformIO's toolchains) and so change
   later builds of every profile, also after the profile that did it has been deleted. Copying the tree per build
   only stops accidental writes. Clearing the `/cache` volume removes such a change; the next build downloads
-  everything again.
+  everything again. After you remove a profile you do not
+  trust, do that: [clearing the cache](../firmware-builder.md#clearing-the-cache).
 - **A remote builder without TLS** receives the token and the profile files (Wi-Fi and MQTT passwords) and sends back
   the image (with those passwords compiled in) in clear text. The builder serves plain HTTP; run it next to
-  TasmoFleet on a private network, or put a TLS proxy in front of it.
+  TasmoFleet on a private network, or put a TLS proxy in front of it
+  ([a builder on another host](../firmware-builder.md#a-builder-on-another-host)).
 - A restart forgets every build: an id the builder no longer knows answers 404, and TasmoFleet has to treat that
   build as lost.

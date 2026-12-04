@@ -26,3 +26,12 @@ Third-party components:
   tasmofleet. Firmware files are downloaded from upstream at runtime and
   passed to devices unmodified. testdata/fixtures/firmware-headers contains
   the first 32 bytes of release images for header-parsing tests.
+
+- The optional firmware builder image (Dockerfile.builder, tasmofleet-builder on ghcr.io and Docker Hub) contains
+  PlatformIO Core (Apache-2.0, https://github.com/platformio/platformio-core), Python (PSF License,
+  https://www.python.org) and git (GPL-2.0, https://git-scm.com), all unmodified from the Python base image,
+  Debian and PyPI, plus the tasmofleet-builder binary (AGPL-3.0-or-later). The image does not contain Tasmota:
+  the builder clones the Tasmota release at build time (GNU GPL-3.0, https://github.com/arendst/Tasmota) and
+  PlatformIO downloads the platforms and toolchains named by Tasmota's configuration, each under its own license.
+  A firmware image the builder compiles is a work based on Tasmota and is distributed under the GNU GPL-3.0;
+  whoever hands it on must offer its source (the Tasmota tag plus the profile files).

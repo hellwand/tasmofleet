@@ -13,7 +13,8 @@
 #   checks          _checks.yml without e2e: lint, unit tests, build, integration tests
 #   image           build and push :edge (_image.yml, mode edge)
 #   ha-app          build-test the HA app image (_ha-app.yml); a failure never stops :edge
-#   ghcr-cleanup    prune the registries after the image, whatever its result
+#   builder-image   build and push the firmware builder :edge (_builder-image.yml, #896); a failure never stops :edge
+#   ghcr-cleanup    prune the registries after the images, whatever their result
 #   cache-prune     delete the Go caches of main that a newer one supersedes, after the saving jobs (#692)
 name: main
 
@@ -80,10 +81,23 @@ jobs:
       contents: read
     uses: ./.github/workflows/_ha-app.yml
 
+  # The optional firmware builder image (#896): red on its own, never stops the main image.
+  builder-image:
+    name: builder-image
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/_builder-image.yml
+    with:
+      mode: edge
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
   ghcr-cleanup:
     name: ghcr-cleanup
-    needs: image
-    # After the image build, whatever its result (a failed push can leave partial images behind).
+    needs: [image, builder-image]
+    # After the image builds, whatever their result (a failed push can leave partial images behind).
     if: ${{ !cancelled() }}
     permissions:
       contents: read

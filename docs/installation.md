@@ -72,6 +72,13 @@ proxy with its own IP on `br0` (UI on port 8080, firmware on port 80 of that IP)
 Applications template uses the `bridge` network instead, with the port mappings as the only
 place for ports. Upgrading an existing install: [docs/upgrading.md](upgrading.md).
 
+## Firmware builder (optional)
+
+The firmware builder is a second, optional image (`ghcr.io/hellwand/tasmofleet-builder` and
+`nofuturekid/tasmofleet-builder`, linux/amd64 only) that compiles Tasmota with PlatformIO. It is off by default and
+TasmoFleet works without it. How to run it, the token and the network it belongs on:
+[firmware builder](firmware-builder.md).
+
 ## Native install (without a container)
 
 Every release also ships static binaries on its [GitHub release page](https://github.com/hellwand/tasmofleet/releases):

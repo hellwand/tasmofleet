@@ -220,6 +220,33 @@ test("ha-app may fail on main.yml, the image build may not", () => {
   assert.match(bad.stderr, /image \/ build image \(edge\): failure/);
 });
 
+// The firmware builder image (#896) is built apart from :edge and publishes on its own: a red one on main must not
+// refuse a release, while a red image build still does.
+test("builder-image may fail on main.yml, the image build may not", () => {
+  const builder = {
+    name: "builder-image / builder image (edge)",
+    conclusion: "failure",
+  };
+  const ok = run({
+    jobs: {
+      jobs: [{ name: "checks / lint", conclusion: "success" }, builder],
+    },
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  const bad = run({
+    jobs: {
+      jobs: [
+        { name: "checks / lint", conclusion: "success" },
+        { name: "image / build image (edge)", conclusion: "failure" },
+        builder,
+      ],
+    },
+  });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /image \/ build image \(edge\): failure/);
+  assert.doesNotMatch(bad.stderr, /builder-image/);
+});
+
 // A re-run of "required" is a newer check run on the same commit, like branch protection sees it: the newest attempt
 // decides, whichever order the API lists them in.
 test("the newest attempt of required decides", () => {

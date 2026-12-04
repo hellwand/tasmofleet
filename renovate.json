@@ -19,6 +19,14 @@
       "matchStrings": ["DECODER_VERSION[=:] ?(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s"],
       "depNameTemplate": "tasmota/decode-config",
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "description": "PlatformIO Core: version pinned in the ARG of Dockerfile.builder (the firmware builder image, #896).",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Dockerfile\\.builder$/"],
+      "matchStrings": ["ARG PLATFORMIO_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s"],
+      "depNameTemplate": "platformio",
+      "datasourceTemplate": "pypi"
     }
   ],
   "packageRules": [

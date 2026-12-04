@@ -17,7 +17,7 @@
 # The changelog fragment check (#527): a PR that changes code adds changes/unreleased/<issue>-<slug>.md (or is the
 # release commit, or opts out with "changelog: skip - <reason>" in its body); fragments are validated for every PR.
 # The image build check (Dockerfile, module files) gates the merge too when the PR touches what the image reads
-# (#522); the Home Assistant app image is built next to it and does not.
+# (#522); the Home Assistant app image and the firmware builder image (#896) are built next to it and do not.
 # The job "required" is the single status check for branch protection; it always runs.
 #
 # No paths filter on the trigger: "changes" decides, and "required" always reports.
@@ -54,6 +54,7 @@ jobs:
       gocode: ${{ steps.classify.outputs.gocode }}
       catalogue: ${{ steps.classify.outputs.catalogue }}
       image: ${{ steps.classify.outputs.image }}
+      builder: ${{ steps.classify.outputs.builder }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +75,7 @@ jobs:
           gocode=false
           catalogue=false
           image=false
+          builder=false
           for f in $files; do
             case "$f" in
               changes/*|docs/research/*|docs/runbooks/*|docs/design/*|site/*|README.md|ROADMAP.md|CONTRIBUTING.md|SECURITY.md|CLAUDE.md|docs/dev/*|NOTICE|LICENSE) ;;
@@ -83,6 +85,11 @@ jobs:
             # The image build check: what the Dockerfile reads and the Home Assistant app.
             case "$f" in
               Dockerfile|.dockerignore|go.mod|go.sum|.github/workflows/_image.yml|.github/workflows/_ha-app.yml|internal/config/haprofile.go|tools/ha-app-smoke.sh|deploy/homeassistant/*) image=true ;;
+            esac
+            # The firmware builder image: what Dockerfile.builder compiles and copies. An import of cmd/tasmofleet-builder
+            # from outside internal/builder* needs an entry here (go list -deps ./cmd/tasmofleet-builder).
+            case "$f" in
+              Dockerfile.builder|Dockerfile.builder.dockerignore|go.mod|go.sum|.github/workflows/_builder-image.yml|cmd/tasmofleet-builder/*|internal/builderapi/*|internal/builderd/*) builder=true ;;
             esac
           done
           # The SAFETY list lives in the Makefile (make safety uses it too).
@@ -99,8 +106,9 @@ jobs:
             echo "gocode=$gocode"
             echo "catalogue=$catalogue"
             echo "image=$image"
+            echo "builder=$builder"
           } >> "$GITHUB_OUTPUT"
-          echo "code=$code safety=$safety gocode=$gocode catalogue=$catalogue image=$image"
+          echo "code=$code safety=$safety gocode=$gocode catalogue=$catalogue image=$image builder=$builder"
 
   # lint, unit and integration tests, build, e2e core; safety-race and diff coverage when a SAFETY package
   # changed, the revert check when Go code changed, catalogue when the generator, its data or the pinned source
@@ -215,6 +223,19 @@ jobs:
       contents: read
     uses: ./.github/workflows/_ha-app.yml
 
+  # The firmware builder image (Dockerfile.builder, #896): built and started, nothing is pushed. Like ha-app it is
+  # NOT part of "required": it can be red on its own and never blocks a merge or the main image.
+  builder-image:
+    name: builder-image
+    needs: changes
+    if: needs.changes.outputs.builder == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/_builder-image.yml
+    with:
+      mode: check
+
   # The one status that branch protection on main requires. It always runs and
   # passes only when every job that had to run passed. "checks" is a
   # reusable workflow: it is green only when every job inside it that was asked for
@@ -222,7 +243,7 @@ jobs:
   # counts only when this PR did not ask for that job: everything for a docs-only PR. The link
   # check, the migration guard and the release section guard always run and must succeed; the image build
   # must succeed when the PR touched what the image reads, and is skipped otherwise. The Home Assistant app
-  # image is not in "needs".
+  # image and the firmware builder image are not in "needs".
   # Any other result (failure, cancelled, or a skip caused by a failed dependency) fails it.
   required:
     name: required

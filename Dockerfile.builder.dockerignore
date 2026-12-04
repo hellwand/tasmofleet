@@ -1,0 +1,7 @@
+# Used instead of .dockerignore when Dockerfile.builder is built: only what the builder compiles.
+*
+!go.mod
+!go.sum
+!cmd/tasmofleet-builder/
+!internal/builderapi/
+!internal/builderd/

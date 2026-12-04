@@ -1,0 +1,176 @@
+# Firmware builder image (Dockerfile.builder, cmd/tasmofleet-builder, #896): published to
+# ghcr.io/<owner>/tasmofleet-builder and docker.io/<DOCKERHUB_USERNAME>/tasmofleet-builder. Reusable; never
+# triggered on its own. It is a workflow of its own, not a job of _image.yml, so that its failure is red on its
+# own and never stops the main image from being published: main.yml and release.yml call it and nothing waits
+# for it (ghcr-cleanup runs after it whatever its result, tools/release-green.sh lets it fail), and pr.yml's
+# "required" does not wait for it either. The caller names the kind of build with `mode`; the workflow refuses a
+# mode that does not match the ref it runs for (the same rules as _image.yml):
+#  - release (release.yml, tag vX.Y.Z): builds and pushes :X.Y.Z and :latest (a pre-release tag vX.Y.Z-suffix
+#    pushes only :X.Y.Z-suffix).
+#  - edge (main.yml, push to main): builds and pushes :edge.
+#  - check (pr.yml, pull requests that touch the builder or its image): build and smoke run, nothing is pushed.
+# linux/amd64 only (decided in #896). Before anything is pushed, the image is built, loaded and started: PlatformIO
+# and git are there, the user is not root and the API answers only with the token.
+# Docker Hub: the same build is pushed under the same tags when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist (the
+# `dockerhub` environment, see _image.yml). Unlike _image.yml, the previous :edge of Docker Hub is not deleted
+# after a push; ghcr-cleanup.yml prunes the untagged versions of this package on ghcr.
+# Layers are cached in the GitHub Actions cache; only main (mode edge) writes it (#476).
+name: builder-image
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "release, edge or check (see above)"
+        type: string
+        required: true
+    secrets:
+      DOCKERHUB_USERNAME:
+        description: Docker Hub copy of the pushed tags; without it only ghcr is pushed
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  builder-image:
+    name: builder image (${{ inputs.mode }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Docker Hub credentials live only in the `dockerhub` environment (#693), see _image.yml.
+    environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'dockerhub' || '' }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: version and tags
+        id: v
+        env:
+          MODE: ${{ inputs.mode }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          OWNER: ${{ github.repository_owner }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          REQUIRE_DOCKERHUB: ${{ github.repository == 'hellwand/tasmofleet' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+        run: |
+          set -eu
+          image="ghcr.io/$(echo "$OWNER" | tr 'A-Z' 'a-z')/tasmofleet-builder"
+          push=false
+          # The mode must match the ref this run is for: a tag image comes only from a tag push (release.yml),
+          # :edge only from a push to main, and a check never pushes.
+          case "$MODE" in
+            release)
+              [ "$REF_TYPE" = tag ] && [ "$EVENT" = push ] || { echo "release images are built for a tag push (release.yml), not for $EVENT $REF" >&2; exit 1; }
+              tag=$REF_NAME
+              echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || {
+                echo "tag '$tag' is not vX.Y.Z" >&2
+                exit 1
+              }
+              version=${tag#v}
+              tags="$image:$version"
+              case "$version" in *-*) ;; *) tags="$tags,$image:latest" ;; esac
+              push=true
+              ;;
+            edge)
+              [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] || { echo ":edge is built for a push to main (main.yml), not for $EVENT $REF" >&2; exit 1; }
+              version="edge-$(echo "$SHA" | cut -c1-12)"
+              tags="$image:edge"
+              push=true
+              ;;
+            check)
+              [ "$REF_TYPE" != tag ] || { echo "a check build never runs for a tag ($REF)" >&2; exit 1; }
+              version="pr-$(echo "$SHA" | cut -c1-12)"
+              tags="$image:pr"
+              ;;
+            *)
+              echo "unknown mode '$MODE'" >&2
+              exit 1
+              ;;
+          esac
+          dockerhub=false
+          if [ "$push" = true ] && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            dhimage="docker.io/$(echo "$DOCKERHUB_USERNAME" | tr 'A-Z' 'a-z')/tasmofleet-builder"
+            tags="$tags,$(echo "$tags" | sed "s|$image|$dhimage|g")"
+            dockerhub=true
+          elif [ "$push" = true ] && [ "$REQUIRE_DOCKERHUB" = true ]; then
+            echo "::error::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN are missing in the dockerhub environment; refusing to publish to ghcr only (#693)" >&2
+            exit 1
+          fi
+          echo "building $tags (version $version, push $push, dockerhub $dockerhub)"
+          {
+            echo "dockerhub=$dockerhub"
+            echo "version=$version"
+            echo "tags=$tags"
+            echo "push=$push"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.v.outputs.push == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.v.outputs.dockerhub == 'true'
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Smoke check, before any push.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.builder
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          tags: tasmofleet-builder:smoke
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          cache-from: type=gha,scope=builder
+          cache-to: ${{ inputs.mode == 'edge' && 'type=gha,scope=builder,mode=max' || '' }}
+      - name: smoke run
+        run: |
+          set -eu
+          i=tasmofleet-builder:smoke
+          [ "$(docker image inspect -f '{{.Config.User}}' $i)" = 65532:65532 ]
+          docker run --rm --entrypoint pio $i --version
+          docker run --rm --entrypoint git $i --version
+          token=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          cid=$(docker run -d -e TASMOFLEET_BUILDER_TOKEN="$token" -p 127.0.0.1:8095:8095 $i)
+          trap 'docker logs "$cid" 2>&1 | tail -n 20; docker rm -f "$cid" >/dev/null' EXIT
+          ok=
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 2 -H "Authorization: Bearer $token" http://127.0.0.1:8095/v1/health; then ok=1; break; fi
+            sleep 1
+          done
+          [ -n "$ok" ] || { echo "no healthy answer on :8095 within 30 s" >&2; exit 1; }
+          echo
+          # every route needs the token (B1, docs/security/firmware-builder.md)
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/v1/health)" = 401 ]
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.v.outputs.push == 'true'
+        with:
+          context: .
+          file: Dockerfile.builder
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.v.outputs.tags }}
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+          cache-from: type=gha,scope=builder

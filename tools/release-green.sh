@@ -41,7 +41,7 @@ run=$(gh api --paginate "repos/$repo/actions/runs?head_sha=$sha&event=push&per_p
 id=$(jq -r .id <<<"$run")
 status=$(jq -r .status <<<"$run")
 [ "$status" = completed ] || fail "$sha: main.yml run $id is $status, not finished"
-jobs=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]' | jq -s '[.[] | select((.name | startswith("ghcr-cleanup") or startswith("cache-prune") or startswith("ha-app")) | not)]')
+jobs=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]' | jq -s '[.[] | select((.name | startswith("ghcr-cleanup") or startswith("cache-prune") or startswith("ha-app") or startswith("builder-image")) | not)]')
 bad=$(jq -r '[.[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"] | join(", ")' <<<"$jobs")
 [ -z "$bad" ] || fail "$sha: main.yml run $id has failed jobs: $bad"
 # A run that never started its jobs (a workflow file error ends it as startup_failure) has none that failed either.

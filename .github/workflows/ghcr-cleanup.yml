@@ -1,12 +1,13 @@
-# Prunes ghcr.io/<owner>/tasmofleet. Every push to main replaces :edge and
-# leaves the previous edge build behind untagged; this deletes those
+# Prunes ghcr.io/<owner>/tasmofleet and, for untagged versions only, ghcr.io/<owner>/tasmofleet-builder (#896).
+# Every push to main replaces :edge and leaves the previous edge build behind untagged; this deletes those
 # untagged images (with their attestation manifests) plus ghost, partial and
 # orphaned ones. Tagged images (:X.Y.Z, :latest, :edge) and the manifests
 # they reference are never touched, so every release stays pullable.
 # It also keeps only the newest X.Y.Z of each older minor version, on ghcr and on Docker Hub
 # (the decision lives in scripts/prune-patch-tags.mjs): all patches of the highest minor,
 # :latest, :edge and every other tag stay. A ghcr version is deleted only if all its tags are
-# superseded patches; its now untagged child manifests go in the untagged pass below.
+# superseded patches; its now untagged child manifests go in the untagged pass below. The superseded patch
+# pass covers the main image only: X.Y.Z tags of the builder image stay for now.
 # Called by main.yml after each :edge build and by nightly.yml (dry-run unless the schedule started it);
 # dispatch it by hand with dry-run to preview.
 name: ghcr-cleanup
@@ -122,7 +123,7 @@ jobs:
           done
       - uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
-          package: tasmofleet
+          package: tasmofleet,tasmofleet-builder
           delete-untagged: true
           # A multi-arch push uploads the untagged platform manifests a moment before the index
           # that tags them; younger packages are left alone so the cleanup cannot race a push.

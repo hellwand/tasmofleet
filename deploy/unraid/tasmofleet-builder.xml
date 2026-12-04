@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<!--
+  Unraid Docker template for tasmofleet-builder, the optional firmware builder (example values).
+  Off by default: TasmoFleet works without it. Install: copy to
+  /boot/config/plugins/dockerMan/templates-user/my-tasmofleet-builder.xml, then Docker -> Add Container ->
+  select "tasmofleet-builder". Enter the token only in the Unraid UI (never commit it).
+  Read docs/firmware-builder.md first: the builder runs the code of the profiles it builds.
+-->
+<Container version="2">
+  <Name>tasmofleet-builder</Name>
+  <Repository>ghcr.io/hellwand/tasmofleet-builder:latest</Repository>
+  <Registry>https://github.com/hellwand/tasmofleet/pkgs/container/tasmofleet-builder</Registry>
+  <Network>bridge</Network>
+  <MyIP></MyIP>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/hellwand/tasmofleet/issues</Support>
+  <Project>https://github.com/hellwand/tasmofleet</Project>
+  <Icon>https://raw.githubusercontent.com/hellwand/tasmofleet/main/assets/branding/icon-512.png</Icon>
+  <Overview>Optional firmware builder for TasmoFleet: compiles a Tasmota release with PlatformIO for one profile at a time, behind an HTTP API that needs a bearer token. Only TasmoFleet calls it. The profile's build scripts run inside this container, so give it its own private network (never publish port 8095 to the internet), no Docker socket and no other mounts. The API is plain HTTP: a builder on another host belongs behind a TLS reverse proxy. The first build of each chip family downloads the Tasmota sources and the toolchain from the internet (several hundred MB to a few GB, see docs/firmware-builder.md). Delete the cache folder after you remove a profile you do not trust. The images it builds are GPL-3.0 (Tasmota). Every variable is described in docs/firmware-builder.md (https://github.com/hellwand/tasmofleet/blob/main/docs/firmware-builder.md).</Overview>
+  <Category>HomeAutomation: Tools:</Category>
+  <WebUI></WebUI>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <Requires/>
+  <Config Name="API port" Target="8095" Default="8095" Mode="tcp" Description="The builder API (container port 8095), plain HTTP with a bearer token on every route. Reach it only from TasmoFleet; do not forward it from the router." Type="Port" Display="always" Required="true" Mask="false">8095</Config>
+  <Config Name="Cache" Target="/cache" Default="/mnt/user/appdata/tasmofleet-builder/cache" Mode="rw" Description="Tasmota clones and PlatformIO toolchains, kept between builds (several GB). Delete it to start clean, for example after removing a profile you do not trust. The container runs as UID/GID 65532 (not nobody 99:100): run 'chown -R 65532:65532 /mnt/user/appdata/tasmofleet-builder' once if the folder is not writable." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/tasmofleet-builder/cache</Config>
+  <Config Name="Work" Target="/work" Default="/mnt/user/appdata/tasmofleet-builder/work" Mode="rw" Description="One directory per build with the profile files and the image; emptied at startup and when a build ends. Needs the same UID/GID 65532 as the cache." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/tasmofleet-builder/work</Config>
+  <Config Name="Token" Target="TASMOFLEET_BUILDER_TOKEN" Default="" Mode="" Description="Bearer token, at least 32 characters (for example the output of 'openssl rand -hex 32'). The builder refuses to start without it. TasmoFleet is given the same value when it uses the builder." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Jobs" Target="TASMOFLEET_BUILDER_JOBS" Default="" Mode="" Description="Parallel compile jobs (pio run -j). Empty: half of the CPUs, at least 1." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Timeout" Target="TASMOFLEET_BUILDER_TIMEOUT" Default="" Mode="" Description="Longest time of one build including the download of toolchains, a Go duration such as 45m. Empty: 45m." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+</Container>
