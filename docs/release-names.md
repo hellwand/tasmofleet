@@ -46,16 +46,23 @@ runs out, add more. Facts below are taken from Wikipedia; a detail that could no
 35. **Jeddah Light**: Jeddah, Saudi Arabia. Built in 1990, 131 m tall; a credible claim to the world's tallest lighthouse.
 36. **Cape Palliser**: Wellington region, New Zealand. Lit in 1897; 258 steps lead up the cliff to it.
 37. **Tillamook Rock**: off Oregon, USA. Lit in 1881 and deactivated in 1957; nicknamed "Terrible Tilly".
-38. **Macquarie**: Vaucluse, Sydney, Australia. The first lighthouse in Australia (original tower 1818, Francis Greenway); the current tower dates from 1883.
-39. **Peggy's Point**: Peggy's Cove, Nova Scotia, Canada. The current octagonal concrete tower dates from the 1910s and is among the most photographed structures in Atlantic Canada.
-40. **Smalls**: rocks west of Pembrokeshire, Wales. The current tower was lit in 1861 (James Douglass); the 1801 story of keeper Thomas Howell led to three-man crews.
-41. **Horsburgh**: Pedra Branca, Singapore Strait. Completed in 1851; the island was awarded to Singapore by the International Court of Justice in 2008.
-42. **Lindau**: Lake Constance, Germany. First lit in 1856; the only lighthouse in Bavaria.
-43. **Cape Wrath**: Sutherland, Scotland. Lit in 1828 (Robert Stevenson) at the most north-westerly point of the British mainland.
-44. **St. Augustine**: Anastasia Island, Florida, USA. The current tower was first lit in 1874.
-45. **Diamond Head**: Honolulu, Hawaii, USA. First lit in 1899; the current concrete tower dates from 1917.
-46. **Cape Florida**: Key Biscayne, Florida, USA. Built in 1825; the Seminole attack of 1836 set the tower on fire.
-47. **Hirtshals**: Skagerrak coast, Denmark. First lit in 1863; a 35 m red brick tower.
-48. **The Needles**: western tip of the Isle of Wight, England. Built in 1859 on a chalk stack; automated since 1994.
-49. **Nobbys Head**: Newcastle, New South Wales, Australia. The headland was lowered from about 43 m to 27.5 m so that ships would not lose wind in their sails.
-50. **Muckle Flugga**: north of Unst, Shetland, Scotland. Automated in 1995, when the last residents left.
+38. **Peggys Point**: Peggys Cove, Nova Scotia, Canada. Built in 1915; one of the most photographed lighthouses in Canada.
+39. **Lindesnes**: Norway's southernmost mainland point. First lit in 1656; Norway's oldest lighthouse station.
+40. **Westerheversand**: Westerhever, North Frisia, Germany. Lit in 1908; it stands in the salt marsh between its two keepers' houses.
+41. **Fanad Head**: County Donegal, Ireland. First lit in 1817, after the frigate HMS Saldanha was wrecked below the headland in 1811.
+42. **Lange Jaap**: Den Helder, Netherlands. Built in 1877; at about 63 m the tallest cast-iron lighthouse in Europe.
+43. **Neist Point**: Isle of Skye, Scotland. Lit in 1909 on the most westerly point of Skye.
+44. **Ar-Men**: off the Île de Sein, Brittany, France. Built from 1867 to 1881 on a rock barely above the sea; its keepers called it "hell of hells".
+45. **Kõpu**: Hiiumaa, Estonia. First lit in 1531; one of the oldest lighthouses in the world still in use.
+46. **Macquarie**: Vaucluse, Sydney, Australia. The first lighthouse in Australia (original tower 1818, Francis Greenway); the current tower dates from 1883.
+47. **Smalls**: rocks west of Pembrokeshire, Wales. The current tower was lit in 1861 (James Douglass); the 1801 story of keeper Thomas Howell led to three-man crews.
+48. **Horsburgh**: Pedra Branca, Singapore Strait. Completed in 1851; the island was awarded to Singapore by the International Court of Justice in 2008.
+49. **Lindau**: Lake Constance, Germany. First lit in 1856; the only lighthouse in Bavaria.
+50. **Cape Wrath**: Sutherland, Scotland. Lit in 1828 (Robert Stevenson) at the most north-westerly point of the British mainland.
+51. **St. Augustine**: Anastasia Island, Florida, USA. The current tower was first lit in 1874.
+52. **Diamond Head**: Honolulu, Hawaii, USA. First lit in 1899; the current concrete tower dates from 1917.
+53. **Cape Florida**: Key Biscayne, Florida, USA. Built in 1825; the Seminole attack of 1836 set the tower on fire.
+54. **Hirtshals**: Skagerrak coast, Denmark. First lit in 1863; a 35 m red brick tower.
+55. **The Needles**: western tip of the Isle of Wight, England. Built in 1859 on a chalk stack; automated since 1994.
+56. **Nobbys Head**: Newcastle, New South Wales, Australia. The headland was lowered from about 43 m to 27.5 m so that ships would not lose wind in their sails.
+57. **Muckle Flugga**: north of Unst, Shetland, Scotland. Automated in 1995, when the last residents left.
