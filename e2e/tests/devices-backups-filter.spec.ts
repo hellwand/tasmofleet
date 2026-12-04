@@ -45,7 +45,7 @@ test.afterAll(async () => {
 
 const admin = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 const boxes = (page: import("@playwright/test").Page) => page.locator(".bk-table tbody input[name=id]");
-const line = (page: import("@playwright/test").Page) => page.locator(".bk-keep [data-select-n]");
+const line = (page: import("@playwright/test").Page) => page.locator(".bk-selline [data-select-n]");
 const bar = (page: import("@playwright/test").Page) => page.locator(".bk-search");
 
 test("a selection survives a change of the filter, and the devices the filter hides are backed up with it (#1198)", async ({ page }) => {

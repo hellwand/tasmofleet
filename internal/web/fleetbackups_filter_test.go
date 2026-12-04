@@ -140,7 +140,7 @@ func TestFleetBackupsRowWithoutAStoredDeviceFailsClosedUnderTheBar(t *testing.T)
 func TestFleetBackupsAdminPageCarriesEveryFilteredIDAndEveryFleetID(t *testing.T) {
 	e := filterFleetEnv(t, fleetFixture(time.Now()))
 	_, body := e.do(t, "GET", "/devices/backups?tag=basement&filter=all&per=1", "admin", nil)
-	ids := regexp.MustCompile(`<div id="bk-ids"[^>]*data-filtered="([^"]*)"[^>]*data-fleet="([^"]*)"`).FindStringSubmatch(body)
+	ids := regexp.MustCompile(`<div data-select-ids[^>]*data-filtered="([^"]*)"[^>]*data-fleet="([^"]*)"`).FindStringSubmatch(body)
 	if ids == nil {
 		t.Fatalf("the page carries no id lists: %s", cardOf(t, body, "devices"))
 	}
@@ -155,7 +155,7 @@ func TestFleetBackupsAdminPageCarriesEveryFilteredIDAndEveryFleetID(t *testing.T
 	}
 	for _, role := range []string{"operator"} {
 		_, body = e.do(t, "GET", "/devices/backups?tag=basement&filter=all", role, nil)
-		if strings.Contains(body, `id="bk-ids"`) || strings.Contains(body, `data-select-keep`) || strings.Contains(body, `type="checkbox"`) {
+		if strings.Contains(body, `data-select-ids`) || strings.Contains(body, `data-select-keep`) || strings.Contains(body, `type="checkbox"`) {
 			t.Errorf("%s has no boxes and gets no id lists", role)
 		}
 		if !strings.Contains(body, `name="tag"`) {

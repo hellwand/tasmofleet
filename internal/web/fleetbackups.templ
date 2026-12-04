@@ -261,7 +261,7 @@ templ fleetDevices(p sysPage, c sysCard) {
 				// none, and a region that is unhidden by its first change is not reliably announced (#1076).
 				<span class="sr-only" aria-live="polite" aria-atomic="true" data-bar-live></span>
 				// What is selected, across pages and filters; shown by select.js only (it needs the script).
-				<div class="bk-keep" data-select-bar hidden>
+				<div class="bk-selline" data-select-bar hidden>
 					<span data-select-n></span>
 					<button type="button" data-select-filtered hidden>Select all <span data-select-filtered-n></span> filtered</button>
 					<button type="button" data-select-clear>Clear selection</button>
@@ -280,7 +280,7 @@ templ fleetDevices(p sysPage, c sysCard) {
 			>
 				<input type="hidden" id="bk-sig" name="sig" form="bk-live" value={ v.Sig }/>
 				if v.Admin {
-					<div id="bk-ids" hidden data-filtered={ fleetIDList(v.FilteredIDs) } data-fleet={ fleetIDList(v.FleetIDs) }></div>
+					<div data-select-ids hidden data-filtered={ fleetIDList(v.FilteredIDs) } data-fleet={ fleetIDList(v.FleetIDs) }></div>
 				}
 				<div class="dv-tools bk-tools">
 					<div class="dv-chips">

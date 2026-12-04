@@ -65,9 +65,10 @@
   // A [data-select-keep] scope keeps its selection across pages and filter changes (#1198): the table shows one page of a
   // filtered list, a filter change or a page turn is a new page load, so the ticks cannot live in the boxes. The scope's own
   // set of ids does, mirrored in sessionStorage under the page's path without its query (a filter change keeps the key; the
-  // tab's end is the selection's end). The page names every id of the filtered list and of the fleet in #bk-ids: "Select
-  // all N filtered" takes the first, the second drops an id whose device is gone. Where storage is refused the set lives in
-  // memory only: a navigation loses it, per page as before. Ids that are not on the page post as hidden inputs at submit.
+  // tab's end is the selection's end). The page names every id of the filtered list and of the fleet in a
+  // [data-select-ids] element of the scope (data-filtered, data-fleet): "Select all N filtered" takes the first, the
+  // second drops an id whose device is gone. Where storage is refused the set lives in memory only: a navigation loses
+  // it, per page as before. Ids that are not on the page post as hidden inputs at submit, and the submit ends the set.
   var keeps = new WeakMap(); // scope -> {set, key, filtered, fleet}
   function keepState(scope) {
     if (!scope || !scope.hasAttribute || !scope.hasAttribute("data-select-keep")) {
@@ -91,7 +92,7 @@
         // storage refused or unreadable: the selection is per page
       }
     }
-    var ids = scope.querySelector("#bk-ids");
+    var ids = scope.querySelector("[data-select-ids]");
     var pruned = false;
     if (ids) {
       var list = function (name) {
