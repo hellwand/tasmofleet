@@ -136,11 +136,67 @@ func TestLineRedactorHidesAnOverlongLineWhole(t *testing.T) {
 	r := newRedactor(map[string][]byte{"user_config_override.h": []byte(`#define STA_PASS1 "wifi-secret-1"` + "\n")})
 	l := &lineRedactor{r: r}
 	got := l.write([]byte(strings.Repeat("x", maxPartialLine-5) + "wifi-sec"))
-	got += l.write([]byte("ret-1 more\nnext line\n"))
+	got += l.write([]byte("ret-1 more"))
+	got += l.write([]byte(" and more\nnext line\n"))
 	got += l.write([]byte(strings.Repeat("y", maxPartialLine+1) + "\nlast\n"))
 	got += l.flush()
 	if want := tooLongMark + "next line\n" + tooLongMark + "last\n"; got != want {
 		t.Fatalf("got %q...%q (%d bytes), want %q", got[:min(40, len(got))], got[max(0, len(got)-60):], len(got), want)
+	}
+}
+
+// Why (CLAUDE.md safety rule 4, #895): a quote left open in a profile file is a common typo, and the compiler then
+// prints exactly that line ('missing terminating " character'), twice for its warning and its error. A value runs
+// to the end of its line and no further: read across the line end, the file gives a junk literal instead of the
+// password, and the printed line, which has no closing quote, matches nothing and shows the password in clear. The
+// result must not depend on how the log arrives (one chunk or line by line).
+func TestRedactHidesAValueWithAnUnclosedQuote(t *testing.T) {
+	r := newRedactor(map[string][]byte{"user_config_override.h": []byte("#define MQTT_PASS \"abcdefgh\n#define STA_SSID1 \"MyNet\"\n")})
+	log := "x.h:1:19: warning: missing terminating \" character\n    1 | #define MQTT_PASS \"abcdefgh\n      |   ^\n" +
+		"x.h:1:19: error: missing terminating \" character\n    1 | #define MQTT_PASS \"abcdefgh\n      |   ^~~~\n*** [a.o] Error 1\n"
+	outs := map[string]string{"redact": r.redact(log)}
+	whole := &lineRedactor{r: r}
+	outs["one chunk"] = whole.write([]byte(log)) + whole.flush()
+	byLine := &lineRedactor{r: r}
+	outs["line by line"] = ""
+	for _, ln := range strings.SplitAfter(log, "\n") {
+		outs["line by line"] += byLine.write([]byte(ln))
+	}
+	outs["line by line"] += byLine.flush()
+	for name, out := range outs {
+		if strings.Contains(out, "abcdefgh") || strings.Count(out, "\n") != strings.Count(log, "\n") {
+			t.Errorf("%s: the password of an unclosed quote is in the log:\n%s", name, out)
+		}
+	}
+
+	// The same typo in a build flag, with the escaped quote PlatformIO uses: the file and the command line it prints.
+	ini := newRedactor(map[string][]byte{"platformio_tasmota_cenv.ini": []byte("build_flags = -DMQTT_PASS=\\\"abcdefgh\n")})
+	for _, in := range []string{"xtensa-gcc -DMQTT_PASS=\\\"abcdefgh -o x.o\n", "echo abcdefgh\n"} {
+		if out := ini.redact(in); strings.Contains(out, "abcdefgh") {
+			t.Errorf("the password of an open escaped quote is in the log: %q", out)
+		}
+	}
+
+	// An open quote must not take the next lines, and with them a later short password, as its value.
+	in := "#define FOO_KEY \"x\nfoo\n#define MQTT_PASS \"ab\"\n"
+	want := "#define FOO_KEY [hidden]\nfoo\n#define MQTT_PASS [hidden]\n"
+	if out := newRedactor(map[string][]byte{"user_config_override.h": []byte(in)}).redact(in); out != want {
+		t.Errorf("an open quote ran into the next lines:\ngot  %q\nwant %q", out, want)
+	}
+}
+
+// Why (CLAUDE.md safety rule 4, #895): an address in a profile file can carry a login
+// (#define OTA_URL "http://admin:hunter22@ota.lan/x.bin"). Output that shows the login without its scheme in front
+// must not show the password either, so the login and its password are literals of the profile like any other value.
+func TestRedactHidesTheLoginOfAnAddressInTheProfile(t *testing.T) {
+	r := newRedactor(map[string][]byte{"user_config_override.h": []byte("#define OTA_URL \"http://admin:hunter22@ota.lan/x.bin\"\n")})
+	for _, in := range []string{"OTA host admin:hunter22\n", "password hunter22 refused\n"} {
+		if out := r.redact(in); strings.Contains(out, "hunter22") {
+			t.Errorf("the password of a profile address is in the log: %q", out)
+		}
+	}
+	if out := r.redact("OTA host ota.lan\n"); out != "OTA host ota.lan\n" {
+		t.Errorf("the host is not a secret: %q", out)
 	}
 }
 

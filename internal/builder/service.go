@@ -502,7 +502,7 @@ func (s *Service) finish(ctx context.Context, r *running, b model.FirmwareBuild,
 // artifact is deleted again and the build fails.
 func (s *Service) collect(ctx context.Context, r *running, b model.FirmwareBuild, img *builderapi.Image) model.FirmwareBuild {
 	fail := func(why string) model.FirmwareBuild {
-		b.State, b.Error = model.BuildFailed, r.red.redact(why)
+		b.State, b.Error = model.BuildFailed, r.red.errText(why)
 		return b
 	}
 	if img == nil {

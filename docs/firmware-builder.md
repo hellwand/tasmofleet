@@ -175,15 +175,15 @@ redirect and no proxy from its environment when it talks to the builder, and it 
 (`FIRMWARE_BASE_URL`) for builds: the image goes there.
 
 A build sends the profile's tag, env and files, then asks the builder every 2 seconds for the state and the new part of
-the log. TasmoFleet keeps the last 256 KiB of the log, with these replaced by `[hidden]`: the values of `#define`,
-`-D`, ini and `NAME=value` names that contain PASS, PWD, KEY, SECRET, TOKEN, PSK, AUTH or CRED, or the part PW (any
-length); the same values from the profile files anywhere else in the log (four characters or more: a shorter one is
-hidden only next to its name, hiding `1` or `on` everywhere would make the log unreadable); the builder token; and the
-login in an address (`mqtt://user:password@host`). A line longer than 64 KiB is replaced by `[line hidden: too long]`.
-This is best effort: a value that is split, encoded or built at compile time can still show. When the build
-ends, TasmoFleet tells the builder to delete it (log and image), whatever the result. One build runs at a time, and the
-newest 10 builds of each profile are kept (with their logs; the images stay until you delete them on the firmware
-page).
+the log. TasmoFleet keeps the last 256 KiB of the log, with these replaced by `[hidden]`: the values of `#define`, `-D`,
+ini and `NAME=value` names that contain PASS, PWD, KEY, SECRET, TOKEN, PSK, AUTH or CRED, or the part PW (any length);
+the same values, and the login of an address, from the profile files anywhere else in the log (four characters or more:
+a shorter one is hidden only next to its name, hiding `1` or `on` everywhere would make the log unreadable); the builder
+token; and the login in an address (`mqtt://user:password@host`). A line longer than 64 KiB is replaced by `[line
+hidden: too long]`. This is best effort: a value that is split, encoded or built at compile time can still show. When
+the build ends, TasmoFleet tells the builder to delete it (log and image), whatever the result. One build runs at a
+time, and the newest 10 builds of each profile are kept (with their logs; the images stay until you delete them on the
+firmware page).
 
 A finished image goes through the same checks as an uploaded one (see
 [custom firmware](security/custom-firmware.md)): the version is the tag without its `v` (`v15.0.1` becomes

@@ -21,8 +21,10 @@ const minSecretLen = 4
 const secretName = `(?:[A-Za-z0-9_]*(?i:PASS|PWD|KEY|SECRET|TOKEN|PSK|AUTH|CRED)[A-Za-z0-9_]*|(?:[A-Za-z0-9_]*_)?(?i:PW)(?:_[A-Za-z0-9_]*)?)` //nolint:gosec // G101: a pattern of names, no credential
 
 // valueToken is the value after the name: a quoted string (with escaped quotes as PlatformIO prints them, with
-// double or single quotes) or a run of characters up to the next blank.
-const valueToken = `(\\"(?:[^\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+)` //nolint:gosec // G101: a pattern of quoted values, no credential
+// double or single quotes), a quote left open up to the end of its line (a typo the compiler then prints), or a run
+// of characters up to the next blank. A value never runs past its line end: it would take the next lines, and a
+// later value with them, as its value (#895).
+const valueToken = `(\\"(?:[^\\\n]|\\[^"\n])*\\"|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|(?:\\"|["'])[^\n]*|[^\s"']+)` //nolint:gosec // G101: a pattern of quoted values, no credential
 
 // Blanks inside a match are spaces and tabs only: a name without a value at the end of one line must never
 // take the start of the next line as its value. keyRe is NAME=value: a -D flag (-DSTA_PASS1=x, where the name
@@ -34,7 +36,7 @@ var (
 	userinfoRe = regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.-]*://)[^\s/]*@`)
 )
 
-// unquote strips the quotes around a value, also nested ones such as '"x"' or \"x\".
+// unquote strips the quotes around a value, also nested ones such as '"x"' or \"x\", and a quote left open.
 func unquote(v string) string {
 	for {
 		switch {
@@ -42,6 +44,10 @@ func unquote(v string) string {
 			v = v[2 : len(v)-2]
 		case len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\''):
 			v = v[1 : len(v)-1]
+		case strings.HasPrefix(v, `\"`):
+			v = strings.TrimRight(v[2:], " \t\r") // a quote left open: the value runs to the end of the line
+		case len(v) >= 1 && (v[0] == '"' || v[0] == '\''):
+			v = strings.TrimRight(v[1:], " \t\r")
 		default:
 			return v
 		}
@@ -69,6 +75,15 @@ func newRedactor(files map[string][]byte, extra ...string) *redactor {
 				add(unquote(m[2]))
 			}
 		}
+		// The login of an address in the profile (OTA_URL "http://user:password@host/..."), so output that shows it
+		// without its scheme in front hides it too: the whole login and its password part.
+		for _, m := range userinfoRe.FindAllStringSubmatch(string(content), -1) {
+			login := strings.TrimSuffix(strings.TrimPrefix(m[0], m[1]), "@")
+			add(login)
+			if _, pass, ok := strings.Cut(login, ":"); ok {
+				add(pass)
+			}
+		}
 	}
 	for _, v := range extra {
 		add(v)
@@ -87,12 +102,29 @@ func (r *redactor) redact(s string) string {
 		return sub[1] + hidden
 	}
 	s = defineRe.ReplaceAllStringFunc(s, func(m string) string { return hide(m, defineRe) })
-	s = keyRe.ReplaceAllStringFunc(s, func(m string) string { return hide(m, keyRe) })
-	s = userinfoRe.ReplaceAllString(s, "${1}"+hidden+"@")
+	s = onLinesWith(s, "=", func(ln string) string {
+		return keyRe.ReplaceAllStringFunc(ln, func(m string) string { return hide(m, keyRe) })
+	})
+	s = onLinesWith(s, "://", func(ln string) string { return userinfoRe.ReplaceAllString(ln, "${1}"+hidden+"@") })
 	for _, v := range r.literals {
 		s = strings.ReplaceAll(s, v, hidden)
 	}
 	return s
+}
+
+// onLinesWith applies f only to the lines of s that contain marker. keyRe and userinfoRe start without a literal,
+// so Go's regexp cannot skip ahead to a candidate and is slow over a whole log; most lines lack the marker.
+func onLinesWith(s, marker string, f func(string) string) string {
+	if !strings.Contains(s, marker) {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	for i, ln := range lines {
+		if strings.Contains(ln, marker) {
+			lines[i] = f(ln)
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 // errText is a text of the builder as the page or the log shows it: without control characters, redacted, and
@@ -122,36 +154,38 @@ type lineRedactor struct {
 	skip    bool // the current line went past maxPartialLine: drop up to its end; ends at the next '\n' or flush
 }
 
-// write takes the next chunk and returns the redacted whole lines in it.
+// write takes the next chunk and returns the redacted whole lines in it. Runs of lines that fit are redacted in one
+// call (a log has tens of thousands of short lines).
 func (l *lineRedactor) write(chunk []byte) string {
 	s := l.partial + string(chunk)
 	l.partial = ""
 	var out strings.Builder
 	for {
-		i := strings.IndexByte(s, '\n')
-		if i < 0 {
-			break
+		if l.skip {
+			i := strings.IndexByte(s, '\n')
+			if i < 0 {
+				return out.String()
+			}
+			s, l.skip = s[i+1:], false
 		}
-		line := s[:i+1]
-		s = s[i+1:]
-		switch {
-		case l.skip:
-			l.skip = false
-		case i > maxPartialLine:
-			out.WriteString(lineTooLong)
-		default:
-			out.WriteString(l.r.redact(line))
+		n := 0 // end of the run of whole lines that fit
+		for {
+			i := strings.IndexByte(s[n:], '\n')
+			if i < 0 || i > maxPartialLine {
+				break
+			}
+			n += i + 1
 		}
-	}
-	switch {
-	case l.skip:
-	case len(s) > maxPartialLine:
+		out.WriteString(l.r.redact(s[:n]))
+		s = s[n:]
+		if len(s) <= maxPartialLine && strings.IndexByte(s, '\n') < 0 {
+			l.partial = s
+			return out.String()
+		}
+		// s starts with a line longer than maxPartialLine, ended or not: hide it whole.
 		out.WriteString(lineTooLong)
 		l.skip = true
-	default:
-		l.partial = s
 	}
-	return out.String()
 }
 
 // flush returns the redacted rest at the end of the build.

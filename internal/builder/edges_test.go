@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hellwand/tasmofleet/internal/builderapi"
 	"github.com/hellwand/tasmofleet/internal/model"
@@ -148,6 +149,17 @@ func TestBuilderTextsAreRedactedBeforeTheyAreCut(t *testing.T) {
 	}
 	if out := logged.String(); strings.Contains(out, "wifi-secret-1") || !strings.Contains(out, "did not remove") {
 		t.Fatalf("the log of a refused removal: %s", out)
+	}
+
+	// The image request of a finished build: its error answer (up to 4 KiB) is cut like every other builder text.
+	h, _ = edgeHarness(t, map[string]http.HandlerFunc{
+		"GET /v1/builds/{id}":       jsonAnswer(200, builderapi.Build{State: builderapi.StateSucceeded, Image: &builderapi.Image{Name: "tasmota.bin", Size: 5, SHA256: "00"}}),
+		"GET /v1/builds/{id}/image": jsonAnswer(500, builderapi.ErrorBody{Error: strings.Repeat("a", 140) + " wifi-secret-1 " + strings.Repeat("a", 3000)}),
+	})
+	got = h.build()
+	if got.State != model.BuildFailed || strings.Contains(got.Error, "wifi-sec") || !strings.HasPrefix(got.Error, "fetching the image failed: ") ||
+		utf8.RuneCountInString(got.Error) > maxErrText+len("...") {
+		t.Fatalf("failed image request: %d runes, %.120q", utf8.RuneCountInString(got.Error), got.Error)
 	}
 }
 
