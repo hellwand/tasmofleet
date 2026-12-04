@@ -68,4 +68,35 @@
       dlg.showModal();
     }
   });
+
+  // The build page of the firmware builder (#896) replaces the content of #build-live with every new line of
+  // the log, which draws the log again scrolled to the top. A log read at its end keeps following it; one read
+  // further up stays where it was; the keyboard focus on the log stays on the new one.
+  var bldSaved = null;
+  document.addEventListener("htmx:sseBeforeMessage", function (e) {
+    var live = e.target;
+    if (!live || live.id !== "build-live") {
+      return;
+    }
+    var log = live.querySelector(".bld-log");
+    bldSaved = {
+      atEnd: !log || log.scrollHeight - log.scrollTop - log.clientHeight < 8,
+      top: log ? log.scrollTop : 0,
+      focus: !!log && document.activeElement === log,
+    };
+  });
+  document.addEventListener("htmx:sseMessage", function (e) {
+    var live = e.target;
+    if (!bldSaved || !live || live.id !== "build-live") {
+      return;
+    }
+    var log = live.querySelector(".bld-log");
+    if (log) {
+      log.scrollTop = bldSaved.atEnd ? log.scrollHeight : bldSaved.top;
+      if (bldSaved.focus) {
+        log.focus({ preventScroll: true });
+      }
+    }
+    bldSaved = null;
+  });
 })();

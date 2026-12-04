@@ -278,7 +278,7 @@ const (
 )
 
 // ChipFamilies lists every known family except ChipUnknown, the ESP8266 first, then the ESP32 line. It is the one
-// list a chooser reads (the build profile form, #895), so a family added above is added here too
+// list a chooser reads (the build profile form, #895, and the policy rules' family names), so a family added above is added here too
 // (TestChipFamiliesListEveryKnownFamily).
 var ChipFamilies = []ChipFamily{ChipESP8266, ChipESP32, ChipESP32S2, ChipESP32S3, ChipESP32C2, ChipESP32C3, ChipESP32C5, ChipESP32C6,
 	ChipESP32C61, ChipESP32H2, ChipESP32P4}

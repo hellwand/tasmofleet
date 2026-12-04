@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -65,7 +66,7 @@ func (d Deps) builderOn() bool { return d.Builder != nil && d.Firmware != nil &&
 
 // The words of the builder pages, written once.
 const (
-	msgBuilderOff    = "The firmware builder is switched off because no builder address is set. TasmoFleet sends your build files to the builder container and keeps the image it returns, so it needs the builder's address and token."
+	msgBuilderOff    = "The firmware builder is switched off because its address or token is not set, or the address cannot be used. TasmoFleet sends your build files to the builder container and keeps the image it returns, so it needs the builder's address and token."
 	msgBuilderNoFW   = "The firmware builder is switched off because no firmware base URL is set. A finished image is kept in the firmware cache, and devices fetch it from there."
 	msgBuilderFiles  = "Choose at least one build file."
 	msgBuilderBusy   = "A build is already running. Wait until it ends or cancel it, then start this one."
@@ -73,12 +74,42 @@ const (
 	msgBuilderNoRoom = "The firmware cache is off, so a finished image has nowhere to go."
 	msgBuilderSize   = "The upload is too large."
 	msgBuilderRead   = "The upload could not be read."
+
+	msgBuilderNotMultipart = "The upload must be multipart/form-data."
+	msgBuilderManyParts    = "Too many form parts."
+	msgBuilderBadField     = "Unexpected file field."
+	msgBuilderBadText      = "A form field is unreadable or too long."
+	msgBuilderNameTaken    = "A profile with that name exists. Choose another name."
+	msgBuilderNoProfile    = "That profile no longer exists."
+	msgBuilderNotStored    = "The profile could not be stored."
+	msgBuilderSaved        = "Saved."
+	msgBuilderPickProfile  = "Choose the profile to change."
+	msgBuilderDeleteBusy   = "A build of this profile is running. Cancel it first, then delete the profile."
 )
+
+// The sentences with values inside, each written once as a whole (docs/dev/ground-rules.md, "Text shown to people").
+func msgBldStored(f model.BuildFile) string {
+	return fmt.Sprintf("Stored: %s. Choose a file to replace it.", bldFileLine(f))
+}
+
+func msgBldProfileSub(p model.BuildProfile) string {
+	return fmt.Sprintf("Chip family %s, environment %s, Tasmota %s.", p.Family, p.Env, p.TasmotaTag)
+}
+
+func msgBldBuildSub(b model.FirmwareBuild) string {
+	return fmt.Sprintf("Tasmota %s, environment %s.", b.TasmotaTag, b.Env)
+}
+
+func msgBldImageReady(label string) string {
+	return fmt.Sprintf("The image is ready as %s in your custom firmware.", label)
+}
+
+func msgBldDeleteTitle(name string) string { return fmt.Sprintf("Delete the profile %s?", name) }
 
 // builderOffPage is the answer of every builder page while the builder is off: the explanation of a switched-off
 // feature, naming the setting an admin has to set (operators never get here: the guard refuses them first).
 func (h *handler) builderOffPage(w http.ResponseWriter, r *http.Request) {
-	adm := offAdmin{Body: msgBuilderOff, Setting: "BUILDER_URL", Href: builderSettingsPath, Label: "Open the builder settings"}
+	adm := offAdmin{Body: msgBuilderOff, Setting: "BUILDER_URL, BUILDER_TOKEN", Href: builderSettingsPath, Label: "Open the builder settings"}
 	if h.d.Firmware == nil {
 		adm = offAdmin{Body: msgBuilderNoFW, Setting: "FIRMWARE_BASE_URL", Href: firmwareSettingsPath, Label: "Open the firmware settings"}
 	}
@@ -237,7 +268,7 @@ const maxBuilderParts = 16
 func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (builderUpload, bool) {
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
-		h.builderReply(w, r, http.StatusUnsupportedMediaType, ui.ToneDanger, "The upload must be multipart/form-data.")
+		h.builderReply(w, r, http.StatusUnsupportedMediaType, ui.ToneDanger, msgBuilderNotMultipart)
 		return builderUpload{}, false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, BuilderUploadLimit)
@@ -253,7 +284,7 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (bui
 	}
 	for parts := 0; ; parts++ {
 		if parts > maxBuilderParts {
-			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, "Too many form parts.")
+			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderManyParts)
 			return up, false
 		}
 		part, err := mr.NextPart()
@@ -281,12 +312,12 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (bui
 			continue
 		}
 		if part.FileName() != "" {
-			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, "Unexpected file field.")
+			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderBadField)
 			return up, false
 		}
 		b, err := io.ReadAll(io.LimitReader(part, maxFieldBytes+1))
 		if err != nil || len(b) > maxFieldBytes {
-			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, "A form field is unreadable or too long.")
+			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderBadText)
 			return up, false
 		}
 		switch name {
@@ -326,12 +357,12 @@ func (h *handler) builderInvalid(w http.ResponseWriter, r *http.Request, err err
 	case errors.Is(err, builder.ErrInvalid):
 		h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, builderErrText(err))
 	case errors.Is(err, store.ErrConflict):
-		h.builderReply(w, r, http.StatusConflict, ui.ToneDanger, "A profile with that name exists. Choose another name.")
+		h.builderReply(w, r, http.StatusConflict, ui.ToneDanger, msgBuilderNameTaken)
 	case errors.Is(err, store.ErrNotFound):
-		h.builderReply(w, r, http.StatusNotFound, ui.ToneDanger, "That profile no longer exists.")
+		h.builderReply(w, r, http.StatusNotFound, ui.ToneDanger, msgBuilderNoProfile)
 	default:
 		h.log.ErrorContext(r.Context(), "firmware builder: profile not stored", "err", err)
-		h.builderReply(w, r, http.StatusInternalServerError, ui.ToneDanger, "The profile could not be stored.")
+		h.builderReply(w, r, http.StatusInternalServerError, ui.ToneDanger, msgBuilderNotStored)
 	}
 }
 
@@ -351,7 +382,7 @@ func builderErrText(err error) string {
 // builderDone ends a successful upload: a full page load of the list or the profile shows the result.
 func (h *handler) builderDone(w http.ResponseWriter, r *http.Request, to, flash string) {
 	w.Header().Set("HX-Redirect", httpx.BasePath(r.Context())+to+"?ok="+flash)
-	h.builderReply(w, r, http.StatusOK, ui.ToneOK, "Saved.")
+	h.builderReply(w, r, http.StatusOK, ui.ToneOK, msgBuilderSaved)
 }
 
 func fileNames(files map[string][]byte) []string {
@@ -402,7 +433,7 @@ func (h *handler) builderUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := strconv.ParseInt(up.Profile, 10, 64)
 	if err != nil {
-		h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, "Choose the profile to change.")
+		h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderPickProfile)
 		return
 	}
 	cur, err := h.d.Builder.Profile(r.Context(), model.BuildProfileID(id))
@@ -565,7 +596,7 @@ func buildTarget(id model.BuildID) string { return "build:" + strconv.FormatInt(
 // builderDeleteWords confirm deleting a profile: the page of its Delete link.
 func builderDeleteWords(name string) confirmWords {
 	return confirmWords{
-		Title: "Delete the profile " + name + "?",
+		Title: msgBldDeleteTitle(name),
 		Text:  "The profile and its stored files are removed for good, and TasmoFleet cannot show them again, so keep your own copy. Builds already made keep their log and their image.",
 		Verb:  "Delete profile",
 	}
@@ -598,7 +629,7 @@ func (h *handler) builderDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err := h.d.Builder.DeleteProfile(r.Context(), d.P.ID); {
 	case errors.Is(err, builder.ErrBusy):
-		d.Error = "A build of this profile is running. Cancel it first, then delete the profile."
+		d.Error = msgBuilderDeleteBusy
 		h.showBuilderProfile(w, r, http.StatusConflict, d)
 		return
 	case err != nil && !errors.Is(err, store.ErrNotFound):
@@ -613,20 +644,23 @@ func (h *handler) builderDelete(w http.ResponseWriter, r *http.Request) {
 
 // bldBuild is the data of a build's page and of the fragment its stream sends.
 type bldBuild struct {
-	Base, CSRF string
-	B          model.FirmwareBuild
-	By         string
-	ProfileURL string // "" once the profile is deleted
-	UpdateURL  string // the update page with the image chosen; "" without an image
-	ImageLabel string
-	Error      string
+	Base, CSRF  string
+	B           model.FirmwareBuild
+	By          string
+	ProfileURL  string // "" once the profile is deleted
+	UpdateURL   string // the update page with the image chosen (the firmware page while updates are off); "" without an image
+	UpdateLabel string // what the button to UpdateURL says
+	ImageLabel  string
+	Error       string
 }
 
 // Running reports that the build has not ended: the page holds the stream.
 func (b bldBuild) Running() bool { return b.B.State.Active() }
 
-// cardAttrs are the stream attributes of the build card: while the build is active it opens the event stream and
-// swaps itself with the next state; the last state has none, so the browser closes the connection.
+// cardAttrs are the stream attributes of the build card: while the build is active it holds the connection and
+// swaps itself once, with the last state ("build-done", which has none, so the browser closes the connection). It
+// must not be the element that changes on every message: htmx closes an EventSource when its element is replaced,
+// and the new element would open another one (see liveAttrs).
 func (b bldBuild) cardAttrs() templ.Attributes {
 	if !b.Running() {
 		return nil
@@ -634,9 +668,19 @@ func (b bldBuild) cardAttrs() templ.Attributes {
 	return templ.Attributes{
 		"hx-ext":      "sse",
 		"sse-connect": b.Base + BuilderPath + "/builds/" + strconv.FormatInt(int64(b.B.ID), 10) + "/stream",
-		"sse-swap":    "build",
+		"sse-swap":    "build-done",
 		"hx-swap":     "outerHTML",
 	}
+}
+
+// liveAttrs are the attributes of the part of the card that changes while the build runs (state, reason, facts and
+// log): the stream replaces its content with every change ("build"). It holds no connection and sits inside the card
+// that does, and the Cancel button lies outside it, so a click is not lost to a re-render.
+func (b bldBuild) liveAttrs() templ.Attributes {
+	if !b.Running() {
+		return nil
+	}
+	return templ.Attributes{"sse-swap": "build", "hx-swap": "innerHTML"}
 }
 
 func (h *handler) buildData(r *http.Request, b model.FirmwareBuild) bldBuild {
@@ -650,9 +694,9 @@ func (h *handler) buildData(r *http.Request, b model.FirmwareBuild) bldBuild {
 				for _, img := range imgs {
 					if img.Artifact.ID == b.ArtifactID && img.Artifact.Source == firmware.CustomSource {
 						d.ImageLabel = img.Label
-						d.UpdateURL = "/firmware"
+						d.UpdateURL, d.UpdateLabel = "/firmware", "Open the firmware page"
 						if h.d.updatesOn() {
-							d.UpdateURL = "/updates/new?release=" + customReleasePrefix + img.Artifact.Custom
+							d.UpdateURL, d.UpdateLabel = "/updates/new?release="+customReleasePrefix+img.Artifact.Custom, "Update devices with it"
 						}
 					}
 				}
@@ -692,9 +736,18 @@ func (h *handler) builderBuildPage(w http.ResponseWriter, r *http.Request) {
 	h.show(w, r, http.StatusOK, "builder_build", v, builderBuildContent(h.buildData(r, b)))
 }
 
-// builderBuildStream pushes the build as an HTML fragment whenever its state or log changes. The service saves the
-// log as it grows, so the stored build is polled once a second. The last fragment has no stream attributes, so the
-// browser drops the connection instead of reconnecting. It ends when the build ends, the client leaves, the session
+// buildKey changes whenever what the page shows of the build changes. The log enters by its content, not its length:
+// the service keeps only the tail of a long log, which can change while its length stays the same.
+func buildKey(b model.FirmwareBuild) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(b.Log))
+	return fmt.Sprint(b.State, h.Sum64(), b.Error, b.ArtifactID)
+}
+
+// builderBuildStream pushes the build as an HTML fragment whenever its state or log changes: "build" (the part that
+// changes) while it runs, then once "build-done" (the whole card, without stream attributes, so the browser drops the
+// connection instead of reconnecting). The service saves the log as it grows, so the stored build is polled once a
+// second. It ends when the build ends, the client leaves, the session
 // or the admin role is gone (the re-check of every admin stream), or the server stops.
 func (h *handler) builderBuildStream(w http.ResponseWriter, r *http.Request) {
 	b, ok := h.builderBuild(w, r)
@@ -722,14 +775,18 @@ func (h *handler) builderBuildStream(w http.ResponseWriter, r *http.Request) {
 	lastCheck := h.d.Clock.Now()
 	lastKey := ""
 	for {
-		if key := fmt.Sprint(b.State, len(b.Log), b.Error, b.ArtifactID); key != lastKey {
+		if key := buildKey(b); key != lastKey {
 			lastKey = key
+			event, view := "build", builderBuildLive(h.buildData(r, b))
+			if !b.State.Active() {
+				event, view = "build-done", builderBuildCard(h.buildData(r, b))
+			}
 			var frag bytes.Buffer
-			if err := builderBuildCard(h.buildData(r, b)).Render(r.Context(), &frag); err != nil {
+			if err := view.Render(r.Context(), &frag); err != nil {
 				return
 			}
 			var buf bytes.Buffer
-			writeSSE(&buf, "build", frag.String())
+			writeSSE(&buf, event, frag.String())
 			if _, err := buf.WriteTo(w); err != nil || rc.Flush() != nil {
 				return
 			}

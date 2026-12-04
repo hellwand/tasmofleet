@@ -1,5 +1,6 @@
 import { test, expect } from "../support/fixtures";
 import { App, Devenv, freePort, startApp, startDevenv } from "../support/stack";
+import { checkTablePage, tablePageCases } from "../support/table-pages";
 
 // #895, #896: an admin adds a build profile from existing Tasmota build files, builds it on the builder and finds the
 // image on the update page. The builder is devenv's fake one (the real builder API with a fake git and PlatformIO),
@@ -96,3 +97,12 @@ test("add a profile, build it, find the image on the update page", { tag: "@core
   await expect(page.locator("table.audittable").getByText("Start firmware build").first()).toBeVisible();
   await expect(page.locator("table.audittable").getByText("Add build profile").first()).toBeVisible();
 });
+
+// #821: the builder's tables get the table guards too (support/table-pages.ts, stack "builder"); this stack is the
+// one with devenv's fake builder.
+for (const { page: tp, width } of tablePageCases({ lamp: () => "" }, "builder")) {
+  test(`table page ${tp.name}: table guards at ${width}px`, async ({ page }) => {
+    test.setTimeout(240_000);
+    await checkTablePage(page, app.url, tp, width);
+  });
+}

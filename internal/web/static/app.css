@@ -17015,6 +17015,9 @@ dialog.udlg.udlg-wide {
   max-height: 32rem;
   margin-bottom: var(--sp-12);
 }
+.bld-live {
+  display: contents;
+}
 .bld-nolog {
   color: var(--color-text-3);
 }

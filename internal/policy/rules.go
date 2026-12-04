@@ -30,11 +30,6 @@ var (
 // is derived from the position, so the same list always gets the same ids.
 func LegacyID(i int) string { return "r" + strconv.Itoa(i+1) }
 
-var knownFamilies = []model.ChipFamily{
-	model.ChipESP8266, model.ChipESP32, model.ChipESP32S2, model.ChipESP32S3, model.ChipESP32C2,
-	model.ChipESP32C3, model.ChipESP32C5, model.ChipESP32C6, model.ChipESP32C61, model.ChipESP32H2, model.ChipESP32P4,
-}
-
 // AllESP32 in a rule's "families" stands for every ESP32 chip family, so a
 // new variant cannot silently fall outside an "ESP32 exception".
 const AllESP32 = "esp32*"
@@ -44,7 +39,7 @@ const AllESP32 = "esp32*"
 // so it cannot drift from what ParseRules accepts.
 func FamilyNames() []string {
 	out := []string{AllESP32}
-	for _, f := range knownFamilies {
+	for _, f := range model.ChipFamilies {
 		out = append(out, string(f))
 	}
 	return out
@@ -52,7 +47,7 @@ func FamilyNames() []string {
 
 func esp32Families() []model.ChipFamily {
 	var out []model.ChipFamily
-	for _, f := range knownFamilies {
+	for _, f := range model.ChipFamilies {
 		if f.IsESP32() {
 			out = append(out, f)
 		}
@@ -149,7 +144,7 @@ func ParseRules(data []byte, allowed func(command string) bool) ([]Rule, error) 
 				continue
 			}
 			cf := model.ChipFamily(f)
-			if !hasFamily(knownFamilies, cf) {
+			if !hasFamily(model.ChipFamilies, cf) {
 				return nil, fmt.Errorf("policy rules: rule at index %d: unknown family %q", i, f)
 			}
 			r.Families = append(r.Families, cf)

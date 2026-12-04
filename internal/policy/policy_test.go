@@ -258,10 +258,10 @@ func TestParseRulesESP32Wildcard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs[0].Families) != len(knownFamilies)-1 {
+	if len(rs[0].Families) != len(model.ChipFamilies)-1 {
 		t.Fatalf("families %v", rs[0].Families)
 	}
-	for _, f := range knownFamilies {
+	for _, f := range model.ChipFamilies {
 		if f.IsESP32() != hasFamily(rs[0].Families, f) {
 			t.Errorf("%s: wildcard coverage wrong", f)
 		}

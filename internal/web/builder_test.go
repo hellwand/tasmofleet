@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -370,7 +372,7 @@ func TestBuilderReplaceKeepsTheProfileMetadata(t *testing.T) {
 func TestBuilderOffShowsExplainAndSwitchesOnLive(t *testing.T) {
 	b := builderEnv(t, false, func(d *Deps) { d.SysConfig = aclBrokerService(t) })
 	r, body := b.do(t, "GET", BuilderPath, "admin", nil)
-	if r.StatusCode != http.StatusNotFound || !strings.Contains(body, "BUILDER_URL") || !strings.Contains(body, "#card-builder") {
+	if r.StatusCode != http.StatusNotFound || !strings.Contains(body, "BUILDER_URL") || !strings.Contains(body, "BUILDER_TOKEN") || !strings.Contains(body, "#card-builder") {
 		t.Errorf("builder off: %d, want the explain page with BUILDER_URL and its card:\n%.1500s", r.StatusCode, body)
 	}
 	if strings.Contains(body, `href="/tf/firmware/builder"`) {
@@ -504,7 +506,7 @@ func TestBuilderBuildPageStates(t *testing.T) {
 		return BuilderPath + "/builds/" + strconv.Itoa(int(id))
 	}
 	_, running := b.do(t, "GET", mk(model.FirmwareBuild{State: model.BuildRunning, Log: "Compiling\n"}), "admin", nil)
-	for _, want := range []string{`sse-connect="/tf` + BuilderPath + `/builds/`, `sse-swap="build"`, "Cancel build", "Building", "Compiling"} {
+	for _, want := range []string{`sse-connect="/tf` + BuilderPath + `/builds/`, `sse-swap="build"`, `sse-swap="build-done"`, "Cancel build", "Building", "Compiling"} {
 		if !strings.Contains(running, want) {
 			t.Errorf("running page lacks %q", want)
 		}
@@ -559,10 +561,164 @@ func TestBuilderStreamEndsWithTheBuild(t *testing.T) {
 	}()
 	select {
 	case out := <-done:
-		if !strings.Contains(out, "event: build") || !strings.Contains(out, "done") || strings.Contains(out, "sse-connect") {
+		if !strings.Contains(out, "event: build-done") || !strings.Contains(out, "done") || strings.Contains(out, "sse-connect") {
 			t.Errorf("stream of a finished build:\n%.1200s", out)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the stream of a finished build stayed open")
+	}
+}
+
+// Why (#896): with the update wizard off (no OTA engine) the link of a finished build leads to the firmware page, and
+// the button must say so; "Update devices with it" would promise a page that cannot update devices.
+func TestBuilderFinishedBuildLabelsTheButtonForWhereItLeads(t *testing.T) {
+	b := builderEnv(t, true, func(d *Deps) { d.OTA = nil })
+	p := b.addProfile(t, "noupdates")
+	ct, body := uploadForm(t, [][2]string{{"label", "noupdates #1"}, {"version", "15.0.1"}, {"variant", ""}}, "tasmota32.bin", headerOf(t, "tasmota32.bin"))
+	if r, out := b.uploadFirmware(t, "admin", ct, body); r.StatusCode != http.StatusOK {
+		t.Fatalf("image: %d %s", r.StatusCode, out)
+	}
+	imgs, err := b.cache.(firmware.Custom).CustomImages(context.Background())
+	if err != nil || len(imgs) != 1 {
+		t.Fatalf("images %v %v", imgs, err)
+	}
+	id, err := b.st.CreateFirmwareBuild(context.Background(), model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, TasmotaTag: "v15.0.1", Env: "tasmota32",
+		State: model.BuildSucceeded, ArtifactID: imgs[0].Artifact.ID, StartedBy: "admin", StartedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out := b.do(t, "GET", BuilderPath+"/builds/"+strconv.Itoa(int(id)), "admin", nil)
+	if !strings.Contains(out, "Open the firmware page") || strings.Contains(out, "Update devices with it") {
+		t.Errorf("the button does not say where it leads:\n%.2500s", out)
+	}
+}
+
+// Why (#896): the element the stream replaces on every message must not be the element that holds the connection.
+// htmx closes an EventSource when its element is swapped out and the new element, still carrying sse-connect, opens
+// another one: the page then reconnects on every message (measured: 234 connections in 5 s), each one reading the
+// whole build with its log, and the Cancel button is torn down several times a second. The connection sits on a
+// wrapper that is replaced only when the build ends ("build-done"); the changing part ("build") has none, and the
+// Cancel form lies outside it.
+func TestBuilderLivePartHoldsNoConnection(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "live")
+	id, err := b.st.CreateFirmwareBuild(context.Background(), model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, TasmotaTag: "v15.0.1", Env: "tasmota32",
+		State: model.BuildRunning, Log: "Compiling\n", StartedBy: "admin", StartedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, page := b.do(t, "GET", BuilderPath+"/builds/"+strconv.Itoa(int(id)), "admin", nil)
+	tags := regexp.MustCompile(`<[a-z]+ [^>]*sse-[a-z]+="[^"]*"[^>]*>`).FindAllString(page, -1)
+	var connect, swapBuild, swapDone int
+	for _, tag := range tags {
+		hasConnect, hasBuild, hasDone := strings.Contains(tag, "sse-connect="), strings.Contains(tag, `sse-swap="build"`), strings.Contains(tag, `sse-swap="build-done"`)
+		if hasConnect && hasBuild {
+			t.Errorf("the element swapped by \"build\" holds the connection, so every message reconnects:\n%s", tag)
+		}
+		if hasConnect {
+			connect++
+			if !hasDone {
+				t.Errorf("the element that holds the connection does not end with \"build-done\":\n%s", tag)
+			}
+		}
+		if hasBuild {
+			swapBuild++
+		}
+		if hasDone {
+			swapDone++
+		}
+	}
+	if connect != 1 || swapBuild != 1 || swapDone != 1 {
+		t.Errorf("the running page needs one connection, one \"build\" part and one \"build-done\" wrapper, got %d, %d, %d:\n%v", connect, swapBuild, swapDone, tags)
+	}
+	// The Cancel button sits outside the part that is replaced.
+	live := page[strings.Index(page, `sse-swap="build"`):]
+	live = live[:strings.Index(live, `class="btn-row"`)]
+	if strings.Contains(live, "Cancel build") {
+		t.Errorf("the Cancel button is inside the part that is replaced on every message")
+	}
+}
+
+// readEvent reads the next server-sent event (its name and data) from the stream.
+func readEvent(t *testing.T, rd *bufio.Reader) (name, data string) {
+	t.Helper()
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatalf("stream ended: %v", err)
+		}
+		switch line = strings.TrimRight(line, "\n"); {
+		case strings.HasPrefix(line, "event: "):
+			name = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			data += strings.TrimPrefix(line, "data: ")
+		case line == "" && name != "":
+			return name, data
+		}
+	}
+}
+
+// Why (#896): while the build runs the stream sends "build" (the part that changes, without a connection) every time
+// the log or the state changes, and "build-done" once, with the whole card, when it ends. The change is read from the
+// content of the log, not its length: a log held at its cap (the service keeps the last 256 KiB) can change without
+// growing, and that update must not wait for the next change.
+func TestBuilderStreamSendsEachChangeOfARunningBuild(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "running")
+	run := model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, TasmotaTag: "v15.0.1", Env: "tasmota32",
+		State: model.BuildRunning, Log: "aaaa\n", StartedBy: "admin", StartedAt: time.Now()}
+	id, err := b.st.CreateFirmwareBuild(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.ID = id
+	req, err := http.NewRequestWithContext(t.Context(), "GET", b.srv.URL+"/tf"+BuilderPath+"/builds/"+strconv.Itoa(int(id))+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Test-Role", "admin")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	rd := bufio.NewReader(resp.Body)
+
+	name, data := readEvent(t, rd)
+	if name != "build" || !strings.Contains(data, "aaaa") || strings.Contains(data, "sse-connect") {
+		t.Fatalf("first event %q:\n%.800s", name, data)
+	}
+	run.Log = "bbbb\n" // the same length
+	if err := b.st.UpdateFirmwareBuild(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	if name, data = readEvent(t, rd); name != "build" || !strings.Contains(data, "bbbb") {
+		t.Fatalf("a log of the same length was not sent; event %q:\n%.800s", name, data)
+	}
+	run.State = model.BuildFailed
+	run.Error = "the build failed"
+	if err := b.st.UpdateFirmwareBuild(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	if name, data = readEvent(t, rd); name != "build-done" || !strings.Contains(data, "the build failed") || strings.Contains(data, "sse-connect") {
+		t.Fatalf("last event %q:\n%.800s", name, data)
+	}
+	if _, err := rd.ReadByte(); err == nil {
+		t.Errorf("the stream stayed open after the build ended")
+	}
+}
+
+// Why (#895): the form lists the files of builderapi's allow-list, the one place that says which files a build may
+// carry. A file added there without its line of help would show as a bare input, and a file left out of the form
+// could never be uploaded; the form and its help follow the list.
+func TestBuilderFormOffersEveryAllowedFile(t *testing.T) {
+	inputs := bldFileInputs(nil)
+	if len(inputs) != len(builderapi.AllowedFiles) {
+		t.Fatalf("%d inputs for %d allowed files", len(inputs), len(builderapi.AllowedFiles))
+	}
+	for i, in := range inputs {
+		if in.Name != builderapi.AllowedFiles[i] || in.Help == "" {
+			t.Errorf("input %d: %q with help %q, want %q with a help line", i, in.Name, in.Help, builderapi.AllowedFiles[i])
+		}
 	}
 }

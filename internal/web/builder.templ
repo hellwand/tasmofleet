@@ -126,7 +126,7 @@ templ bldFormBody(f bldForm) {
 				<span class="ufield-help">
 					{ in.Help }
 					if in.Stored != nil {
-						{ " " }Stored: { bldFileLine(*in.Stored) }. Choose a file to replace it.
+						{ " " }{ msgBldStored(*in.Stored) }
 					}
 				</span>
 			</label>
@@ -152,7 +152,7 @@ templ bldResult(tone ui.Tone, text string) {
 
 templ builderProfileContent(d bldProfile) {
 	<div class="page-builder">
-		@ui.PageHeader(d.P.Name, "Chip family "+string(d.P.Family)+", environment "+d.P.Env+", Tasmota "+d.P.TasmotaTag+".")
+		@ui.PageHeader(d.P.Name, msgBldProfileSub(d.P))
 		if d.Error != "" {
 			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.Error, Alert: true})
 		}
@@ -203,29 +203,19 @@ templ builderProfileContent(d bldProfile) {
 
 templ builderBuildContent(d bldBuild) {
 	<div class="page-builder">
-		@ui.PageHeader(d.B.ProfileName+" #"+bldID(int64(d.B.ID)), "Tasmota "+d.B.TasmotaTag+", environment "+d.B.Env+".")
+		@ui.PageHeader(d.B.ProfileName+" #"+bldID(int64(d.B.ID)), msgBldBuildSub(d.B))
 		@builderBuildCard(d)
 	</div>
 }
 
-// builderBuildCard is the build's state and log; the event stream replaces it until the build ends (the last one has
-// no stream attributes, so the browser closes the connection).
+// builderBuildCard is the build's card: the part that changes while the build runs (builderBuildLive) and the buttons
+// below it. While the build runs the card holds the event stream; the last event ("build-done") replaces it by a card
+// without stream attributes, so the browser closes the connection.
 templ builderBuildCard(d bldBuild) {
 	@ui.CardOf(ui.CardData{Tag: "div", ID: "build", Class: "bld-build", Attrs: d.cardAttrs(), Aria: "Build " + bldID(int64(d.B.ID))}) {
-		<p>@ui.Badge(bldState(d.B.State))</p>
-		if d.B.Error != "" {
-			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.B.Error, Alert: true})
-		}
-		if d.UpdateURL != "" {
-			@ui.Banner(ui.BannerData{Tone: ui.ToneOK, Text: "The image is ready as " + d.ImageLabel + " in your custom firmware.",
-				Action: &ui.Btn{Label: "Update devices with it", Href: d.Base + d.UpdateURL}})
-		}
-		@ui.KV(bldFacts(d))
-		if d.B.Log == "" {
-			<p class="bld-nolog">No output yet.</p>
-		} else {
-			<pre class="log bld-log" tabindex="0" aria-label="Build log">{ d.B.Log }</pre>
-		}
+		<div id="build-live" class="bld-live" { d.liveAttrs()... }>
+			@builderBuildLive(d)
+		</div>
 		<div class="btn-row">
 			if d.Running() {
 				<form method="post" action={ templ.SafeURL(d.Base + BuilderPath + "/builds/" + bldID(int64(d.B.ID)) + "/cancel") }>
@@ -238,5 +228,23 @@ templ builderBuildCard(d bldBuild) {
 			}
 			@ui.Button(ui.Btn{Label: "All profiles", Href: d.Base + BuilderPath})
 		</div>
+	}
+}
+
+// builderBuildLive is what the stream replaces with every change of a running build: state, reason, result and log.
+templ builderBuildLive(d bldBuild) {
+	<p>@ui.Badge(bldState(d.B.State))</p>
+	if d.B.Error != "" {
+		@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.B.Error, Alert: true})
+	}
+	if d.UpdateURL != "" {
+		@ui.Banner(ui.BannerData{Tone: ui.ToneOK, Text: msgBldImageReady(d.ImageLabel),
+			Action: &ui.Btn{Label: d.UpdateLabel, Href: d.Base + d.UpdateURL}})
+	}
+	@ui.KV(bldFacts(d))
+	if d.B.Log == "" {
+		<p class="bld-nolog">No output yet.</p>
+	} else {
+		<pre class="log bld-log" tabindex="0" aria-label="Build log">{ d.B.Log }</pre>
 	}
 }

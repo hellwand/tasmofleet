@@ -151,8 +151,11 @@ export function tableSites(): TableSite[] {
 /** A page with tables: how to reach it and which sites it shows. */
 export interface TablePage {
   name: string;
-  /** which stack shows it: the realistic fleet of tablet-guards.spec.ts, or the GPIO template shapes of policy-templates.spec.ts */
-  stack: "fleet" | "templates";
+  /**
+   * which stack shows it: the realistic fleet of tablet-guards.spec.ts, the GPIO template shapes of
+   * policy-templates.spec.ts, or the firmware builder with devenv's fake builder of firmware-builder.spec.ts
+   */
+  stack: "fleet" | "templates" | "builder";
   /** the path, a function where it depends on the seeded fleet */
   path: () => string;
   /** the sites (TableSite.id) that are visible on this page once `prepare` has run */
@@ -204,6 +207,32 @@ const adam = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 
 export interface TableContext {
   lamp: () => string; // device path of the seeded "lamp-1m"
+}
+
+
+/** builderProfile makes sure the builder stack has a profile: the list page is open, the add form is filled when it is empty. */
+async function builderProfile(page: Page): Promise<void> {
+  const link = page.locator("#profiles tbody tr a").first();
+  if (await link.isVisible()) return;
+  const form = page.locator("#add-profile form");
+  await form.locator('input[name="name"]').fill("table profile");
+  await form.locator('select[name="family"]').selectOption("esp32");
+  await form.locator('input[name="env"]').fill("tasmota32");
+  await form.locator('input[name="tasmota"]').fill("v15.0.1");
+  await form.locator('input[name="user_config_override.h"]').setInputFiles({ name: "user_config_override.h", mimeType: "text/plain", buffer: Buffer.from('#define STA_SSID1 "home"\n') });
+  await form.getByRole("button", { name: "Add profile" }).click();
+  await expect(link).toBeVisible();
+}
+
+/** builderProfileWithBuild opens the first profile's page and builds it once when it has no build yet, so its builds table has a row. */
+async function builderProfileWithBuild(page: Page): Promise<void> {
+  await builderProfile(page);
+  await page.locator("#profiles tbody tr a").first().click();
+  if ((await page.locator("#bld-history tbody tr").count()) > 0) return;
+  await page.getByRole("button", { name: "Build", exact: true }).click();
+  await expect(page.locator("#build")).toContainText("Built", { timeout: 90_000 });
+  await page.getByRole("link", { name: "Back to the profile" }).click();
+  await expect(page.locator("#bld-history tbody tr").first()).toBeVisible();
 }
 
 /**
@@ -320,6 +349,20 @@ export function tablePages(ctx: TableContext): TablePage[] {
         await card.getByRole("button", { name: /^Make \d+ devices? match/ }).click();
         await expect(page.getByRole("heading", { level: 1 })).toContainText("template to");
       },
+    },
+    {
+      name: "firmware builder: profiles",
+      stack: "builder",
+      path: () => "/firmware/builder",
+      sites: [site("builder.templ", "bldProfilesCard")],
+      prepare: builderProfile,
+    },
+    {
+      name: "firmware builder: a profile",
+      stack: "builder",
+      path: () => "/firmware/builder",
+      sites: [site("builder.templ", "builderProfileContent")],
+      prepare: builderProfileWithBuild,
     },
   ];
 }
