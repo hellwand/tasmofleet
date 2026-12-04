@@ -169,6 +169,62 @@ func vitalsOf(h model.Health) vitals {
 	return v
 }
 
+// barFilter is the part of a device list's filter that the shared filter bar (listfilter.templ) holds: the search,
+// the Chip and the Tag. It matches a stored device, so the device list and Device backups narrow by one rule.
+type barFilter struct{ Q, Family, Tag string }
+
+func barFilterOf(q url.Values) barFilter {
+	return barFilter{Q: strings.TrimSpace(q.Get("q")), Family: q.Get("family"), Tag: q.Get("tag")}
+}
+
+// On says whether the bar narrows anything.
+func (b barFilter) On() bool { return b != barFilter{} }
+
+func (b barFilter) match(d model.Device) bool {
+	if b.Q != "" {
+		needle := strings.ToLower(b.Q)
+		// every group topic too (#1005): the devices that listen on a group are found by its name
+		hay := strings.ToLower(d.Name + " " + d.Address + " " + d.MAC + " " + d.Topic + " " + strings.Join(d.GroupTopics(), " "))
+		if !strings.Contains(hay, needle) {
+			return false
+		}
+	}
+	if b.Family != "" && string(d.Identity.Family) != b.Family {
+		return false
+	}
+	return b.Tag == "" || slices.Contains(d.Tags, b.Tag)
+}
+
+// values are the bar's parameters as they stand in an address.
+func (b barFilter) values() url.Values {
+	v := url.Values{}
+	for k, s := range map[string]string{"q": b.Q, "family": b.Family, "tag": b.Tag} {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	return v
+}
+
+// facetCount tallies the options of the bar's Chip and Tag selects, one device at a time: the device list and Device
+// backups count the same way, over the same stored devices.
+type facetCount struct{ fams, tags map[string]int }
+
+func newFacetCount() *facetCount { return &facetCount{fams: map[string]int{}, tags: map[string]int{}} }
+
+func (c *facetCount) add(d model.Device) {
+	if d.Identity.Family != model.ChipUnknown {
+		c.fams[string(d.Identity.Family)]++
+	}
+	for _, t := range d.Tags {
+		c.tags[t]++
+	}
+}
+
+func (c *facetCount) options() (fams, tags []facet) {
+	return facets(c.fams, func(v string) string { return chipLabel(model.ChipFamily(v)) }), facets(c.tags, func(v string) string { return v })
+}
+
 func filterOf(q url.Values) deviceFilter {
 	chip := q.Get("chip")
 	// a chip that does not exist (an old ?chip=down link) reads as All, so All is marked and the stale key does not
@@ -176,31 +232,18 @@ func filterOf(q url.Values) deviceFilter {
 	if !slices.ContainsFunc(deviceChips, func(c chipCount) bool { return c.Key == chip }) {
 		chip = ""
 	}
-	return deviceFilter{
-		Q: strings.TrimSpace(q.Get("q")), Health: q.Get("health"), Family: q.Get("family"), Tag: q.Get("tag"), Chip: chip,
-	}
+	b := barFilterOf(q)
+	return deviceFilter{Q: b.Q, Health: q.Get("health"), Family: b.Family, Tag: b.Tag, Chip: chip}
 }
 
 func (f deviceFilter) match(r deviceRow) bool {
-	if f.Q != "" {
-		needle := strings.ToLower(f.Q)
-		// every group topic too (#1005): the devices that listen on a group are found by its name
-		hay := strings.ToLower(r.Device.Name + " " + r.Device.Address + " " + r.Device.MAC + " " + r.Device.Topic + " " +
-			strings.Join(r.Device.GroupTopics(), " "))
-		if !strings.Contains(hay, needle) {
-			return false
-		}
+	if !(barFilter{Q: f.Q, Family: f.Family, Tag: f.Tag}).match(r.Device) {
+		return false
 	}
 	if f.Health != "" && string(r.Health.State) != f.Health {
 		return false
 	}
-	if f.Family != "" && string(r.Device.Identity.Family) != f.Family {
-		return false
-	}
-	if !chipMatch(f.Chip, r) {
-		return false
-	}
-	return f.Tag == "" || slices.Contains(r.Device.Tags, f.Tag)
+	return chipMatch(f.Chip, r)
 }
 
 func (f deviceFilter) values() url.Values {
@@ -226,15 +269,10 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 	if err := h.annotateBackups(r.Context(), rows); err != nil {
 		return devicesPage{}, err
 	}
-	fams, tags := map[string]int{}, map[string]int{}
+	count := newFacetCount()
 	var shown []deviceRow
 	for _, row := range rows {
-		if row.Device.Identity.Family != model.ChipUnknown {
-			fams[string(row.Device.Identity.Family)]++
-		}
-		for _, t := range row.Device.Tags {
-			tags[t]++
-		}
+		count.add(row.Device)
 		if f.match(row) {
 			shown = append(shown, row)
 		}
@@ -262,8 +300,7 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 		p.SortBase += "?" + q
 	}
 	p.States = append(p.States, healthStates...)
-	p.Families = facets(fams, func(v string) string { return chipLabel(model.ChipFamily(v)) })
-	p.Tags = facets(tags, func(v string) string { return v })
+	p.Families, p.Tags = count.options()
 	if err := h.deviceList(r.Context(), &p); err != nil {
 		return devicesPage{}, err
 	}

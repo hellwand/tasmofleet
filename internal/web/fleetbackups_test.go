@@ -896,7 +896,7 @@ func TestBackupsPageIsLive(t *testing.T) {
 				if !strings.Contains(body, `hx-get="/tf/statusbar"`) {
 					t.Error("the status bar does not refresh itself")
 				}
-				tag := regexp.MustCompile(`<section[^>]*id="card-devices"[^>]*>`).FindString(body)
+				tag := regexp.MustCompile(`<div id="bk-rows"(?:[^>"]|"[^"]*")*>`).FindString(body)
 				if tag == "" {
 					t.Fatal("no Devices card")
 				}
@@ -1320,7 +1320,7 @@ func TestBackupsLiveSignatureIsNotPostedWithTheSchedule(t *testing.T) {
 		if form != "bk-live" {
 			t.Errorf("%s: bk-sig form = %q, want bk-live (an input inside sysform is posted with the schedule)", role, form)
 		}
-		sec := regexp.MustCompile(`<section[^>]*id="card-devices"[^>]*>`).FindString(body)
+		sec := regexp.MustCompile(`<div id="bk-rows"(?:[^>"]|"[^"]*")*>`).FindString(body)
 		if attrOf(sec, "hx-include") != "#bk-sig" {
 			t.Errorf("%s: the card does not send the signature: %s", role, sec)
 		}

@@ -1,0 +1,100 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/hellwand/tasmofleet/internal/web/ui"
+)
+
+// The filter bar of a device list (#1198): the search, the Chip and Tag selects (and, on the device list, the Sort select) in
+// the Filters fold. The device list and Device backups draw it through this one component, so what narrows a list, how it
+// is labelled and how it behaves on a phone cannot drift apart. The page keeps what is its own: the state chips, which it
+// passes as the children, and the form around the bar.
+
+// hiddenParam is a parameter the bar carries along when it submits: the page's own state (a chip, a sort).
+type hiddenParam struct{ Name, Value string }
+
+// listFilter is what the bar needs. Form is empty when the bar stands inside its own GET form (the device list); else it
+// is the id of the form the controls belong to by their form attribute (Backups: the bar sits in a page whose
+// surrounding form is the schedule's, so it cannot be a form itself).
+type listFilter struct {
+	Form           string
+	Q              string
+	Family, Tag    string
+	Families, Tags []facet
+	Hidden         []hiddenParam // sent as they stand; an empty value is left out
+	Sorts          []sortOption  // the Sort select; none draws none
+	Sort           string
+}
+
+// activeFilters counts the filters the Filters fold holds that are on: the Chip and the Tag picker. Sort is no
+// filter, and the chips and the search stay on screen, so they do not count.
+func (f listFilter) activeFilters() int {
+	n := 0
+	for _, v := range []string{f.Family, f.Tag} {
+		if v != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// filtersLabel is the summary of the Filters fold: "Filters", or "Filters (2)" while the list is narrowed by Chip and
+// Tag, so a person who left the fold shut still sees that it is.
+func (f listFilter) filtersLabel() string {
+	if n := f.activeFilters(); n > 0 {
+		return "Filters (" + strconv.Itoa(n) + ")"
+	}
+	return "Filters"
+}
+
+templ listFilterBar(f listFilter) {
+	<input type="search" class="dv-q" name="q" value={ f.Q } placeholder="Name, address or MAC" aria-label="Filter devices" aria-describedby="dv-q-help" if f.Form != "" { form={ f.Form } }/>
+	<span id="dv-q-help" class="sr-only">Searches the name, address, MAC and topic</span>
+	for _, h := range f.Hidden {
+		if h.Value != "" {
+			<input type="hidden" name={ h.Name } value={ h.Value } if f.Form != "" { form={ f.Form } }/>
+		}
+	}
+	<div class="dv-filterbar">
+		{ children... }
+		// Chip, Tag and Sort are one fold on a phone (#1133, A1-024); from 45rem the fold shows open and
+		// its summary is hidden, so the wide toolbar is what it was. It stays in this GET form: the
+		// selects keep their names, and the noscript Filter button submits them.
+		<details class="dv-filters">
+			<summary class={ templ.KV("on", f.activeFilters() > 0) }>{ f.filtersLabel() }</summary>
+			<div class="dv-fbody">
+				<span class="dv-vsep" aria-hidden="true"></span>
+				<label class={ "dv-pick", templ.KV("on", f.Family != "") }>
+					Chip
+					<select name="family" aria-label="Chip" data-autosubmit if f.Form != "" { form={ f.Form } }>
+						<option value="">All</option>
+						for _, o := range f.Families {
+							<option value={ o.Value } selected?={ o.Value == f.Family }>{ o.Label } · { strconv.Itoa(o.N) }</option>
+						}
+					</select>
+				</label>
+				<label class={ "dv-pick", templ.KV("on", f.Tag != "") }>
+					Tag
+					<select name="tag" aria-label="Tag" data-autosubmit if f.Form != "" { form={ f.Form } }>
+						<option value="">All</option>
+						for _, o := range f.Tags {
+							<option value={ o.Value } selected?={ o.Value == f.Tag }>{ o.Label } · { strconv.Itoa(o.N) }</option>
+						}
+					</select>
+				</label>
+				if len(f.Sorts) > 0 {
+					<label class="dv-sort">
+						Sort
+						<select name="sort" aria-label="Sort" data-autosubmit if f.Form != "" { form={ f.Form } }>
+							for _, o := range f.Sorts {
+								<option value={ o.Key } selected?={ o.Key == f.Sort }>{ o.Label }</option>
+							}
+						</select>
+					</label>
+				}
+			</div>
+		</details>
+	</div>
+	<noscript>@ui.Button(ui.Btn{Label: "Filter", Type: "submit", Form: f.Form})</noscript>
+}

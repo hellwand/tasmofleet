@@ -49,6 +49,9 @@ templ fleetBackupsPage(p sysPage) {
 	</div>
 	// bk-sig belongs to this empty form, so the schedule's save (sysform refuses a field it does not know) never posts it.
 	<form id="bk-live"></form>
+	// The filter bar's controls (listfilter.templ) belong to this form by their form attribute: the Devices card sits inside the
+	// schedule's form, and a form cannot hold a form. A GET with no page= starts at the first page (#1198).
+	<form id="bk-filter" method="get" action={ templ.SafeURL(p.Base + fleetPath) }></form>
 	if p.Fleet.Admin {
 		<form id="picker" method="post" action={ templ.SafeURL(p.Base + "/devices/bulk/backup") }>
 			<input type="hidden" name="csrf" value={ p.CSRF }/>
@@ -225,27 +228,17 @@ func fleetSentence(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// fleetDevices is the main table card: filter chips, one row per device, the run buttons. It is also the
-// live region of the page (#950): on a backup, device or resync event it reloads the page's own address and
-// takes its own insides and, out of band, the cards a run changes (LiveOOB). select.js keeps the ticked rows
-// across the swap and holds it while a menu, a dialog or the Storage fold is open. hx-sync asks again once
-// the request in flight is done, so the last event of a run is never dropped (a throttle would).
+// fleetDevices is the main table card: the filter bar (the device list's, #1198), the status chips, one row per device,
+// the run buttons. Below the bar, #bk-rows is the live region of the page (#950): on a backup, device or resync event it
+// reloads the page's own address and takes its own insides and, out of band, the cards a run changes (LiveOOB). The bar
+// stands outside it, so a search being typed is never replaced. select.js keeps the ticked rows across the swap and holds it
+// while a menu, a dialog or the Storage fold is open. hx-sync asks again once the request in flight is done, so the last
+// event of a run is never dropped (a throttle would).
 templ fleetDevices(p sysPage, c sysCard) {
 	{{ v := p.Fleet }}
-	<section
-		class={ "scard", ui.StackRank(c.Phone) }
-		id={ "card-" + c.ID }
-		data-select-scope
-		data-live-region
-		hx-get={ v.LiveHref() }
-		hx-include="#bk-sig"
-		hx-trigger="sse:backup, sse:device, sse:resync"
-		hx-sync="this:queue last"
-		hx-select={ "#card-" + c.ID + " > *" }
-		hx-select-oob={ v.LiveOOB() }
-		hx-swap="innerHTML"
-	>
-		<input type="hidden" id="bk-sig" name="sig" form="bk-live" value={ v.Sig }/>
+	// The card is the selection's scope and keeps it across pages and filters (select.js, data-select-keep); the live
+	// region is the part inside it that the events replace, so the bar above it is never redrawn under a person who is typing.
+	<section class={ "scard", ui.StackRank(c.Phone) } id={ "card-" + c.ID } data-select-scope if v.Admin { data-select-keep="picker" }>
 		<div class="sch">
 			<div>
 				<h2>{ c.Title }</h2>
@@ -260,27 +253,57 @@ templ fleetDevices(p sysPage, c sysCard) {
 			}
 		</div>
 		<div class="sbody sbody-plain">
-			<div class="dv-tools bk-tools">
-				<div class="dv-chips">
-					for _, ch := range v.Chips {
-						@ui.Chip(ui.ChipData{Label: ch.Label, Count: strconv.Itoa(ch.N), Href: ch.Href, Current: ch.Current})
-					}
-				</div>
+			<div class="dv-tools bk-search" role="search" aria-label="Filter devices">
+				@listFilterBar(v.Bar)
 			</div>
-			if v.PWNote() != "" {
-				<p class="cnote bk-pwnote">
-					{ v.PWNote() }
-					if v.PWHref != "" {
-						{ " " }<a href={ templ.SafeURL(v.PWHref) }>Set them under System › MQTT, Device MQTT passwords</a>
-					}
-				</p>
+			if v.Admin {
+				// The selected count, said politely (select.js). It stands beside the bar and not in it: the bar is hidden at
+				// none, and a region that is unhidden by its first change is not reliably announced (#1076).
+				<span class="sr-only" aria-live="polite" aria-atomic="true" data-bar-live></span>
+				// What is selected, across pages and filters; shown by select.js only (it needs the script).
+				<div class="bk-keep" data-select-bar hidden>
+					<span data-select-n></span>
+					<button type="button" data-select-filtered hidden>Select all <span data-select-filtered-n></span> filtered</button>
+					<button type="button" data-select-clear>Clear selection</button>
+				</div>
 			}
-			if len(v.Rows) == 0 {
-				<p class="cnote bk-empty">{ v.EmptyText() }{ " " }<a href={ templ.SafeURL(v.AllHref()) }>Show all devices</a></p>
-			} else {
-				@fleetTable(*v)
-				@ui.Pager(v.Pager)
-			}
+			<div
+				id="bk-rows"
+				data-live-region
+				hx-get={ v.LiveHref() }
+				hx-include="#bk-sig"
+				hx-trigger="sse:backup, sse:device, sse:resync"
+				hx-sync="this:queue last"
+				hx-select="#bk-rows > *"
+				hx-select-oob={ v.LiveOOB() }
+				hx-swap="innerHTML"
+			>
+				<input type="hidden" id="bk-sig" name="sig" form="bk-live" value={ v.Sig }/>
+				if v.Admin {
+					<div id="bk-ids" hidden data-filtered={ fleetIDList(v.FilteredIDs) } data-fleet={ fleetIDList(v.FleetIDs) }></div>
+				}
+				<div class="dv-tools bk-tools">
+					<div class="dv-chips">
+						for _, ch := range v.Chips {
+							@ui.Chip(ui.ChipData{Label: ch.Label, Count: strconv.Itoa(ch.N), Href: ch.Href, Current: ch.Current})
+						}
+					</div>
+				</div>
+				if v.PWNote() != "" {
+					<p class="cnote bk-pwnote">
+						{ v.PWNote() }
+						if v.PWHref != "" {
+							{ " " }<a href={ templ.SafeURL(v.PWHref) }>Set them under System › MQTT, Device MQTT passwords</a>
+						}
+					</p>
+				}
+				if len(v.Rows) == 0 {
+					<p class="cnote bk-empty">{ v.EmptyText() }{ " " }<a href={ templ.SafeURL(v.AllHref()) }>Show all devices</a></p>
+				} else {
+					@fleetTable(*v)
+					@ui.Pager(v.Pager)
+				}
+			</div>
 		</div>
 	</section>
 }

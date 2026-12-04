@@ -430,7 +430,7 @@ func TestFleetBannerIsNotPartOfTheLiveSignature(t *testing.T) {
 	if !strings.Contains(shown, `id="bk-notice"`) || !strings.Contains(plain, `id="bk-notice"`) {
 		t.Error("the page has no banner container with an id: a refresh could not end the banner")
 	}
-	if oob := attrOf(regexp.MustCompile(`<section[^>]*id="card-devices"[^>]*>`).FindString(plain), "hx-select-oob"); !strings.Contains(oob, "bk-notice") {
+	if oob := attrOf(regexp.MustCompile(`<div id="bk-rows"(?:[^>"]|"[^"]*")*>`).FindString(plain), "hx-select-oob"); !strings.Contains(oob, "bk-notice") {
 		t.Errorf("the refresh swaps %q: it must name bk-notice, or a banner outlives the state it announced", oob)
 	}
 }

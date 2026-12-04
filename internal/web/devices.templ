@@ -104,25 +104,14 @@ func (p devicesPage) healthChip(base string) (label, href string, n int, ok bool
 	return strings.ToUpper(p.Filter.Health[:1]) + p.Filter.Health[1:], base + "/devices?" + p.Sort.values(f.values()).Encode(), p.Summary.States[st], true
 }
 
-// activeFilters counts the filters the Filters fold holds that are on: the Chip and the Tag picker. Sort is no
-// filter, and the chips and the search stay on screen, so they do not count.
-func (p devicesPage) activeFilters() int {
-	n := 0
-	for _, v := range []string{p.Filter.Family, p.Filter.Tag} {
-		if v != "" {
-			n++
-		}
+// bar is the shared filter bar's input: the search, the Chip and Tag selects and the Sort select, with the parameters the
+// list's own chips and sort carry along.
+func (p devicesPage) bar() listFilter {
+	return listFilter{
+		Q: p.Filter.Q, Family: p.Filter.Family, Tag: p.Filter.Tag, Families: p.Families, Tags: p.Tags,
+		Hidden: []hiddenParam{{"chip", p.Filter.Chip}, {"health", p.Filter.Health}, {"dir", p.Sort.Dir}},
+		Sorts: p.sortOptions(), Sort: p.Sort.Key,
 	}
-	return n
-}
-
-// filtersLabel is the summary of the Filters fold: "Filters", or "Filters (2)" while the list is narrowed by Chip and
-// Tag, so a person who left the fold shut still sees that it is.
-func (p devicesPage) filtersLabel() string {
-	if n := p.activeFilters(); n > 0 {
-		return "Filters (" + strconv.Itoa(n) + ")"
-	}
-	return "Filters"
 }
 
 // countLine is the subtitle: "54 online · 4 offline · 2 unknown".
@@ -145,16 +134,7 @@ templ devicesContent(v view, p devicesPage) {
 	} else {
 		<div class="dv-list">
 			<form class="dv-tools" method="get" action={ templ.SafeURL(v.Base + "/devices") } role="search" aria-label="Filter devices">
-				<input type="search" class="dv-q" name="q" value={ p.Filter.Q } placeholder="Name, address or MAC" aria-label="Filter devices" aria-describedby="dv-q-help"/>
-				<span id="dv-q-help" class="sr-only">Searches the name, address, MAC and topic</span>
-				if p.Filter.Chip != "" {
-					<input type="hidden" name="chip" value={ p.Filter.Chip }/>
-				}
-				if p.Filter.Health != "" {
-					<input type="hidden" name="health" value={ p.Filter.Health }/>
-				}
-				<input type="hidden" name="dir" value={ p.Sort.Dir }/>
-				<div class="dv-filterbar">
+				@listFilterBar(p.bar()) {
 					<div class="dv-chips">
 						for _, c := range p.Summary.Chips {
 							@ui.Chip(ui.ChipData{Label: c.Label, Count: c.Text(), Title: c.Title(), Href: p.chipHref(v.Base, c.Key), Current: c.Key == p.Filter.Chip && (c.Key != "" || p.Filter.Health == "")})
@@ -169,43 +149,7 @@ templ devicesContent(v view, p devicesPage) {
 							@ui.Chip(ui.ChipData{Label: label, Count: strconv.Itoa(n), Title: "Show all states again", Href: href, Current: true})
 						}
 					</div>
-					// Chip, Tag and Sort are one fold on a phone (#1133, A1-024); from 45rem the fold shows open and
-					// its summary is hidden, so the wide toolbar is what it was. It stays in this GET form: the
-					// selects keep their names, and the noscript Filter button submits them.
-					<details class="dv-filters">
-						<summary class={ templ.KV("on", p.activeFilters() > 0) }>{ p.filtersLabel() }</summary>
-						<div class="dv-fbody">
-							<span class="dv-vsep" aria-hidden="true"></span>
-							<label class={ "dv-pick", templ.KV("on", p.Filter.Family != "") }>
-								Chip
-								<select name="family" aria-label="Chip" data-autosubmit>
-									<option value="">All</option>
-									for _, f := range p.Families {
-										<option value={ f.Value } selected?={ f.Value == p.Filter.Family }>{ f.Label } · { strconv.Itoa(f.N) }</option>
-									}
-								</select>
-							</label>
-							<label class={ "dv-pick", templ.KV("on", p.Filter.Tag != "") }>
-								Tag
-								<select name="tag" aria-label="Tag" data-autosubmit>
-									<option value="">All</option>
-									for _, f := range p.Tags {
-										<option value={ f.Value } selected?={ f.Value == p.Filter.Tag }>{ f.Label } · { strconv.Itoa(f.N) }</option>
-									}
-								</select>
-							</label>
-							<label class="dv-sort">
-								Sort
-								<select name="sort" aria-label="Sort" data-autosubmit>
-									for _, o := range p.sortOptions() {
-										<option value={ o.Key } selected?={ o.Key == p.Sort.Key }>{ o.Label }</option>
-									}
-								</select>
-							</label>
-						</div>
-					</details>
-				</div>
-				<noscript>@ui.Button(ui.Btn{Label: "Filter", Type: "submit"})</noscript>
+				}
 			</form>
 			if v.Features.DeviceCmd {
 				<form id="picker" method="post" action={ templ.SafeURL(v.Base + "/devices/bulk/power") }>

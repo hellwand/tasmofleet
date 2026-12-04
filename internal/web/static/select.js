@@ -62,8 +62,87 @@
       }
     });
   }
+  // A [data-select-keep] scope keeps its selection across pages and filter changes (#1198): the table shows one page of a
+  // filtered list, a filter change or a page turn is a new page load, so the ticks cannot live in the boxes. The scope's own
+  // set of ids does, mirrored in sessionStorage under the page's path without its query (a filter change keeps the key; the
+  // tab's end is the selection's end). The page names every id of the filtered list and of the fleet in #bk-ids: "Select
+  // all N filtered" takes the first, the second drops an id whose device is gone. Where storage is refused the set lives in
+  // memory only: a navigation loses it, per page as before. Ids that are not on the page post as hidden inputs at submit.
+  var keeps = new WeakMap(); // scope -> {set, key, filtered, fleet}
+  function keepState(scope) {
+    if (!scope || !scope.hasAttribute || !scope.hasAttribute("data-select-keep")) {
+      return null;
+    }
+    var k = keeps.get(scope);
+    var fresh = !k;
+    if (fresh) {
+      k = { set: new Set(), key: "tf-select:" + location.pathname, filtered: [], fleet: null };
+      keeps.set(scope, k);
+      try {
+        var saved = JSON.parse(sessionStorage.getItem(k.key) || "[]");
+        if (Array.isArray(saved)) {
+          saved.forEach(function (id) {
+            if (typeof id === "string") {
+              k.set.add(id);
+            }
+          });
+        }
+      } catch (err) {
+        // storage refused or unreadable: the selection is per page
+      }
+    }
+    var ids = scope.querySelector("#bk-ids");
+    var pruned = false;
+    if (ids) {
+      var list = function (name) {
+        return (ids.getAttribute(name) || "").split(",").filter(Boolean);
+      };
+      k.filtered = list("data-filtered");
+      k.fleet = new Set(list("data-fleet"));
+      Array.from(k.set).forEach(function (id) {
+        if (!k.fleet.has(id)) {
+          k.set.delete(id); // the device is gone
+          pruned = true;
+        }
+      });
+    }
+    if (fresh || pruned) {
+      keepSave(k);
+      keepApply(scope, k);
+    }
+    return k;
+  }
+  function keepSave(k) {
+    try {
+      if (k.set.size > 0) {
+        sessionStorage.setItem(k.key, JSON.stringify(Array.from(k.set)));
+      } else {
+        sessionStorage.removeItem(k.key);
+      }
+    } catch (err) {
+      // see keepState
+    }
+  }
+  // the boxes of the page show the set
+  function keepApply(scope, k) {
+    allBoxes(scope).forEach(function (b) {
+      b.checked = k.set.has(b.value);
+    });
+  }
+  // the set takes what the person ticked on this page
+  function keepFromPage(scope, k) {
+    allBoxes(scope).forEach(function (b) {
+      if (b.checked) {
+        k.set.add(b.value);
+      } else {
+        k.set.delete(b.value);
+      }
+    });
+    keepSave(k);
+  }
   function sync(form) {
     var list = boxes(form);
+    var keep = keepState(form);
     var n = list.filter(function (b) {
       return b.checked;
     }).length;
@@ -71,6 +150,13 @@
     var nView = inView.filter(function (b) {
       return b.checked;
     }).length;
+    var hid = n - nView;
+    if (keep) {
+      n = keep.set.size;
+      hid = Array.from(keep.set).filter(function (id) {
+        return keep.filtered.indexOf(id) < 0;
+      }).length;
+    }
     form.querySelectorAll("[data-select-all]").forEach(function (all) {
       all.checked = inView.length > 0 && nView === inView.length;
       all.indeterminate = nView > 0 && nView < inView.length;
@@ -104,10 +190,30 @@
     });
     // Selected rows the filter hides still post: the count says so, and the plan below counts them too.
     form.querySelectorAll("[data-select-n]").forEach(function (c) {
-      var hid = n - nView;
-      c.textContent =
-        n + " selected" + (hid > 0 ? " (" + hid + " hidden by the filter)" : "");
+      var said = n + " selected" + (hid > 0 ? " (" + hid + " hidden by the filter)" : "");
+      if (c.textContent !== said) {
+        c.textContent = said; // a text that is the same is not written again: a live region would read it again
+      }
     });
+    // The Backups card (#1198): the selection line, "Select all N filtered" once this page is ticked whole and the filtered
+    // list has more, and Clear (the only way to drop a selected device that the filter hides)
+    if (keep) {
+      var whole = inView.length > 0 && nView === inView.length;
+      var more =
+        keep.filtered.length > inView.length &&
+        keep.filtered.some(function (id) {
+          return !keep.set.has(id);
+        });
+      form.querySelectorAll("[data-select-bar]").forEach(function (c) {
+        c.hidden = n === 0;
+      });
+      form.querySelectorAll("[data-select-filtered]").forEach(function (c) {
+        c.hidden = !(whole && more);
+      });
+      form.querySelectorAll("[data-select-filtered-n]").forEach(function (c) {
+        c.textContent = String(keep.filtered.length);
+      });
+    }
     form.querySelectorAll("[data-select-empty]").forEach(function (c) {
       c.hidden = list.length === 0 || inView.length > 0;
     });
@@ -284,6 +390,10 @@
         sync(f);
       }
     });
+    // a kept selection with no table (the filter matches nothing): the set outlives the rows, and so must its bar (#1198)
+    document.querySelectorAll("[data-select-keep]").forEach(function (s) {
+      sync(s);
+    });
     document.querySelectorAll("[data-select-all]").forEach(function (a) {
       a.hidden = false; // only useful with this script
       var row = a.closest("[data-select-all-row]");
@@ -349,8 +459,69 @@
       t.name === "id" ||
       t.name === "device"
     ) {
+      var kept1 = keepState(form);
+      if (kept1) {
+        keepFromPage(form, kept1);
+      }
       sync(form);
     }
+  });
+
+  // "Select all N filtered" and Clear of a keeping scope, and the submit that ends its selection: the ids of the set that
+  // are not on this page go with the form as hidden inputs, then the set is empty (a way back to the page shows no ticks).
+  document.addEventListener("click", function (e) {
+    var btn =
+      e.target instanceof Element
+        ? e.target.closest("[data-select-filtered], [data-select-clear]")
+        : null;
+    var scope = btn && btn.closest("[data-select-keep]");
+    var k = keepState(scope);
+    if (!k) {
+      return;
+    }
+    if (btn.hasAttribute("data-select-clear")) {
+      k.set.clear();
+    } else {
+      k.filtered.forEach(function (id) {
+        k.set.add(id);
+      });
+    }
+    keepSave(k);
+    keepApply(scope, k);
+    sync(scope);
+  });
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    // getAttribute: a form's id property is its control named "id" (the boxes) when it has one
+    var fid = f instanceof HTMLFormElement ? f.getAttribute("id") : null;
+    if (!fid) {
+      return;
+    }
+    document.querySelectorAll("[data-select-keep]").forEach(function (scope) {
+      var k = scope.getAttribute("data-select-keep") === fid ? keepState(scope) : null;
+      if (!k) {
+        return;
+      }
+      f.querySelectorAll("input[data-keep-hidden]").forEach(function (i) {
+        i.remove();
+      });
+      var onPage = {};
+      allBoxes(scope).forEach(function (b) {
+        onPage[b.value] = true;
+      });
+      k.set.forEach(function (id) {
+        if (!onPage[id]) {
+          var i = document.createElement("input");
+          i.type = "hidden";
+          i.name = "id";
+          i.value = id;
+          i.setAttribute("data-keep-hidden", "");
+          f.appendChild(i);
+        }
+      });
+      k.set.clear();
+      keepSave(k);
+    });
   });
 
   // Enter in a box of the Backups tab submits the form through its first enabled submit button, and once Compare is
@@ -426,7 +597,15 @@
   });
 
   document.addEventListener("DOMContentLoaded", syncAll);
-  // the browser restores checkbox states after back/forward, without a change event
+  // the browser restores checkbox states after back/forward, without a change event; a page that comes back from the
+  // back/forward cache reads its keeping selection again (it ended with the submit that left)
+  window.addEventListener("pageshow", function (e) {
+    if (e.persisted) {
+      document.querySelectorAll("[data-select-keep]").forEach(function (scope) {
+        keeps.delete(scope);
+      });
+    }
+  });
   window.addEventListener("pageshow", syncAll);
 
   // What syncAll and sync read or write: the controls, the boxes and the outputs of a selection. A swap that
@@ -443,8 +622,8 @@
     if (!(t instanceof Element)) {
       return;
     }
-    if (within(t, SELECTION)) {
-      syncAll(); // cross-region by nature: the bulk bar counts every ticked row
+    if (within(t, SELECTION) || t.closest("[data-select-keep]")) {
+      syncAll(); // cross-region by nature: the bulk bar counts every ticked row; a kept selection outlives its rows
     } else if (t.closest("[data-state]") || t.querySelector("[data-state]")) {
       // a health cell: the row menu (Back up now, Restart) and the bar note follow the badge of this row
       var row = t.closest("tr, li.dcard");
@@ -566,6 +745,11 @@
     t.querySelectorAll('input[name="id"]').forEach(function (b) {
       b.checked = ids.indexOf(b.value) >= 0;
     });
+    var scope = t.closest("[data-select-keep]");
+    var k = scope && keepState(scope); // the swap brought new id lists: a device that is gone drops out
+    if (k) {
+      keepApply(scope, k);
+    }
   });
   // The network scan streams its results into #scan-live while the reader ticks rows (#144): the
   // ticked ids are put back after each swap, and htmx:afterSettle recomputes the bulk bar. The last

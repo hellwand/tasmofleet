@@ -480,6 +480,16 @@ means nothing stops you: you have to know it. The full working rules are in
   cleared there.
 - **Enforced:** `e2e/tests/devicecmd.spec.ts` redraws the switch's cell inside the request and expects the toast.
 
+### A form's `id` property is its control named "id" (#1198)
+
+- **Happened:** a `submit` listener in `select.js` read `form.id` to find the keeping selection of the picker form, and
+  got nothing: the picker holds the device boxes, which are named `id`, and a form's named controls shadow its own
+  properties (`form.id` was a list of inputs). The hidden devices of the selection were not posted, and no error
+  was logged.
+- **Rule:** read a form's own attributes with `form.getAttribute("id")` (also `action`, `method`, `name`), never as
+  properties, in any form that can hold a control with that name.
+- **Enforced:** `e2e/tests/devices-backups-filter.spec.ts` posts a selection with devices the filter hides.
+
 ## Releases
 
 ### The migration guard covered two files (#595)

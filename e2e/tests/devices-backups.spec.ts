@@ -309,7 +309,7 @@ const storageBackups = (page: Page) => page.locator("#card-storage .bk-totals");
 const storageCount = async (page: Page) => Number((await storageBackups(page).innerText()).match(/^\s*(\d+) backups?/)![1]);
 const liveReload = (page: Page) => page.waitForResponse((r) => r.url().includes("/devices/backups") && r.request().method() === "GET" && r.request().headers()["hx-request"] === "true");
 // A mark inside the Devices card: a swap of the card's insides takes it away, whatever the new content is.
-const markCard = (page: Page) => page.evaluate(() => document.querySelector("#card-devices .sbody")!.insertAdjacentHTML("beforeend", '<i id="swap-mark" hidden></i>'));
+const markCard = (page: Page) => page.evaluate(() => document.querySelector("#bk-rows")!.insertAdjacentHTML("beforeend", '<i id="swap-mark" hidden></i>'));
 
 test("a backup taken elsewhere shows on the open page without a reload, the ticked row and the schedule stay (#950)", async ({ page }) => {
   test.setTimeout(90_000);

@@ -204,6 +204,14 @@ type fleetView struct {
 	// Notice is the banner a "nothing to do" answer left (fleetNothingNotice, #1126). It is set after the signature is
 	// taken, so the signature stays that of the page without it: the first refresh finds nothing changed and answers 204.
 	Notice string
+	// Bar is the shared filter bar (listfilter.templ) as this request asks for it, and BarQ its parameters as they stand in
+	// an address, which every link of the card keeps (#1198).
+	Bar  listFilter
+	BarQ url.Values
+	// FilteredIDs are the devices of the list on every page (the status chip and the bar applied), FleetIDs every device
+	// of the page: what "Select all N filtered" takes and what drops a selected device that is gone. Admin only, as
+	// only an admin has boxes.
+	FilteredIDs, FleetIDs []model.DeviceID
 }
 
 // pwNoteMin is from how many devices the Backups page notes the devices that need their MQTT password; one device is
@@ -386,7 +394,11 @@ func fleetNothingNotice(q url.Values, v *fleetView, st *sysStorage) string {
 // templates. It holds nothing secret (the viewer receives this HTML) and is never reflected: the server
 // computes its own and compares. The hash keeps 8 bytes like activitySig. "" when the render fails.
 func (h *handler) fleetLiveSig(r *http.Request, p sysPage) string {
-	p.Fleet.Sig = ""
+	// The filter bar stands outside the region the refresh swaps and keeps what the page was opened with, while the
+	// refresh's own address spells out the filter, sort and size (#1198): the signature is of what the refresh replaces.
+	fv := *p.Fleet
+	fv.Sig, fv.Bar = "", listFilter{}
+	p.Fleet = &fv
 	var buf bytes.Buffer
 	if err := fleetBackupsPage(p).Render(r.Context(), &buf); err != nil {
 		h.log.WarnContext(r.Context(), "backups: the page signature could not be computed", "err", err)
@@ -445,6 +457,28 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 	over, err := h.d.BackupFleet.Overview(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// The bar is the device list's (#1198): the search, the Chip and the Tag test the stored device, one matcher. A row of the
+	// overview without a stored device (a delete that raced the read) cannot be tested, so it fails closed whenever the
+	// bar narrows anything; with no bar filter every row shows as it always did.
+	bar := barFilterOf(r.URL.Query())
+	devs, err := h.d.Inventory.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stored := make(map[model.DeviceID]model.Device, len(devs))
+	facetN := newFacetCount()
+	for _, d := range devs {
+		stored[d.ID] = d
+		facetN.add(d)
+	}
+	in := make([]bool, len(over)) // the rows the bar leaves
+	nIn := 0
+	for i, o := range over {
+		d, ok := stored[o.DeviceID]
+		if in[i] = !bar.On() || ok && bar.match(d); in[i] {
+			nIn++
+		}
 	}
 	_, canReplace := h.d.Restore.(restore.Replacer)
 	var all []fleetRow
@@ -510,7 +544,7 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 		fv.PWHref = base + devicePasswordsPath
 	}
 	// chips and the filtered table
-	count := map[string]int{fleetAll: len(over)}
+	count := map[string]int{fleetAll: nIn}
 	var match func(key string, o model.BackupDeviceRow) bool
 	match = func(key string, o model.BackupDeviceRow) bool {
 		switch key {
@@ -528,7 +562,10 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 		return true
 	}
 	keys := []string{fleetAttention, fleetNone, fleetOld, fleetFailed, fleetSkipped}
-	for _, o := range over {
+	for i, o := range over {
+		if !in[i] {
+			continue
+		}
 		for _, key := range keys {
 			if match(key, o) {
 				count[key]++
@@ -545,7 +582,7 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 		}
 	}
 	for i, o := range over {
-		if match(fv.Filter, o) {
+		if in[i] && match(fv.Filter, o) {
 			fv.Rows = append(fv.Rows, all[i])
 		}
 	}
@@ -576,13 +613,25 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	fv.PerDef = savedPageSize(h.userPrefs(r))
 	size := pageSize(r.URL.Query(), fv.PerDef)
-	fv.Pager = newPager(base+fleetPath, url.Values{"filter": {fv.Filter}, "sort": {fv.Sort}, "dir": {fv.Dir}}, page, size, fv.PerDef, len(fv.Rows), "devices")
+	fv.BarQ = bar.values()
+	fv.Pager = newPager(base+fleetPath, fv.withBar(url.Values{"filter": {fv.Filter}, "sort": {fv.Sort}, "dir": {fv.Dir}}), page, size, fv.PerDef, len(fv.Rows), "devices")
+	if admin {
+		for _, o := range over {
+			fv.FleetIDs = append(fv.FleetIDs, o.DeviceID)
+		}
+		for _, row := range fv.Rows {
+			fv.FilteredIDs = append(fv.FilteredIDs, row.ID)
+		}
+	}
 	lo := (fv.Pager.Page - 1) * size
 	fv.Rows = fv.Rows[lo:min(lo+size, len(fv.Rows))]
 	chip := func(key, label string) fleetChip {
-		href := base + fleetPath + "?filter=" + key
+		href := base + fleetPath + "?" + fv.withBar(url.Values{"filter": {key}}).Encode()
 		if key == fleetAttention && count[key] > 0 {
 			href = base + fleetPath // the way in: what a bare address shows while a device needs it
+			if q := fv.BarQ.Encode(); q != "" {
+				href += "?" + q
+			}
 		}
 		return fleetChip{Key: key, Label: label, N: count[key], Href: href, Current: key == fv.Filter}
 	}
@@ -592,6 +641,23 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 		if ch.N > 0 || ch.Current || ch.Key == fleetAll {
 			fv.Chips = append(fv.Chips, ch)
 		}
+	}
+	// The bar's own form carries the state of the list, but only what was asked for: a status chip that was never chosen
+	// stays the default, which a changed bar then picks again from its own counts.
+	asked := r.URL.Query()
+	fam, tags := facetN.options()
+	fv.Bar = listFilter{Form: fleetFilterForm, Q: bar.Q, Family: bar.Family, Tag: bar.Tag, Families: fam, Tags: tags}
+	if asked.Get("filter") == fv.Filter {
+		fv.Bar.Hidden = append(fv.Bar.Hidden, hiddenParam{"filter", fv.Filter})
+	}
+	if asked.Get("sort") != "" {
+		fv.Bar.Hidden = append(fv.Bar.Hidden, hiddenParam{"sort", fv.Sort})
+	}
+	if asked.Get("dir") != "" {
+		fv.Bar.Hidden = append(fv.Bar.Hidden, hiddenParam{"dir", fv.Dir})
+	}
+	if asked.Get("per") != "" {
+		fv.Bar.Hidden = append(fv.Bar.Hidden, hiddenParam{"per", strconv.Itoa(fv.Pager.Size)})
 	}
 	_, bulk := h.d.Backups.(BackupBulk)
 	fv.CanBulk = admin && bulk
@@ -690,6 +756,28 @@ func (h *handler) fleetPrune(ctx context.Context, base string, fv *fleetView) er
 	slices.Sort(fv.PruneLeftOut)
 	fv.PruneSize, fv.PruneNowSize = humanBytes(all), humanBytes(now)
 	return nil
+}
+
+// fleetIDList is a list of device ids as the page carries it for select.js: "2,3,4".
+func fleetIDList(ids []model.DeviceID) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strconv.FormatInt(int64(id), 10)
+	}
+	return strings.Join(out, ",")
+}
+
+// fleetFilterForm is the id of the empty GET form the filter bar's controls belong to (their form attribute): the bar
+// stands inside the schedule's form on this page, and a form cannot hold a form.
+const fleetFilterForm = "bk-filter"
+
+// withBar adds the filter bar's parameters to the ones of a link, so a chip, a sort header, a page link and the live
+// address keep the search, the Chip and the Tag.
+func (v fleetView) withBar(q url.Values) url.Values {
+	for k, vs := range v.BarQ {
+		q[k] = vs
+	}
+	return q
 }
 
 // ChipHref is the page with the device table filtered by a chip, scrolled to the table.
@@ -828,7 +916,7 @@ func (v fleetView) SortHref(col string) string {
 	if v.Sort == col && v.Dir == "asc" {
 		dir = "desc"
 	}
-	q := url.Values{"filter": {v.Filter}, "sort": {col}, "dir": {dir}} // a new order starts at the first page
+	q := v.withBar(url.Values{"filter": {v.Filter}, "sort": {col}, "dir": {dir}}) // a new order starts at the first page
 	if v.Pager.Size != v.PerDef {
 		q.Set("per", strconv.Itoa(v.Pager.Size))
 	}
@@ -840,7 +928,7 @@ func (v fleetView) SortHref(col string) string {
 // stays on that list instead of falling to All. The notice of a save (ok=) is not kept, or every refresh would show
 // it again.
 func (v fleetView) LiveHref() string {
-	q := url.Values{"filter": {v.Filter}, "sort": {v.Sort}, "dir": {v.Dir}, "page": {strconv.Itoa(v.Pager.Page)}, "per": {strconv.Itoa(v.Pager.Size)}}
+	q := v.withBar(url.Values{"filter": {v.Filter}, "sort": {v.Sort}, "dir": {v.Dir}, "page": {strconv.Itoa(v.Pager.Page)}, "per": {strconv.Itoa(v.Pager.Size)}})
 	return v.Base + fleetPath + "?" + q.Encode()
 }
 

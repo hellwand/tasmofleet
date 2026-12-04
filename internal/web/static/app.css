@@ -13222,6 +13222,36 @@ a.sys-sum[aria-current] {
 .bk-tools {
   margin-bottom: var(--sp-10);
 }
+/* Device backups (#1198) draws the device list's filter bar above its status chips; there is no Columns chooser to leave room for */
+.dv-tools.bk-search {
+  padding-right: 0;
+  margin-bottom: var(--sp-8);
+}
+/* the selection across pages and filters: "5 selected (2 hidden by the filter)", Select all N filtered, Clear (select.js) */
+.bk-keep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-12);
+  margin: 0 0 var(--sp-10);
+  color: var(--color-text-2);
+  font: 400 var(--fs-meta) var(--font-sans);
+}
+.bk-keep[hidden] {
+  display: none;
+}
+.bk-keep button {
+  min-height: var(--ctl-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.bk-keep button[hidden] {
+  display: none;
+}
 .sys-sum-sm {
   font-size: var(--fs-base);
   font-weight: 600;
