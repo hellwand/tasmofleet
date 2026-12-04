@@ -279,7 +279,7 @@ async function tickBackups(page: Page, n: number, comparable = false): Promise<v
 async function startRestore(page: Page): Promise<void> {
   const confirm = page.url();
   for (let tries = 0; ; tries++) {
-    await page.locator(".rs-ack input").check({ timeout: 3_000 });
+    for (const box of await page.locator(".rs-ack input").all()) await box.check({ timeout: 3_000 }); // the chip family box exists when the family could not be checked
     const answer = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().endsWith("/restore"),
       { timeout: 10_000 },

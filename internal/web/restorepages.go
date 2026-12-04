@@ -30,18 +30,40 @@ type restoreConfirmView struct {
 	Warnings   []string     // what the restore will do that can hurt: danger banners
 	Action     string
 	CSRF       string
-	Hidden     []ui.KVRow // the risk flags the form carries
-	Ack        string     // the acknowledgement's text
-	Path       string     // how the restore reaches the device
-	Cred       string     // the sentence about old credentials and the transfer
+	Hidden     []ui.KVRow // the risk flags the form carries (the family flag is a box, not a hidden field)
 	CancelHref string
+	// The decision (#1128): three consequences, one line about the undo, the transport details in a closed fold, one
+	// box for everything the banners say and a second box only when the chip family could not be checked.
+	Consequences  []string
+	Undo          string
+	Broker        string   // over MQTT: who else the broker hands the configuration to (a disclosure, so never in the fold)
+	More          []string // the fold: how the restore reaches the device, what crosses the network, files
+	ConfirmTicked bool     // a refused post keeps the box it had ticked
+	NeedFamily    bool     // the second box exists
+	FamilyLabel   string
+	FamilyTicked  bool
+	FamilyMissing bool // the post refused for the family box alone: it is the one to tick
 	// Files (#324)
 	Files     *filesCard // the backup's files; nil when it has none to show
-	FilesNote string     // the backup holds no files, and why
 	FilesWarn string     // files exist in the backup but this restore does not write them
-	StepsText []string   // the "What happens" list
 
 	OlderDecoder bool // a side of the preview was made by an older decoder, so its values may be off
+}
+
+// restoreAck is the one acknowledgement of a restore (#1128). The risks the live checks found are named in the banners
+// above it, and this tick covers them; only the chip family has a second box of its own.
+const restoreAck = "Replace the settings and restart"
+
+// restoreLeaveNote tells a person who waits that they may go; the job goes on and is listed on the device's Backups tab.
+const restoreLeaveNote = "You can leave this page; the job continues and is listed on the device's Backups tab."
+
+// Columns is the number of card stacks of the confirmation: the left one holds the preview and the files, and a restore
+// with neither gives the one card the whole width.
+func (c restoreConfirmView) Columns() int {
+	if c.HasPreview || c.Files != nil {
+		return 2
+	}
+	return 1
 }
 
 // filesCard is the list of files on the confirmation page.
@@ -93,14 +115,6 @@ func fileWhy(name string) string {
 // filesPlural words "6 files".
 func filesPlural(n int) string { return plural(n, "file") }
 
-// filesAre words "1 file is" and "6 files are": a sentence that goes on with a verb after the count.
-func filesAre(n int, verb string) string {
-	if n == 1 {
-		return filesPlural(n) + " is " + verb
-	}
-	return filesPlural(n) + " are " + verb
-}
-
 // backupSub is the line under the restore title: device, backup date, trigger, firmware, size.
 func backupSub(name string, b model.Backup, files int) string {
 	parts := []string{name, ui.Stamped{Lead: "backup from ", At: b.TakenAt}.Plain()} // the header's subtitle is plain text
@@ -141,17 +155,26 @@ func restoreConfirmOf(v view, p confirmPage) restoreConfirmView {
 		}
 		c.Changes = append(c.Changes, row)
 	}
-	c.Path = sentence(p.PathNote)
-	c.Cred = "Old credentials come back: the Wi-Fi, MQTT and web passwords in the backup replace the current ones. The upload is plain HTTP on your device network."
+	c.ConfirmTicked, c.NeedFamily, c.FamilyTicked, c.FamilyMissing = p.ConfirmTicked, p.NeedFamily, p.FamilyTicked, p.FamilyMissing
+	// A refused post without the confirm box also leaves the family box unticked when there is one: it comes first on the
+	// page, so it is the one the focus goes to, and it says so (#1128).
+	c.FamilyMissing = c.FamilyMissing || (c.Missing && c.NeedFamily && !c.FamilyTicked)
+	creds := "Old credentials come back: the Wi-Fi, MQTT and web passwords in the backup replace the current ones."
+	how := creds + " The upload is plain HTTP on your device network."
 	if p.ViaMQTT {
-		// #607: MQTT first. The broker hands the configuration to every subscriber of the device's topics; the files
-		// have no way over MQTT and go over HTTP.
-		c.Cred = "Old credentials come back: the Wi-Fi, MQTT and web passwords in the backup replace the current ones. The configuration travels over your MQTT broker, " +
-			"which also delivers it to every client subscribed to this device's topics, and without a broker ACL that is every client of the broker."
+		// #607: MQTT first. The broker hands the configuration to every subscriber of the device's topics (T18: the
+		// confirmation carries no broker ACL notice because it says this itself, in plain sight); the files have no way
+		// over MQTT and go over HTTP.
+		c.Broker = "The configuration travels over your MQTT broker, which also delivers it to every client subscribed to this device's topics, and without a broker ACL that is every client of the broker."
+		how = creds
 		if p.Files.Restores() {
-			c.Cred += " Its files go over plain HTTP on your device network."
+			how += " Its files go over plain HTTP on your device network."
 		}
 	}
+	if path := sentence(p.PathNote); path != "" {
+		c.More = append(c.More, path)
+	}
+	c.More = append(c.More, how, "The device restarts and its relays switch off for a few seconds. Afterwards TasmoFleet reads the settings back and compares them with the backup.")
 	if p.Detail != "" {
 		c.Risks = append(c.Risks, sentence(p.Detail))
 	}
@@ -173,17 +196,13 @@ func restoreConfirmOf(v view, p confirmPage) restoreConfirmView {
 		c.Hidden = append(c.Hidden, ui.KVRow{Key: "major_ok", Value: "1"})
 	}
 	if p.NeedFamily {
-		c.Hidden = append(c.Hidden, ui.KVRow{Key: "family_ok", Value: "1"})
+		c.FamilyLabel = "The backup belongs to the same chip family as " + p.Device.Name
 	}
 	if p.NeedLockout {
 		c.Hidden = append(c.Hidden, ui.KVRow{Key: "lockout_ok", Value: "1"})
 	}
-	c.StepsText = []string{
-		"TasmoFleet backs up the current state first, so you can undo this.",
-		"The backup is uploaded and the device restarts (relays switch off for a few seconds).",
-		"Settings are read back and compared with the backup.",
-	}
-	ack := "I understand that " + p.Device.Name + " restarts, its configuration is replaced by this backup and the old credentials (Wi-Fi, MQTT, web password) come back"
+	c.Consequences = []string{"Restarts the device", "Replaces its settings", "Brings back the Wi-Fi, MQTT and web passwords of that time"}
+	c.Undo = "Backed up first, so you can undo this."
 	c.Hidden = append(c.Hidden, ui.KVRow{Key: "files", Value: strconv.Itoa(confirmedFiles(p.Files))})
 	if p.Files.Why != "" {
 		c.FilesWarn = sentence(p.Files.Why) // also without a list (a damaged archive has none)
@@ -194,34 +213,16 @@ func restoreConfirmOf(v view, p confirmPage) restoreConfirmView {
 		if p.Files.Restores() {
 			card.Title = "Files written first (" + stored + ")"
 			card.Foot = "Files first, then the settings, one restart. Files of the same name are replaced. Nothing on the device is deleted: files that are not in the backup stay as they are."
-			c.StepsText = []string{
-				"TasmoFleet backs up the current state first, with its files, so you can undo this (a file that backup cannot hold is not overwritten, and files the device did not have before stay on it after a rollback).",
-				fmt.Sprintf("The %s to the device's filesystem.", filesAre(n, "written")),
-				"The backup is uploaded and the device restarts (relays switch off for a few seconds).",
-				"Settings and files are read back and compared with the backup.",
-			}
-			ack = "I understand that " + p.Device.Name + " restarts, its configuration is replaced by this backup, its " + filesAre(n, "written") + " (files of the same name are replaced) and the old credentials (Wi-Fi, MQTT, web password) come back"
+			c.Consequences = append(c.Consequences, "Writes "+filesPlural(n)+" first")
+			c.More = append(c.More, "The backup taken first also holds the device's files, so you can undo this (a file that backup cannot hold is not overwritten, and files the device did not have before stay on it after a rollback).")
 		} else {
 			card.Title = "Files in this backup (" + stored + "): not restored"
 			card.Foot = "Nothing on the device is deleted or changed."
 		}
 		c.Files = card
 	} else if p.Files.Note != "" {
-		c.FilesNote = "This backup holds no files (" + p.Files.Note + ")."
+		c.More = append(c.More, "This backup holds no files ("+p.Files.Note+").")
 	}
-	if p.MACUnknown {
-		ack += "; that MAC " + p.LiveMAC + " is recorded as its identity"
-	}
-	if p.NeedMajor {
-		ack += "; that the backup is from another firmware major version"
-	}
-	if p.NeedLockout {
-		ack += "; that this restore changes the MQTT settings of " + p.Device.Name + ", whose HTTP API does not answer, so TasmoFleet reaches it only over MQTT and may lose it"
-	}
-	if p.NeedFamily {
-		ack += "; and I confirm that the backup belongs to the same chip family as " + p.Device.Name
-	}
-	c.Ack = ack + "."
 	return c
 }
 
@@ -263,6 +264,9 @@ type restoreJobView struct {
 	Done, Failed bool
 	Banner       ui.Stamped // after "Restore finished." / "Restore failed."; its lead starts with a space
 	Lead         string
+	// Restoring is the accent banner's lead while a restore (not a replace) runs: "Restoring Kitchen Light…". A replace
+	// job keeps its own words and has none.
+	Restoring    string
 	Steps        []restoreStepView
 	RollbackHref string // restore the backup taken before the restore
 	RollbackText string
@@ -275,7 +279,7 @@ type restoreJobView struct {
 }
 
 // restoreJobOf builds the progress view of a job.
-func restoreJobOf(base string, p jobPage, target, pre model.Backup, preFiles bool, prog *restore.FilesProgress) restoreJobView {
+func restoreJobOf(base string, p jobPage, target, pre model.Backup, preFiles, targetFiles bool, prog *restore.FilesProgress) restoreJobView {
 	j := p.Job
 	replace := j.Kind == store.KindReplace
 	v := restoreJobView{Title: "Restore backup", StatusURL: fmt.Sprintf("%s/restores/%d/status", base, j.ID),
@@ -296,10 +300,29 @@ func restoreJobOf(base string, p jobPage, target, pre model.Backup, preFiles boo
 		v.Sub = fmt.Sprintf("%s · onto the new device %s", p.Device.Name, j.NewMAC)
 		labels = [5]string{"Back up the new device", "Write the files", "Upload the backup to the new device", "Restart and wait for the new device", "Verify settings and files and take over the entry"}
 	}
+	if v.Running && !replace {
+		v.Restoring = "Restoring " + p.Device.Name + "…"
+		if p.Device.Name == "" {
+			v.Restoring = "Restoring…"
+		}
+	}
 	step := restore.Step(j)
+	shown, filesSkipped := 0, false
 	for i, l := range labels {
 		n := i + 1
-		s := restoreStepView{N: n, Label: l, State: "todo"}
+		// The files step is left out when the restored backup has no files to write. It is judged from the stored rows
+		// (they survive a restart), never hides the step the job is at, and shows when the backup is gone (unknown) or
+		// this process holds a file list. A backup whose files the restore leaves alone (files off, no HTTP) still shows
+		// it: the stored row cannot tell.
+		if n == restore.StepFiles && n != step && target.ID != 0 && !targetFiles && !restore.FilesWritten(j.Detail) && (prog == nil || len(prog.Files) == 0) {
+			filesSkipped = true
+			continue
+		}
+		shown++
+		if n == restore.StepVerify && filesSkipped {
+			l = strings.Replace(l, "settings and files", "settings", 1) // the page says there are no files
+		}
+		s := restoreStepView{N: shown, Label: l, State: "todo"}
 		switch {
 		case n < step:
 			s.State = "done"
@@ -399,12 +422,12 @@ func restoreJobOf(base string, p jobPage, target, pre model.Backup, preFiles boo
 }
 
 // jobBackups looks up the restored backup and the one taken before the restore (zero when
-// gone or not taken yet). A failed read only costs the details.
-func (h *handler) jobBackups(r *http.Request, j restore.Job) (target, pre model.Backup, preFiles bool) {
+// gone or not taken yet), and whether each has a files row beside its dump. A failed read only costs the details.
+func (h *handler) jobBackups(r *http.Request, j restore.Job) (target, pre model.Backup, preFiles, targetFiles bool) {
 	list, err := h.d.Backups.List(r.Context(), j.DeviceID)
 	if err != nil {
 		h.log.WarnContext(r.Context(), "restore page: backups", "err", err)
-		return target, pre, false
+		return target, pre, false, false
 	}
 	for _, b := range list {
 		switch b.ID {
@@ -418,8 +441,11 @@ func (h *handler) jobBackups(r *http.Request, j restore.Job) (target, pre model.
 		if b.Kind == model.BackupFiles && pre.ID != 0 && b.TakenAt.Equal(pre.TakenAt) {
 			preFiles = true
 		}
+		if b.Kind == model.BackupFiles && target.ID != 0 && b.TakenAt.Equal(target.TakenAt) {
+			targetFiles = true
+		}
 	}
-	return target, pre, preFiles
+	return target, pre, preFiles, targetFiles
 }
 
 // writeComponent answers with one component (an htmx fragment).

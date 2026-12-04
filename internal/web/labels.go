@@ -511,6 +511,9 @@ func sentence(s string) string {
 // next to the box instead of at the top.
 const needConfirm = "Tick the box to confirm."
 
+// needFamilyConfirm is the same refusal for the chip family box of a restore (#1128).
+const needFamilyConfirm = "Tick the box to confirm the chip family."
+
 // testKind is how the outcome of one test is worded. A connection test (MQTT, sign-in provider) reads as a sentence:
 // "Connected to ..." and "<Refused>: <reason>." The channel tests keep the name of the test in front ("Webhook test:
 // sent, HTTP 200").

@@ -323,11 +323,11 @@ func TestBulkScopeRunButtonToneFollowsTheAction(t *testing.T) {
 // says what it does with its object, "Restore backup", like the trigger's verb.
 func TestRestorePageConfirmsWithADangerButton(t *testing.T) {
 	var b strings.Builder
-	c := restoreConfirmView{Sub: "kitchen", Action: "/tf/backups/4/restore", CSRF: "tok", CancelHref: "/tf/devices/1/backups", Ack: "I understand.", HasPreview: true}
+	c := restoreConfirmView{Sub: "kitchen", Action: "/tf/backups/4/restore", CSRF: "tok", CancelHref: "/tf/devices/1/backups", HasPreview: true}
 	if err := restoreConfirm(c).Render(context.Background(), &b); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(b.String(), `<button type="submit" class="btn btn-danger-solid">Restore backup</button>`) {
+	if !regexp.MustCompile(`<button[^>]*class="btn btn-danger-solid"[^>]*>Restore backup</button>`).MatchString(b.String()) {
 		t.Errorf("the restore's confirming button:\n%s", b.String())
 	}
 }

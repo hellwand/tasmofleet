@@ -54,6 +54,11 @@ type confirmPage struct {
 	Files       restore.FilesPlan
 
 	OlderDecoder bool // a side of the preview was made by an older decoder
+
+	// What a refused post carried, so the page it comes back to keeps the ticks and says which box is missing (#1128).
+	ConfirmTicked bool // the post ticked the one acknowledgement
+	FamilyTicked  bool // the post ticked the chip family box
+	FamilyMissing bool // the refusal is about the chip family box alone
 }
 
 // confirmData fills the page shared by the GET and the refusals. The live
@@ -217,6 +222,7 @@ func (h *handler) restoreStart(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("confirm") != "1" {
 		p := h.confirmData(r, b, d)
 		p.Error = needConfirm
+		p.FamilyTicked = r.PostFormValue("family_ok") == "1" // a box the person ticked stays ticked
 		h.renderConfirm(w, r, http.StatusUnprocessableEntity, p)
 		return
 	}
@@ -227,6 +233,14 @@ func (h *handler) restoreStart(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &need):
 		p := h.confirmData(r, b, d)
+		p.FamilyTicked = r.PostFormValue("family_ok") == "1"
+		if need.Family && !need.Major && !need.Lockout && need.MAC == "" && p.NeedFamily && !p.FamilyTicked {
+			// The page showed the chip family box and it was not ticked (a post without JavaScript): nothing changed
+			// since the page was shown, one box is missing. The rule itself stays Start's.
+			p.ConfirmTicked, p.FamilyMissing = true, true
+			h.renderConfirm(w, r, http.StatusUnprocessableEntity, p)
+			return
+		}
 		// Start names only the risks not yet allowed; merge them into the assessed ones so a risk the admin already
 		// accepted stays on the form (#1415).
 		p.NeedMajor, p.NeedFamily, p.NeedLockout = p.NeedMajor || need.Major, p.NeedFamily || need.Family, p.NeedLockout || need.Lockout
@@ -308,8 +322,8 @@ func (h *handler) restoreJob(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		h.notFound(w, r)
 	default:
-		target, pre, preFiles := h.jobBackups(r, p.Job)
-		jv := restoreJobOf(p.Base, p, target, pre, preFiles, h.filesProgress(p.Job.ID))
+		target, pre, preFiles, targetFiles := h.jobBackups(r, p.Job)
+		jv := restoreJobOf(p.Base, p, target, pre, preFiles, targetFiles, h.filesProgress(p.Job.ID))
 		v := h.view(r, jv.Title, "device", nil)
 		v.Crumbs = []ui.Crumb{{Label: p.Device.Name, Path: devPath(p.Device.ID, "")}, {Label: lastCrumb(p.Job)}}
 		h.show(w, r, http.StatusOK, "restore_job", v, restoreJobPage(jv))
@@ -332,8 +346,8 @@ func (h *handler) restoreStatus(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		h.notFound(w, r)
 	default:
-		target, pre, preFiles := h.jobBackups(r, p.Job)
-		_ = writeComponent(w, r, http.StatusOK, restoreStatusBody(restoreJobOf(p.Base, p, target, pre, preFiles, h.filesProgress(p.Job.ID)))) // a failed write means the client went away
+		target, pre, preFiles, targetFiles := h.jobBackups(r, p.Job)
+		_ = writeComponent(w, r, http.StatusOK, restoreStatusBody(restoreJobOf(p.Base, p, target, pre, preFiles, targetFiles, h.filesProgress(p.Job.ID)))) // a failed write means the client went away
 	}
 }
 

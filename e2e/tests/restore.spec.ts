@@ -42,20 +42,59 @@ test("admin restores a backup; the job ends verified", { tag: "@core" }, async (
   await expect(page.getByRole("heading", { name: "Restore backup" })).toBeVisible();
   await expect(page.getByText(/^plug-4m · backup from/)).toBeVisible();
 
-  // without the confirmation nothing starts
-  await page.getByRole("button", { name: "Restore backup" }).click();
-  await expect(page.getByText("Tick the box to confirm.")).toBeVisible();
-
-  // the decoder is off here, so the chip family cannot be checked: the ONE confirmation names it
-  await expect(page.locator("label", { hasText: /I understand/ })).toContainText(/same chip family/);
-  await page.getByLabel(/I understand/).check();
-  await page.getByRole("button", { name: "Restore backup" }).click();
+  // #1128: with JavaScript the button waits for the ticks. The decoder is off here, so the chip family cannot be checked
+  // and has a box of its own beside the one "Replace the settings and restart".
+  const go = page.getByRole("button", { name: "Restore backup" });
+  const ack = page.getByLabel("Replace the settings and restart");
+  const family = page.getByLabel(/belongs to the same chip family as plug-4m/);
+  await expect(go).toBeDisabled();
+  await ack.check();
+  await expect(go).toBeDisabled();
+  await family.check();
+  await expect(go).toBeEnabled();
+  await ack.uncheck();
+  await expect(go).toBeDisabled();
+  await ack.check();
+  await go.click();
   await expect(page.getByRole("heading", { name: "Restore backup" })).toBeVisible();
   await expect(page).toHaveURL(/\/restores\/\d+$/);
   await expect(page.locator("#restore-status")).toContainText("Restore finished.", { timeout: 90_000 });
   await expect(page.locator("#restore-status")).toContainText("Verified");
-  // every step is ticked off
-  await expect(page.locator("#restore-status .rs-step.is-done")).toHaveCount(5);
+  // every step that applies is ticked off: this backup holds no files, so there is no "Write the files" step
+  await expect(page.locator("#restore-status .rs-step.is-done")).toHaveCount(4);
+  await expect(page.locator("#restore-status")).not.toContainText("Write the files");
+});
+
+// Without JavaScript the button cannot wait for the ticks, so the server refuses a post and the page says which box is
+// missing and puts the focus on it (#1128). The refusal never starts anything: the consent is the tick, not the button.
+test("without JavaScript a refused restore post focuses the first box that is not ticked", async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false, extraHTTPHeaders: admin });
+  const page = await ctx.newPage();
+  try {
+    await page.goto(app.url + "/devices");
+    await page.getByRole("link", { name: "plug-4m", exact: true }).click();
+    await page.locator("nav.utabs").getByRole("link", { name: "Backups" }).click();
+    await page.getByRole("link", { name: "Restore…", exact: true }).first().click();
+    const go = page.getByRole("button", { name: "Restore backup" });
+    const ack = page.getByLabel("Replace the settings and restart");
+    const family = page.getByLabel(/belongs to the same chip family as plug-4m/);
+    await expect(go).toBeEnabled();
+
+    await go.click();
+    await expect(page.getByText("Tick the box to confirm.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Tick the box to confirm the chip family.")).toBeVisible();
+    await expect(family).toBeFocused(); // the first box on the page, above the confirm box
+    await expect(ack).toHaveAttribute("aria-invalid", "true");
+
+    await ack.check();
+    await go.click();
+    await expect(page.getByText("Tick the box to confirm the chip family.")).toBeVisible();
+    await expect(family).toBeFocused();
+    await expect(ack).toBeChecked(); // the tick the person gave stays
+    await expect(page).not.toHaveURL(/\/restores\/\d+$/);
+  } finally {
+    await ctx.close();
+  }
 });
 
 test("operators cannot restore or delete backups", { tag: "@core" }, async ({ page, request }) => {

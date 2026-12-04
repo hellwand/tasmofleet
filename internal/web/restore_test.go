@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,7 +86,8 @@ func (f *fakeRestore) StartWith(_ context.Context, actor string, b model.BackupI
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opts = append(f.opts, o)
-	if f.need != nil && !o.AllowMajorChange && f.need.Major {
+	// the service names only the risks the options do not allow yet, like the real preflight
+	if f.need != nil && ((!o.AllowMajorChange && f.need.Major) || (!o.AllowUnknownFamily && f.need.Family)) {
 		return restore.Job{}, f.need
 	}
 	if f.err != nil {
@@ -471,19 +473,23 @@ func TestRestoreConfirmPageShowsRefusalWithoutForm(t *testing.T) {
 	}
 }
 
-// Why: the risks the live checks found are named inside the one confirmation
-// (and travel as hidden fields), not asked for in a second round.
+// Why: the risks the live checks found are named inside the one confirmation, not asked for in a second round. The
+// firmware, lockout and MAC risks are covered by the one box and travel as hidden fields; only the chip family has a
+// box of its own (#1128).
 func TestRestoreConfirmNamesRisksUpFront(t *testing.T) {
 	e, _, rs := newDiffEnv(t)
 	rs.assess = restore.Assessment{Major: true, Family: true, MACUnknown: true, LiveMAC: "aa:bb:cc:00:00:01", Address: "10.0.0.1", Chip: "esp8266", Detail: "the backup is from firmware 15.6.0, the device runs 16.0.0"}
 	_, body := e.do(t, "GET", "/backups/1/restore", "admin", nil)
-	for _, want := range []string{`name="major_ok"`, `name="family_ok"`, "another firmware major version", "same chip family", "15.6.0", "Device at 10.0.0.1 reports MAC", "aa:bb:cc:00:00:01", "chip esp8266", "will be recorded as its identity", `name="expect_mac" value="aa:bb:cc:00:00:01"`} {
+	for _, want := range []string{`name="major_ok" value="1"`, `type="checkbox" name="family_ok"`, "same chip family", "15.6.0", "Device at 10.0.0.1 reports MAC", "aa:bb:cc:00:00:01", "chip esp8266", "will be recorded as its identity", `name="expect_mac" value="aa:bb:cc:00:00:01"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Count(body, `type="checkbox" name="`) != 1 {
-		t.Error("risks must not add checkboxes")
+	if strings.Count(body, `type="checkbox" name="`) != 2 {
+		t.Error("the risks add no box but the chip family's")
+	}
+	if strings.Contains(body, `type="hidden" name="family_ok"`) {
+		t.Error("the chip family consent is a box the person ticks, never a hidden field")
 	}
 }
 
@@ -622,9 +628,6 @@ func TestRestoreConfirmNamesTheMQTTLockout(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if !strings.Contains(body, "so TasmoFleet reaches it only over MQTT and may lose it") {
-		t.Error("the acknowledgement must name the risk")
-	}
 	rs.opts = nil
 	e.do(t, "POST", "/backups/1/restore", "admin", url.Values{"confirm": {"1"}, "lockout_ok": {"1"}})
 	if len(rs.opts) != 1 || !rs.opts[0].AllowMQTTLockout {
@@ -649,8 +652,8 @@ func TestRestoreConfirmOverMQTTSaysWhatCrossesTheBroker(t *testing.T) {
 	}
 	rs.assess = restore.Assessment{ViaMQTT: true, PathNote: "over MQTT (FileUpload)", Lockout: true, Detail: "this backup changes Topic; the device's HTTP API does not answer, so TasmoFleet reaches the device only over MQTT and may lose it"}
 	_, body = e.do(t, "GET", "/backups/1/restore", "admin", nil)
-	if !strings.Contains(body, "whose HTTP API does not answer") || strings.Contains(body, "Its files go over plain HTTP") {
-		t.Errorf("the acknowledgement must say that HTTP does not answer, and no file goes over HTTP without files:\n%s", body)
+	if !strings.Contains(body, "the device&#39;s HTTP API does not answer") || strings.Contains(body, "Its files go over plain HTTP") {
+		t.Errorf("the lockout banner must say that HTTP does not answer, and no file goes over HTTP without files:\n%s", body)
 	}
 }
 
@@ -675,7 +678,7 @@ func TestRestoreConfirmShowsTheFilesThatAreWrittenFirst(t *testing.T) {
 	rs.assess = filesAssess()
 	_, body := e.do(t, "GET", "/backups/1/restore", "admin", nil)
 	for _, want := range []string{"Files written first (3 files, 10.7 KiB)", "autoexec.be", "lib/heating.be", "Private key", "floorplan.jpg",
-		"Not in the backup", "Nothing on the device is deleted", "its 3 files are written", "The 3 files are written to the device", "cstacks-2", "· 3 files"} {
+		"Not in the backup", "Nothing on the device is deleted", "<li>Writes 3 files first</li>", "cstacks-2", "· 3 files"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -685,41 +688,35 @@ func TestRestoreConfirmShowsTheFilesThatAreWrittenFirst(t *testing.T) {
 	}
 }
 
-// Why (#855): the confirmation says "The 1 file are written" for a backup with one file: the
-// person reads the sentence they are about to agree to, and a grammar slip in it reads as a template
-// nobody looked at. The verb follows the count in the step text and in the acknowledgement alike.
-func TestRestoreConfirmUsesTheRightVerbForOneFile(t *testing.T) {
+// Why (#855): the confirmation said "The 1 file are written" for a backup with one file: the person reads the line
+// they are about to agree to, and a grammar slip in it reads as a template nobody looked at. The consequence names the
+// count with its noun in the right number (#1128).
+func TestRestoreConfirmUsesTheRightNounForOneFile(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files []restore.PlannedFile
-		want  []string
-		not   []string
+		want  string
+		not   string
 	}{
-		{"one file", []restore.PlannedFile{{Path: "/autoexec.be", Size: 1200}},
-			[]string{"The 1 file is written to the device", "its 1 file is written"}, []string{"1 file are", "1 files"}},
-		{"two files", []restore.PlannedFile{{Path: "/autoexec.be", Size: 1}, {Path: "/x.be", Size: 1}},
-			[]string{"The 2 files are written to the device", "its 2 files are written"}, []string{"2 files is", "2 file "}},
+		{"one file", []restore.PlannedFile{{Path: "/autoexec.be", Size: 1200}}, "<li>Writes 1 file first</li>", "1 files"},
+		{"two files", []restore.PlannedFile{{Path: "/autoexec.be", Size: 1}, {Path: "/x.be", Size: 1}}, "<li>Writes 2 files first</li>", "2 file "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _, rs := newDiffEnv(t)
 			rs.assess = restore.Assessment{Files: restore.FilesPlan{Files: tc.files, Bytes: 1200}}
 			_, body := e.do(t, "GET", "/backups/1/restore", "admin", nil)
-			for _, want := range tc.want {
-				if !strings.Contains(body, want) {
-					t.Errorf("missing %q", want)
-				}
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("missing %q", tc.want)
 			}
-			for _, not := range tc.not {
-				if strings.Contains(body, not) {
-					t.Errorf("must not contain %q", not)
-				}
+			if strings.Contains(body, tc.not) {
+				t.Errorf("must not contain %q", tc.not)
 			}
 		})
 	}
 }
 
 // Why (#324): a restore that cannot write the files (MQTT, no file system) must say so on the
-// page before the confirmation and must not word the acknowledgement as if files were written.
+// page before the confirmation and must not promise the files in its consequences.
 func TestRestoreConfirmSaysWhenTheFilesAreNotRestored(t *testing.T) {
 	e, _, rs := newDiffEnv(t)
 	a := filesAssess()
@@ -729,7 +726,7 @@ func TestRestoreConfirmSaysWhenTheFilesAreNotRestored(t *testing.T) {
 	if !strings.Contains(body, "Files need HTTP, and the device&#39;s HTTP API does not answer") || !strings.Contains(body, "not restored") {
 		t.Errorf("the reason is missing:\n%s", body)
 	}
-	if strings.Contains(body, "are written (files of the same name") || strings.Contains(body, "Files written first") {
+	if strings.Contains(body, "Writes 3 files first") || strings.Contains(body, "Files written first") {
 		t.Error("the page promises files that will not be written")
 	}
 }
@@ -778,7 +775,7 @@ func TestFinishedRestoreShowsTheFilesSummaryWithoutProgress(t *testing.T) {
 		t.Error("no per-file list without progress")
 	}
 	_, plain := e.do(t, "GET", "/restores/3/status", "admin", nil)
-	if !strings.Contains(plain, "No files in this backup") || strings.Contains(plain, "settings and files from") {
+	if strings.Contains(plain, "settings and files from") || strings.Contains(plain, "Write the files") {
 		t.Errorf("a restore without files:\n%s", plain)
 	}
 }
@@ -873,5 +870,227 @@ func TestDriftNamesLimitedFirmwareWithoutRetry(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(body), "retry") || strings.Contains(strings.ToLower(body), "try again") {
 		t.Error("no retry offer for a device that cannot answer")
+	}
+}
+
+// boxes are the checkboxes of the confirmation form by name.
+func boxes(body string) []string {
+	return regexp.MustCompile(`<input type="checkbox" name="[a-z_]+"[^>]*>`).FindAllString(body, -1)
+}
+
+// Why (#1128): the restore asks one thing, "replace the settings and restart". The firmware, lockout and MAC risks are
+// named in their banners and covered by that one box (they stay hidden fields); only the chip family, which the
+// banners cannot make the person look at, gets a box of its own, and only when it could not be checked. A hidden
+// family_ok would make that consent a default nobody gave.
+func TestRestoreConfirmAsksOneBoxAndAChipFamilyBoxOnlyWhenItIsNeeded(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.assess = restore.Assessment{Major: true, Lockout: true, MACUnknown: true, LiveMAC: "aa:bb:cc:00:00:01", Address: "10.0.0.1", Chip: "esp8266", Detail: "the backup is from firmware 15.6.0, the device runs 16.0.0"}
+	_, body := e.do(t, "GET", "/backups/1/restore", "admin", nil)
+	if got := boxes(body); len(got) != 1 || !strings.Contains(got[0], `name="confirm"`) {
+		t.Errorf("want the one confirm box, got %v", got)
+	}
+	for _, want := range []string{"Replace the settings and restart", "<li>Restarts the device</li>", "<li>Replaces its settings</li>",
+		"<li>Brings back the Wi-Fi, MQTT and web passwords of that time</li>", `name="major_ok" value="1"`, `name="lockout_ok" value="1"`, `name="expect_mac" value="aa:bb:cc:00:00:01"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(body, `name="family_ok"`) {
+		t.Error("no chip family box when the family could be checked")
+	}
+	if strings.Contains(body, "I understand") {
+		t.Error("the long acknowledgement is gone")
+	}
+
+	rs.assess.Family = true
+	_, body = e.do(t, "GET", "/backups/1/restore", "admin", nil)
+	got := boxes(body)
+	if len(got) != 2 || !strings.Contains(got[0], `name="family_ok"`) || !strings.Contains(got[1], `name="confirm"`) || !strings.Contains(body, "same chip family as") {
+		t.Fatalf("want the family_ok box first (it sits under the banners that explain it), then confirm, got %v", got)
+	}
+	if strings.Contains(body, `type="hidden" name="family_ok"`) {
+		t.Error("family_ok must not be a hidden field")
+	}
+	if strings.Contains(got[0], "checked") || strings.Contains(got[0], "autofocus") || strings.Contains(got[1], "checked") || strings.Contains(got[1], "autofocus") {
+		t.Errorf("a first visit starts with nothing ticked or focused: %v", got)
+	}
+}
+
+// Why (#1128, T18): the transport details are not the decision: they sit in a closed fold, and the safety backup's undo
+// promise stays a line of its own. The one sentence that says who else the broker hands the configuration to is a
+// disclosure, and the reason the page carries no broker ACL notice, so it stays outside the fold.
+func TestRestoreConfirmKeepsTransportDetailsInAClosedFold(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.assess = restore.Assessment{ViaMQTT: true, PathNote: "over MQTT (FileUpload)"}
+	_, body := e.do(t, "GET", "/backups/1/restore", "admin", nil)
+	fold := between(body, `<details class="fold rs-more">`, `</details>`)
+	for _, want := range []string{"Over MQTT (FileUpload)", "web passwords"} {
+		if !strings.Contains(fold, want) {
+			t.Errorf("the fold lacks %q:\n%s", want, fold)
+		}
+	}
+	if strings.Contains(body, `<details class="fold rs-more" open`) {
+		t.Error("the fold starts closed")
+	}
+	rest := strings.Replace(body, fold, "", 1)
+	if strings.Contains(fold, "travels over your MQTT broker") || !strings.Contains(rest, `<p class="rs-broker">The configuration travels over your MQTT broker`) ||
+		!strings.Contains(rest, "without a broker ACL that is every client of the broker") || !strings.Contains(rest, "Backed up first, so you can undo this.") {
+		t.Errorf("the broker reach is a disclosure (T18) and stays in plain sight, the undo line too; only the details are in the fold:\n%s", body)
+	}
+}
+
+// Why (#1128, rubric a): the chip family consent is the person's own tick. A post that ticks the confirm box and not the
+// chip family box (no JavaScript) is refused by Start, never started, and the page says which box is missing: it keeps
+// the tick it has, puts the focus and the error on the family box and does not claim that something changed.
+func TestRestoreRefusesAPostWithoutTheChipFamilyBox(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.assess = restore.Assessment{Family: true, Detail: "the chip family of the backup could not be checked"}
+	rs.need = &restore.OverrideError{Family: true, Detail: "the chip family of the backup could not be checked"}
+	resp, body := e.do(t, "POST", "/backups/1/restore", "admin", url.Values{"confirm": {"1"}})
+	if resp.StatusCode != 422 || len(rs.jobs) != 0 {
+		t.Fatalf("status %d, jobs %d\n%s", resp.StatusCode, len(rs.jobs), body)
+	}
+	if len(rs.opts) != 1 || rs.opts[0].AllowUnknownFamily {
+		t.Errorf("the family consent must never be assumed: %+v", rs.opts)
+	}
+	got := boxes(body)
+	if len(got) != 2 {
+		t.Fatalf("want two boxes: %v", got)
+	}
+	if !strings.Contains(got[1], "checked") || strings.Contains(got[1], "autofocus") ||
+		!strings.Contains(got[0], "autofocus") || !strings.Contains(got[0], `aria-invalid="true"`) || strings.Contains(got[0], "checked") {
+		t.Errorf("confirm stays ticked, the family box is invalid and focused: %v", got)
+	}
+	if !strings.Contains(body, needFamilyConfirm) || strings.Contains(body, "Something changed") {
+		t.Errorf("one box is missing, nothing changed:\n%s", body)
+	}
+	// ticking it starts the restore
+	rs.need = nil
+	if resp, _ := e.do(t, "POST", "/backups/1/restore", "admin", url.Values{"confirm": {"1"}, "family_ok": {"1"}}); resp.StatusCode != 303 || !rs.opts[len(rs.opts)-1].AllowUnknownFamily {
+		t.Errorf("with both boxes: %d %+v", resp.StatusCode, rs.opts)
+	}
+}
+
+// Why (#1128): the family box is only "the one missing box" when that is all that is wrong. When the refusal names a
+// risk the page did not show (the firmware, here), the person has to read it first: "Something changed" stays.
+func TestRestoreFamilyRefusalWithAnotherNewRiskStillSaysSomethingChanged(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.assess = restore.Assessment{Family: true, Detail: "the chip family of the backup could not be checked"}
+	rs.need = &restore.OverrideError{Family: true, Major: true, Detail: "the backup is from firmware 15.6.0, the device runs 16.0.0"}
+	resp, body := e.do(t, "POST", "/backups/1/restore", "admin", url.Values{"confirm": {"1"}})
+	if resp.StatusCode != 422 || !strings.Contains(body, "Something changed") || !strings.Contains(body, `name="major_ok"`) {
+		t.Errorf("%d\n%s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, needFamilyConfirm) {
+		t.Error("the family box is not the only thing missing")
+	}
+	if got := boxes(body); len(got) != 2 || strings.Contains(got[0], "autofocus") || strings.Contains(got[1], "checked") {
+		t.Errorf("the person confirms again, the focus is not sent to the family box: %v", got)
+	}
+}
+
+// Why (#1128): a refused post without the confirm box puts the focus on that box, and a chip family box the person had
+// ticked stays ticked, so they do not tick it twice. The server never starts anything.
+func TestRestoreUntickedConfirmFocusesItAndKeepsTheFamilyTick(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.assess = restore.Assessment{Family: true, Detail: "the chip family of the backup could not be checked"}
+	resp, body := e.do(t, "POST", "/backups/1/restore", "admin", url.Values{"family_ok": {"1"}})
+	if resp.StatusCode != 422 || len(rs.opts) != 0 {
+		t.Fatalf("status %d, Start called %d times", resp.StatusCode, len(rs.opts))
+	}
+	got := boxes(body)
+	if len(got) != 2 {
+		t.Fatalf("want two boxes: %v", got)
+	}
+	if !strings.Contains(got[1], "autofocus") || !strings.Contains(got[1], `aria-invalid="true"`) || strings.Contains(got[1], "checked") ||
+		!strings.Contains(got[0], "checked") || strings.Contains(got[0], "autofocus") {
+		t.Errorf("confirm focused and invalid, family kept: %v", got)
+	}
+	if !strings.Contains(body, needConfirm) || strings.Contains(body, "Something changed") {
+		t.Errorf("the refusal names the box:\n%s", body)
+	}
+}
+
+// Why (#1128): with both boxes unticked the focus goes to the first box on the page, which is the chip family box (it
+// sits under the banners that explain it), and both boxes say they are missing; the focus never lands on the second.
+func TestRestoreNothingTickedFocusesTheFirstBoxOnThePage(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.assess = restore.Assessment{Family: true, Detail: "the chip family of the backup could not be checked"}
+	resp, body := e.do(t, "POST", "/backups/1/restore", "admin", url.Values{})
+	got := boxes(body)
+	if resp.StatusCode != 422 || len(rs.opts) != 0 || len(got) != 2 {
+		t.Fatalf("status %d, Start called %d times, boxes %v", resp.StatusCode, len(rs.opts), got)
+	}
+	if !strings.Contains(got[0], `name="family_ok"`) || !strings.Contains(got[0], "autofocus") || strings.Contains(got[1], "autofocus") ||
+		!strings.Contains(got[0], `aria-invalid="true"`) || !strings.Contains(got[1], `aria-invalid="true"`) {
+		t.Errorf("the family box is first and focused, both are marked: %v", got)
+	}
+	if !strings.Contains(body, needFamilyConfirm) || !strings.Contains(body, needConfirm) {
+		t.Errorf("both refusals are named:\n%s", body)
+	}
+}
+
+// Why (#1128): the progress page opens with what is going on. A running restore says "Restoring <device>…" in an accent
+// banner and keeps the leave note under it, next to the steps instead of 480 px away; a replace keeps its own words and
+// has no such banner, and neither says it once the job is over.
+func TestRestoreProgressSaysWhatIsRunningAndKeepsReplaceWords(t *testing.T) {
+	e, _, rs := newDiffEnv(t)
+	rs.jobs = map[store.RestoreID]restore.Job{
+		1: {ID: 1, DeviceID: 1, BackupID: 1, State: store.RestoreSending, PreBackupID: 4, CreatedAt: time.Now()},
+		2: {ID: 2, DeviceID: 1, BackupID: 1, Kind: store.KindReplace, NewMAC: "aa:bb:cc:00:00:02", State: store.RestoreSending, PreBackupID: 4, CreatedAt: time.Now()},
+		3: {ID: 3, DeviceID: 1, BackupID: 1, State: store.RestoreDone, Verified: true, PreBackupID: 4, Detail: "restored", CreatedAt: time.Now()},
+	}
+	_, run := e.do(t, "GET", "/restores/1", "admin", nil)
+	banner := between(run, `banner t-accent`, `</div></div>`)
+	if !strings.Contains(run, "Restoring ") || !strings.Contains(run, "…") || !strings.Contains(banner, "You can leave this page") {
+		t.Errorf("a running restore: banner with the leave note\n%s", run)
+	}
+	if strings.Count(run, "You can leave this page") != 1 || strings.Index(run, "You can leave this page") > strings.Index(run, `class="rs-progress"`) {
+		t.Errorf("the leave note stands once, above the steps:\n%s", run)
+	}
+	_, rep := e.do(t, "GET", "/restores/2", "admin", nil)
+	if strings.Contains(rep, "Restoring ") || strings.Contains(rep, "banner t-accent") || !strings.Contains(rep, "Replace device") || !strings.Contains(rep, `id="restore-status"`) || !strings.Contains(rep, `class="rs-leave"`) {
+		t.Errorf("a replace job keeps its title, #restore-status and its own leave note, with no Restoring banner:\n%s", rep)
+	}
+	if strings.Contains(rep, "Write the files") || strings.Contains(rep, "Verify settings and files") || !strings.Contains(rep, "Verify settings and take over the entry") {
+		t.Errorf("a replace job of a backup without files leaves the files step out and does not name files in its last step:\n%s", rep)
+	}
+	_, done := e.do(t, "GET", "/restores/3/status", "admin", nil)
+	if strings.Contains(done, "Restoring ") {
+		t.Errorf("a finished job is not restoring:\n%s", done)
+	}
+}
+
+// Why (#1128): the steps are the ones that apply. A backup that has no files row gets no "Write the files" step (it
+// used to be listed and ticked off with "no files"), and the numbers follow what is shown. The step a job is at is
+// never hidden, whatever the stored rows say: the person must see where it is. A backup that holds files (or one whose
+// row is gone, which says nothing) keeps all five. The rule is the stored rows' own, so it holds after a restart.
+// A backup whose files the restore leaves alone (files off) still has the row and so still shows the step.
+func TestRestoreProgressLeavesOutTheFilesStepOfABackupWithoutFiles(t *testing.T) {
+	e, bk, rs := newDiffEnv(t)
+	rs.jobs = map[store.RestoreID]restore.Job{
+		1: {ID: 1, DeviceID: 1, BackupID: 1, State: store.RestoreWaiting, PreBackupID: 4, CreatedAt: time.Now()},
+		2: {ID: 2, DeviceID: 1, BackupID: 1, State: store.RestoreFiles, Detail: "writing a.be", PreBackupID: 4, CreatedAt: time.Now()},
+		3: {ID: 3, DeviceID: 1, BackupID: 99, State: store.RestoreWaiting, PreBackupID: 4, CreatedAt: time.Now()}, // the backup is gone
+	}
+	_, none := e.do(t, "GET", "/restores/1/status", "admin", nil)
+	if strings.Contains(none, "Write the files") || strings.Count(none, `class="rs-step `) != 4 || !strings.Contains(none, `<span class="rs-mark" aria-hidden="true">4</span>`) || strings.Contains(none, `aria-hidden="true">5</span>`) {
+		t.Errorf("no files row: four steps numbered 1 to 4:\n%s", none)
+	}
+	if strings.Contains(none, "Verify settings and files") || !strings.Contains(none, "Verify settings<") {
+		t.Errorf("the last step does not name files the page says there are none of:\n%s", none)
+	}
+	_, at := e.do(t, "GET", "/restores/2/status", "admin", nil)
+	if !strings.Contains(at, "Write the files") || strings.Count(at, `class="rs-step `) != 5 {
+		t.Errorf("the step the job is at is never hidden:\n%s", at)
+	}
+	_, gone := e.do(t, "GET", "/restores/3/status", "admin", nil)
+	if !strings.Contains(gone, "Write the files") {
+		t.Errorf("a backup that is gone says nothing about files:\n%s", gone)
+	}
+	bk.list = append(bk.list, model.Backup{ID: 8, DeviceID: 1, Kind: model.BackupFiles, TakenAt: bk.list[3].TakenAt, Version: "15.6.0"}) // beside backup 1
+	_, with := e.do(t, "GET", "/restores/1/status", "admin", nil)
+	if !strings.Contains(with, "Write the files") || !strings.Contains(with, "Verify settings and files") || strings.Count(with, `class="rs-step `) != 5 {
+		t.Errorf("a backup with a files row keeps all five steps:\n%s", with)
 	}
 }

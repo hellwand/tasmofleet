@@ -999,3 +999,48 @@
     document.addEventListener("DOMContentLoaded", start);
   }
 })();
+
+// A submit button with data-needs-ticks stays disabled while a checkbox of its form is not ticked (the restore's
+// "Replace the settings and restart"). It is a convenience, never the consent: the server refuses a post without the
+// ticks, so without this file the button is drawn enabled and the refusal names the box and focuses it. The state is
+// read from the boxes on load, on every change and when a page comes back from the back/forward cache, and is never
+// stored. A form that is being sent keeps the buttons the busy code set.
+(function () {
+  "use strict";
+
+  function sync(root) {
+    root.querySelectorAll("button[data-needs-ticks]").forEach(function (b) {
+      var form = b.form;
+      if (!form || form.hasAttribute("data-busy")) {
+        return;
+      }
+      b.disabled = Array.prototype.some.call(
+        form.querySelectorAll("input[type=checkbox]"),
+        function (c) {
+          return !c.checked && !c.disabled;
+        },
+      );
+    });
+  }
+  document.addEventListener("change", function (e) {
+    var form =
+      e.target instanceof Element ? e.target.closest("form") : null;
+    if (form) {
+      sync(form);
+    }
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    sync(document);
+  });
+  // after the busy code re-enabled the buttons of a form that came back from the cache
+  window.addEventListener("pageshow", function () {
+    window.setTimeout(function () {
+      sync(document);
+    }, 0);
+  });
+  document.addEventListener("htmx:afterSettle", function (e) {
+    if (e.target instanceof Element) {
+      sync(e.target);
+    }
+  });
+})();

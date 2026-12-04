@@ -722,6 +722,26 @@ differs from the STORED value, never from what the page loaded with: the server 
 so a refused save, which draws the typed values, still reads as unsaved and still warns on leaving (#1358). A secret
 carries none, because it is never rendered back.
 
+A submit button with `data-needs-ticks` (a `ui.Btn` `Attrs` entry, `form.js`) stays disabled while a checkbox of its form
+is not ticked, and is drawn enabled without JavaScript. It is a convenience, never the consent: the server refuses a post
+without the ticks and the refused page keeps the boxes that were ticked, puts `autofocus` and `aria-invalid` on the first
+box that is not and shows the refusal beside it. The state is read from the boxes on load, on every change, after an htmx
+swap and when a page comes back from the back/forward cache; it is never stored and a form that is being sent keeps the
+buttons the busy code set. The restore confirmation (#1128) uses it: the card "What happens" lists three consequences
+(restarts the device, replaces its settings, brings back the Wi-Fi, MQTT and web passwords of that time), a line that says the
+state is backed up first, and a closed fold "How it reaches the device" for the path and the transport details. Over MQTT the
+one sentence about who else the broker hands the configuration to stays outside the fold, because it is a disclosure and
+the reason the page carries no broker ACL notice (T18). One box,
+"Replace the settings and restart", covers the firmware, MQTT lockout and MAC risks, which stay warn or danger banners and
+hidden fields; the chip family, which the banners cannot make a person look at, has a second box of its own, above the first and
+next to the banners that explain it, only when it could not be checked; a refused post puts the focus on the first box
+that is missing, in that order. The disabled button deviates from the guideline "submit stays enabled until the request
+starts" on purpose (the decision of #1128); the refusal without JavaScript is the fallback. A restore with neither a preview nor files gives that card the whole width and
+says "No preview: this backup cannot be compared with the device." in it. The progress page of a restore (not a replace)
+opens with an accent banner "Restoring <device>…" that holds the leave note, and leaves out the "Write the files" step
+when the restored backup has no files row (judged from the stored rows; the step the job is at is never hidden); the steps
+are numbered as shown.
+
 The rule form (the rule page, #1140) is the third place that decides "unsaved", and it follows a different rule on purpose:
 most of its fields are checkboxes and chips that `policy.js` adds, which have no stored twin to compare with, so
 `form[data-warn-leave]` (`form.js`) compares the form's name/value pairs, sorted, with what the page loaded with (a value

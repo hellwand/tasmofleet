@@ -14019,26 +14019,34 @@ main.bare {
   font-size: var(--fs-ui);
   color: var(--color-text-2);
 }
-.rs-steps-text {
+.rs-conseq {
   margin: 0;
   padding-left: var(--sp-18);
-  font-size: var(--fs-ui);
-  color: var(--color-text-2);
+  font-size: var(--fs-body);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
 }
-.rs-path,
-.rs-cred,
-.rs-fnote {
+.rs-undo,
+.rs-broker,
+.rs-nopreview {
   margin: 0;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-ui);
+  color: var(--color-text-2);
+}
+.rs-more > p {
+  margin: var(--sp-6) 0 0;
+  font-size: var(--fs-ui);
   color: var(--color-text-2);
 }
 .rs-form {
   display: flex;
   flex-direction: column;
   gap: var(--sp-10);
+}
+.rs-checks {
+  display: flex;
+  flex-direction: column; /* the boxes read as one group; the rows keep the .ucheck height */
 }
 .rs-ack {
   align-items: flex-start;
@@ -14144,8 +14152,8 @@ main.bare {
   font-size: var(--fs-meta);
   color: var(--color-text-2);
 }
-.rs-what .rs-steps-text {
-  margin-bottom: var(--sp-2);
+.rs-what > .rs-more {
+  margin: 0;
 }
 
 /* Replace device (#419-D): the form card fills the wide stack, the side cards are the narrow one */

@@ -55,18 +55,19 @@ test.describe("restore over MQTT", () => {
     await page.getByRole("link", { name: "Restore…", exact: true }).first().click();
     await expect(page.getByRole("heading", { name: "Restore backup" })).toBeVisible();
     // the page names the path, and it is not the HTTP download
-    await expect(page.locator(".rs-path")).toContainText("MQTT");
+    await expect(page.locator(".rs-more")).toContainText("MQTT");
     await aclShots(page, "restore-confirm");
-    await expect(page.locator(".rs-cred")).toContainText("MQTT broker");
-    // #1078: the confirmation of a restore over MQTT states the broker's reach in its transport sentence, without the notice
-    await expect(page.locator(".rs-cred")).toContainText("without a broker ACL that is every client of the broker");
+    await expect(page.locator(".rs-broker")).toContainText("MQTT broker");
+    // #1078: the confirmation of a restore over MQTT states the broker's reach in a line outside the fold, without the notice
+    await expect(page.locator(".rs-broker")).toContainText("without a broker ACL that is every client of the broker");
     await expect(aclNotice(page)).toHaveCount(0);
-    await page.getByLabel(/I understand/).check();
+    await page.getByLabel("Replace the settings and restart").check();
+    await page.getByLabel(/belongs to the same chip family/).check();
     await page.getByRole("button", { name: "Restore backup" }).click();
     await expect(page).toHaveURL(/\/restores\/\d+$/);
     await expect(page.locator("#restore-status")).toContainText("Restore finished.", { timeout: 120_000 });
     await expect(page.locator("#restore-status")).toContainText("uploaded over MQTT");
-    await expect(page.locator("#restore-status .rs-step.is-done")).toHaveCount(5);
+    await expect(page.locator("#restore-status .rs-step.is-done")).toHaveCount(4); // no files in this backup: no "Write the files" step
 
     // the device password never reaches the audit log
     const audit = await page.request.get(mqApp.url + "/audit", { headers: admin });

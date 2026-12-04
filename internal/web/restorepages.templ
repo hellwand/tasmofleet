@@ -14,46 +14,52 @@ templ restoreConfirm(c restoreConfirmView) {
 			if c.OlderDecoder {
 				@olderDecoderHint()
 			}
-			@ui.CardStacks(2) {
-				@ui.CardStack(1) {
-					if c.HasPreview {
-						<section class="rs-changes">
-							<h2>What will change ({ plural(len(c.Changes), "setting") })</h2>
-							if len(c.Changes) > 0 {
-								<div class="rs-grid rs-headrow"><span>Setting</span><span>Now on the device</span><span>After restore</span></div>
-								for _, r := range c.Changes {
-									<div class="rs-grid rs-row"><span class="rs-key">{ r.Key }</span><span class="rs-now">{ r.Old }</span><span>{ r.New }</span></div>
+			@ui.CardStacks(c.Columns()) {
+				if c.HasPreview || c.Files != nil {
+					@ui.CardStack(1) {
+						if c.HasPreview {
+							<section class="rs-changes">
+								<h2>What will change ({ plural(len(c.Changes), "setting") })</h2>
+								if len(c.Changes) > 0 {
+									<div class="rs-grid rs-headrow"><span>Setting</span><span>Now on the device</span><span>After restore</span></div>
+									for _, r := range c.Changes {
+										<div class="rs-grid rs-row"><span class="rs-key">{ r.Key }</span><span class="rs-now">{ r.Old }</span><span>{ r.New }</span></div>
+									}
+								} else {
+									<p class="rs-none">No setting changes: the backup matches the newest other backup of this device.</p>
 								}
-							} else {
-								<p class="rs-none">No setting changes: the backup matches the newest other backup of this device.</p>
-							}
-						</section>
-					} else {
-						<section class="rs-changes"><h2>What will change</h2><p class="rs-none">No decoded backups are available to preview the change.</p></section>
-					}
-					if c.Files != nil {
-						<section class="rs-changes rs-files">
-							<h2>{ c.Files.Title }</h2>
-							@restoreFileList(c.Files.Rows)
-							<p class="rs-none rs-files-foot">{ c.Files.Foot }</p>
-						</section>
+							</section>
+						}
+						if c.Files != nil {
+							<section class="rs-changes rs-files">
+								<h2>{ c.Files.Title }</h2>
+								@restoreFileList(c.Files.Rows)
+								<p class="rs-none rs-files-foot">{ c.Files.Foot }</p>
+							</section>
+						}
 					}
 				}
 				@ui.CardStack(1) {
 					@ui.CardOf(ui.CardData{Class: "rs-what"}) {
 						<h2>What happens</h2>
-						<ol class="rs-steps-text">
-							for _, t := range c.StepsText {
+						if !c.HasPreview {
+							<p class="rs-nopreview">No preview: this backup cannot be compared with the device.</p>
+						}
+						<ul class="rs-conseq">
+							for _, t := range c.Consequences {
 								<li>{ t }</li>
 							}
-						</ol>
-						if c.Path != "" {
-							<p class="rs-path">{ c.Path }</p>
+						</ul>
+						<p class="rs-undo">{ c.Undo }</p>
+						if c.Broker != "" {
+							<p class="rs-broker">{ c.Broker }</p>
 						}
-						<p class="rs-cred">{ c.Cred }</p>
-						if c.FilesNote != "" {
-							<p class="rs-fnote">{ c.FilesNote }</p>
-						}
+						<details class="fold rs-more">
+							<summary>How it reaches the device</summary>
+							for _, t := range c.More {
+								<p>{ t }</p>
+							}
+						</details>
 						if c.FilesWarn != "" {
 							@ui.Banner(ui.BannerData{Tone: ui.ToneWarn, Text: c.FilesWarn})
 						}
@@ -68,16 +74,27 @@ templ restoreConfirm(c restoreConfirmView) {
 							for _, f := range c.Hidden {
 								<input type="hidden" name={ f.Key } value={ f.Value }/>
 							}
-							<label class={ "ucheck", "rs-ack", templ.KV("is-invalid", c.Missing) }>
-								<input type="checkbox" name="confirm" value="1" if c.Missing { aria-invalid="true" aria-describedby="rs-ack-err" }/>
-								<span>{ c.Ack }</span>
-							</label>
-							if c.Missing {
-								<p class="ufield-err" id="rs-ack-err" role="alert">{ needConfirm }</p>
-							}
+							<div class="rs-checks">
+								if c.NeedFamily {
+									<label class={ "ucheck", "rs-ack", templ.KV("is-invalid", c.FamilyMissing) }>
+										<input type="checkbox" name="family_ok" value="1" checked?={ c.FamilyTicked } autofocus?={ c.FamilyMissing } if c.FamilyMissing { aria-invalid="true" aria-describedby="rs-fam-err" }/>
+										<span>{ c.FamilyLabel }</span>
+									</label>
+									if c.FamilyMissing {
+										<p class="ufield-err" id="rs-fam-err" role="alert">{ needFamilyConfirm }</p>
+									}
+								}
+								<label class={ "ucheck", "rs-ack", templ.KV("is-invalid", c.Missing) }>
+									<input type="checkbox" name="confirm" value="1" checked?={ c.ConfirmTicked } autofocus?={ c.Missing && !c.FamilyMissing } if c.Missing { aria-invalid="true" aria-describedby="rs-ack-err" }/>
+									<span>{ restoreAck }</span>
+								</label>
+								if c.Missing {
+									<p class="ufield-err" id="rs-ack-err" role="alert">{ needConfirm }</p>
+								}
+							</div>
 							<div class="rs-acts">
 								@ui.Button(ui.Btn{Label: "Cancel", Href: c.CancelHref})
-								@ui.Button(ui.Btn{Label: restoreVerb, Kind: "danger-solid", Type: "submit"})
+								@ui.Button(ui.Btn{Label: restoreVerb, Kind: "danger-solid", Type: "submit", Attrs: templ.Attributes{"data-needs-ticks": ""}})
 							</div>
 						</form>
 					}
@@ -110,6 +127,9 @@ templ restoreStatusBody(v restoreJobView) {
 			aria-busy="true"
 		}
 	>
+		if v.Restoring != "" {
+			@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Title: v.Restoring, Text: restoreLeaveNote})
+		}
 		if v.Done {
 			@ui.Banner(ui.BannerData{Tone: ui.ToneOK, Title: v.Lead, Text: v.Banner.Plain(), TextStamp: v.Banner})
 		}
@@ -148,8 +168,8 @@ templ restoreStatusBody(v restoreJobView) {
 			}
 		}
 		<div class="rs-acts">
-			if v.Running {
-				<span class="rs-leave">You can leave this page; the job continues and is listed on the device's Backups tab.</span>
+			if v.Running && v.Restoring == "" {
+				<span class="rs-leave">{ restoreLeaveNote }</span>
 			}
 			if v.RollbackHref != "" {
 				@ui.Button(ui.Btn{Label: v.RollbackText, Href: v.RollbackHref})
