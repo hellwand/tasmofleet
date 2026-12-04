@@ -10,7 +10,9 @@
 # linux/amd64 only (decided in #896): the toolchains are fetched at run time, and only amd64 was measured.
 # Python is pinned to a minor (3.13), not to the floating 3-slim: Tasmota's PlatformIO platforms refuse a Python
 # they do not list ("Python version must be 3.10 ... 3.14"), and 3-slim moved to 3.15 first. Raise the minor only
-# when a real build with the new one passes. The digest and PLATFORMIO_VERSION are bumped by Renovate (renovate.json).
+# when a real build with the new one passes: a rule in renovate.json switches off major and minor updates of this
+# image (a grouped base-image PR with 3.15 would pass the check, which does not compile Tasmota, and then break every
+# build). The digest and PLATFORMIO_VERSION are bumped by Renovate.
 
 ARG GO_VERSION=1.27
 ARG PLATFORMIO_VERSION=6.2.0

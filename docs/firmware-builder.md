@@ -54,6 +54,11 @@ Named volumes work out of the box. For a bind mount the directory must belong to
 as root and the build fails: `mkdir -p /srv/builder/cache /srv/builder/work && chown -R 65532:65532 /srv/builder`. On
 Unraid use [deploy/unraid/tasmofleet-builder.xml](../deploy/unraid/tasmofleet-builder.xml) (copy it to
 `/boot/config/plugins/dockerMan/templates-user/`; the same `chown` applies to its two paths).
+The Unraid template runs the builder on the default `bridge` network and publishes port 8095 on the Unraid host, so
+every device that reaches the host can reach the port (the token still guards it). Keep the port off the router and
+limit it with the Unraid firewall or a VLAN to the host of TasmoFleet. A TasmoFleet container on `br0` (as in its own
+template) reaches the builder at `http://<unraid host>:8095` only when Unraid's setting "Host access to custom
+networks" is on; with it off, put both containers on one custom Docker network instead.
 
 | Variable                    | Default      | Meaning                                                                                   |
 | --------------------------- | ------------ | ----------------------------------------------------------------------------------------- |
@@ -136,7 +141,7 @@ Build scripts of a profile can write into `/cache`, which every later build reus
 not trust, delete the cache volume** so nothing it left behind is used again:
 
 ```sh
-docker compose stop tasmofleet-builder
+docker compose rm --stop --force tasmofleet-builder   # stopping is not enough: a stopped container still holds the volume
 docker volume rm <project>_builder-cache      # a bind mount: delete the folder's contents instead
 docker compose up -d tasmofleet-builder
 ```

@@ -144,7 +144,9 @@ remembers to renew it, and the project page showed the UI of 0.28.0 next to a de
   feature cannot be exercised that way is not done: the release report says so, names what was not exercised, and
   the exercise is done on a test device before the next release builds on that feature.
 - **The release is done** when the tag run has published the image and the GitHub release, the deploy and both
-  checks above passed, and the announcement is edited. The report to the maintainer records the result: the
+  checks above passed, and the announcement is edited. A red `publish builder image` job does not stop the release
+  (it runs after `publish`, nothing waits for it, and the run's overall result is then "failure"): re-run that job or
+  open an issue, and say so in the release report. The report to the maintainer records the result: the
   version, the pages looked at, the feature that was exercised (what was done, what came out) and anything not
   exercised.
 - **Close the release's milestone** (`X.Y` for a minor, the minor's milestone for its patches) once the announcement

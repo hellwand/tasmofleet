@@ -52,6 +52,13 @@
       "groupName": "Docker base images"
     },
     {
+      "description": "Dockerfile.builder: the Python minor moves only by hand, after a real Tasmota build passes with it (#896); digest updates stay on",
+      "matchFileNames": ["Dockerfile.builder"],
+      "matchPackageNames": ["docker.io/library/python"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
       "description": "The pinned Playwright container image (digest included, in _checks.yml, nightly.yml, pages.yml) and @playwright/test must match: one PR",
       "matchDepNames": ["mcr.microsoft.com/playwright", "@playwright/test"],
       "groupName": "Playwright"

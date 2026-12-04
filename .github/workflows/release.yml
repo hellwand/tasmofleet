@@ -20,8 +20,9 @@
 # publish  the image to ghcr.io and Docker Hub (_image.yml, mode release), only when guards and binaries
 #          succeeded, so no image ships without its archives. The only job that can push a tag image:
 #          _image.yml refuses mode release for anything but a tag push.
-# builder-image  the optional firmware builder image (_builder-image.yml, #896), after the guards. Nothing waits for it
-#          and its failure holds back no other job: the release does not depend on it.
+# builder-image  the optional firmware builder image (_builder-image.yml, #896), after publish succeeded, so a
+#          tag whose release never went out gets no builder image either. Nothing waits for it and its failure
+#          holds back no other job: the release does not depend on it.
 # release  the GitHub release, its notes the CHANGELOG.md section and the archives with SHA256SUMS
 #          attached, only when publish and binaries succeeded.
 # pages    the static demo, only when the release was made.
@@ -186,8 +187,8 @@ jobs:
   # holds back the main image, the GitHub release or the demo site. Not part of the dry run: it publishes.
   builder-image:
     name: publish builder image
-    needs: guards
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.guards.result == 'success' }}
+    needs: [guards, publish]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish.result == 'success' }}
     permissions:
       contents: read
       packages: write

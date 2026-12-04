@@ -121,9 +121,30 @@ jobs:
               *) echo "::warning::Docker Hub: deleting $tag answered $code" ;;
             esac
           done
+      # The untagged pass below also covers the firmware builder image (#896). Its package exists only after the first
+      # push of _builder-image.yml, and the action fails on a package it does not find, so ask first: a missing one
+      # (before the first push, a fork) is skipped, any other error ends the job.
+      - name: packages to prune
+        id: pkgs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -eu
+          owner=$(echo "$OWNER" | tr 'A-Z' 'a-z')
+          pkgs=tasmofleet
+          if out=$(gh api "/users/$owner/packages/container/tasmofleet-builder" 2>&1); then
+            pkgs="$pkgs,tasmofleet-builder"
+          elif echo "$out" | grep -q "HTTP 404"; then
+            echo "no package tasmofleet-builder yet, pruning only tasmofleet"
+          else
+            echo "$out" >&2
+            exit 1
+          fi
+          echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
       - uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
-          package: tasmofleet,tasmofleet-builder
+          package: ${{ steps.pkgs.outputs.packages }}
           delete-untagged: true
           # A multi-arch push uploads the untagged platform manifests a moment before the index
           # that tags them; younger packages are left alone so the cleanup cannot race a push.
