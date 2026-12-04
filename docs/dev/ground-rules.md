@@ -30,7 +30,10 @@ Cheap rules that keep a later translation mechanical (#1465). The UI stays Engli
 - **Whole sentences with placeholders, never joined fragments.** Right: `fmt.Sprintf("Moved %d devices to %s.", n, group)`.
   Wrong: `"Moved " + strconv.Itoa(n) + " devices"`. The same in templ: one sentence with its values
   inside, not `<span>Moved</span> { n } <span>devices</span>`. Plurals get two whole sentences, not a
-  suffix glued on.
+  suffix glued on. In the web package the count forms live in `internal/web/msg.go` (`msgBackupTitle(n)`:
+  "Back up 1 device" and "Back up 5 devices"); `plural()` in `web.go` is not used for new text, and
+  `TestPluralDoesNotGrow` fails when the number of its calls grows. The same in `select.js`: its sentences are the
+  `MSG` table, one per count form, with `{placeholders}`.
 - **Error and status messages live in one place per package:** a small set of named messages or functions
   (`errDeviceBusy`, `msgMoved(n, group)`), not string literals scattered through the handlers.
 - **New audit and history entries:** structured events (code plus parameters) are not decided yet (#1466);

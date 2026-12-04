@@ -1136,7 +1136,7 @@ func (h *handler) jobViews(r *http.Request, f store.JobFilter) ([]jobView, bool,
 			v.Step, v.StepLabel = backupStep(j.State)
 		}
 		if v.Active && j.CancelRequested {
-			v.StepLabel += ", cancel requested" // a flash cannot be stopped: the job ends after this step
+			v.StepLabel = msgStepCancelRequested(v.StepLabel) // a flash cannot be stopped: the job ends after this step
 		}
 		if evs, err := h.d.Jobs.JobEvents(r.Context(), j.ID); err == nil {
 			if j.IsPolicy() {
@@ -1293,7 +1293,7 @@ func (h *handler) txnPageData(w http.ResponseWriter, r *http.Request) (txnPage, 
 	if !b.Active {
 		p.RetryN += b.Canceled - b.NotStarted - b.Early // what never ran is planned again, not retried
 	}
-	p.CancelText = cancelText(b.Queued)
+	p.CancelText = msgCancelRemaining(b.Queued)
 	who := h.pr.Text(b.By)
 	switch {
 	case first.IsTemplate():
@@ -1302,7 +1302,7 @@ func (h *handler) txnPageData(w http.ResponseWriter, r *http.Request) (txnPage, 
 		p.SubPre, p.SubAt = "started from GPIO templates by "+who+" on ", first.CreatedAt
 		p.SubPost = " · " + h.templateFacts(r, b.Batch) + plural(b.Total, "device") + ", one at a time"
 		p.Bar.Stopped = b.Canceled
-		p.CancelText = "The device being changed finishes its current step; the " + plural(b.Queued, "waiting device") + " will not be started."
+		p.CancelText = msgCancelRemainingTemplate(b.Queued)
 		// A failed template is not re-run: the person checks the devices again and gets a fresh preview.
 		p.RetryN = 0
 		p.State = strings.NewReplacer("succeeded", "applied", "cancelled", "stopped").Replace(p.State)
@@ -1466,12 +1466,6 @@ func txnLiveText(p txnPage) string {
 		trouble = "cancelled"
 	}
 	return fmt.Sprintf(txnLiveFormats[kind][trouble], p.Done, p.Total, p.Failed, p.Canceled)
-}
-
-// cancelText is what "Cancel remaining" does, in the dialog and on its page without JavaScript.
-func cancelText(queued int) string {
-	return "Devices that are already flashing finish their update, the others stop after their current step. The " +
-		plural(queued, "waiting device") + " " + map[bool]string{true: "is", false: "are"}[queued == 1] + " skipped."
 }
 
 // selectedJob is the device whose log is open: the one named by ?job=, else the first failed

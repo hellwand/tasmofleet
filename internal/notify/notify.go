@@ -136,7 +136,7 @@ func UpdateFinished(c config.Config, batch int64, ok, failed, cancelled int, tar
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.word))
 		}
 	}
-	text := plural(ok+failed+cancelled, "device")
+	text := msgDevices(ok + failed + cancelled)
 	if target != "" {
 		text += " to " + target
 	}
@@ -161,7 +161,7 @@ func UpdateNotStarted(c config.Config, batch int64, devices int, target string, 
 	return Event{Name: EventUpdateNotStarted, Result: ResultNotStarted, Title: "Scheduled update not started",
 		Text: fmt.Sprintf("%s (%s, %s) was planned for %s. TasmoFleet was down and was not back within %d minutes, "+
 			"so the update was not started and no device was changed. Plan it again to run it.",
-			model.BatchID(batch).TxID(), what, plural(devices, "device"), start.Local().Format("Mon, Jan 2 at 15:04"), int(MissedGrace/time.Minute)),
+			model.BatchID(batch).TxID(), what, msgDevices(devices), start.Local().Format("Mon, Jan 2 at 15:04"), int(MissedGrace/time.Minute)),
 		URL: Link(c, fmt.Sprintf("/transactions/%d", batch)), Path: fmt.Sprintf("/transactions/%d", batch), Time: at,
 		Context: fmt.Sprintf("job %s (%s)", model.BatchID(batch).TxID(), ResultNotStarted)}
 }
@@ -270,9 +270,10 @@ func Sample(c config.Config) Event {
 	return UpdateFinished(c, 41, 11, 1, 0, "16.1.0", sampleAt)
 }
 
-func plural(n int, word string) string {
+// msgDevices is the devices a message is about, one whole phrase per count form: "1 device", "12 devices".
+func msgDevices(n int) string {
 	if n == 1 {
-		return "1 " + word
+		return "1 device"
 	}
-	return fmt.Sprintf("%d %ss", n, word)
+	return fmt.Sprintf("%d devices", n)
 }

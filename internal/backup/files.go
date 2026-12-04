@@ -559,7 +559,7 @@ func (m *Manager) archived(w *walker, t tasmota.Target, at time.Time, via string
 	}
 	res := filesResult{archive: arc, via: via}
 	if n := len(w.man.Skipped); n > 0 {
-		res.archiveNote = fmt.Sprintf("files incomplete: %d %s not stored", n, plural(n, "file", "files"))
+		res.archiveNote = msgFilesIncomplete(n)
 	}
 	m.o.Log.Debug("backup: files read", "component", "backup", "device", int64(t.DeviceID()), "via", via, "stored", len(w.man.Files), "skipped", len(w.man.Skipped), "bytes", w.total)
 	return res
@@ -732,11 +732,12 @@ func WithoutFilesNote(note string) string {
 	return strings.TrimSuffix(strings.TrimSpace(note[:i]), ";")
 }
 
-func plural(n int, one, many string) string {
+// msgFilesIncomplete is the note of a files archive that lacks files: one whole sentence per count form.
+func msgFilesIncomplete(n int) string {
 	if n == 1 {
-		return one
+		return "files incomplete: 1 file not stored"
 	}
-	return many
+	return fmt.Sprintf("files incomplete: %d files not stored", n)
 }
 
 // writeArchive builds the tar: the manifest first, then the files by path.

@@ -414,8 +414,18 @@ func TestAFileGoneBeforeItsDownloadNeverFailsTheRun(t *testing.T) {
 	if r := skippedReasons(a.Manifest)["/a.be"]; r != "file no longer on the device" {
 		t.Errorf("reason %q", r)
 	}
-	if tr, _ := kindOf(got, model.BackupFiles); !strings.Contains(tr.Note, "files incomplete") {
+	if tr, _ := kindOf(got, model.BackupFiles); tr.Note != "files incomplete: 1 file not stored" {
 		t.Errorf("archive note %q", tr.Note)
+	}
+}
+
+// Why (#1513): the note is one whole sentence per count form, not a noun with an "s" added. A translation needs the
+// complete text, and "1 files" or "0 file" must not appear.
+func TestFilesIncompleteNoteIsOneSentencePerCountForm(t *testing.T) {
+	for n, want := range map[int]string{1: "files incomplete: 1 file not stored", 2: "files incomplete: 2 files not stored", 10: "files incomplete: 10 files not stored"} {
+		if got := msgFilesIncomplete(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
 	}
 }
 

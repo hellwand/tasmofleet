@@ -793,17 +793,21 @@ func humanDuration(d time.Duration) string {
 // longDuration is a retention period in words: "30 days", "1 day", "36 hours".
 func longDuration(d time.Duration) string {
 	if h := int(d.Hours()); d >= 24*time.Hour && h%24 == 0 {
-		return plural(h/24, "day")
+		return msgDays(h / 24)
 	} else if d >= time.Hour && d%time.Hour == 0 {
-		return plural(h, "hour")
+		return msgHours(h)
 	}
 	if d >= time.Minute && d%time.Minute == 0 {
-		return plural(int(d.Minutes()), "minute")
+		return msgMinutes(int(d.Minutes()))
 	}
 	return humanDuration(d)
 }
 
 // plural renders "1 device" / "3 devices" for an int or int64 count.
+//
+// Do not use it in new text (#1513): it glues an "s" to a noun, so a translation cannot reach the whole sentence.
+// Write one sentence per count form in msg.go. The calls that remain are counted by TestPluralDoesNotGrow and
+// converted by their own changes (#1525).
 func plural(n any, noun string) string {
 	var c int64
 	switch v := n.(type) {

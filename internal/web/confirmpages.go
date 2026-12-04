@@ -184,7 +184,7 @@ func (h *handler) batchCancelConfirm(w http.ResponseWriter, r *http.Request) {
 			Crumbs: []ui.Crumb{{Label: p.Batch.TxID(), Path: back}},
 			Last:   "Cancel",
 			Action: back + "/cancel", CancelHref: back,
-		}.words(cancelScheduleWords(p.Batch.TxID(), planCancelText(txTitle(first, p.Planned)+" ("+plural(p.Planned, "device")+")", first.StartAt))))
+		}.words(cancelScheduleWords(p.Batch.TxID(), planCancelText(msgPlanTitle(txTitle(first, p.Planned), p.Planned), first.StartAt))))
 		return
 	}
 	// the same words as the page's dialog (txnBody)
@@ -192,7 +192,7 @@ func (h *handler) batchCancelConfirm(w http.ResponseWriter, r *http.Request) {
 		Crumbs: []ui.Crumb{{Label: p.Batch.TxID(), Path: back}},
 		Last:   "Cancel",
 		Action: back + "/cancel", CancelHref: back,
-	}.words(cancelRemainingWords(cancelText(p.Queued))))
+	}.words(cancelRemainingWords(msgCancelRemaining(p.Queued))))
 }
 
 func (h *handler) jobCancelConfirm(w http.ResponseWriter, r *http.Request) {

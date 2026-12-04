@@ -11,6 +11,66 @@
 (function () {
   "use strict";
 
+  // The sentences this file writes (#1513): each count form is one whole sentence with {placeholders}, never a
+  // noun with an "s" or a clause glued on, so a later translation gets complete texts. The server renders the same
+  // sentences before this script runs (devices.templ, transactions.templ, fleetbackups.templ).
+  var MSG = {
+    selectedOf: "{n} of {total} selected",
+    devicesSelectedOne: "1 device selected",
+    devicesSelectedMany: "{n} devices selected",
+    selected: "{n} selected",
+    selectedHidden: "{n} selected ({hidden} hidden by the filter)",
+    pushHintOne:
+      "Push upload is for ESP32 devices only. 1 selected device is an ESP8266 or of unknown type and downloads its file instead.",
+    pushHintMany:
+      "Push upload is for ESP32 devices only. {n} selected devices are ESP8266 or of unknown type and download their files instead.",
+    notOnlineOne: "it is not online",
+    notOnlineAll: "none of them is online",
+    unreachableOne: "1 of them is not reachable now and will be skipped",
+    unreachableMany: "{n} of them are not reachable now and will be skipped",
+  };
+  function say(sentence, values) {
+    return sentence.replace(/\{(\w+)\}/g, function (_, k) {
+      return String(values[k]);
+    });
+  }
+  // the texts by count: pure, so scripts/select-js.test.mjs checks each full sentence
+  var msg = {
+    selectedOf: function (n, total) {
+      return say(MSG.selectedOf, { n: n, total: total });
+    },
+    devicesSelected: function (n) {
+      return n === 1 ? MSG.devicesSelectedOne : say(MSG.devicesSelectedMany, { n: n });
+    },
+    selected: function (n, hidden) {
+      return hidden > 0
+        ? say(MSG.selectedHidden, { n: n, hidden: hidden })
+        : say(MSG.selected, { n: n });
+    },
+    pushHint: function (bad) {
+      if (bad === 0) {
+        return "";
+      }
+      return bad === 1 ? MSG.pushHintOne : say(MSG.pushHintMany, { n: bad });
+    },
+    // down of the n selected devices do not answer
+    barNote: function (down, n) {
+      if (down === 0) {
+        return "";
+      }
+      if (down === n) {
+        return n === 1 ? MSG.notOnlineOne : MSG.notOnlineAll;
+      }
+      return down === 1 ? MSG.unreachableOne : say(MSG.unreachableMany, { n: down });
+    },
+  };
+  if (typeof module === "object" && module.exports) {
+    module.exports = { MSG: MSG, msg: msg };
+  }
+  if (typeof document === "undefined") {
+    return; // under Node, for the test of the texts above
+  }
+
   // A [data-select-scope] is a selection of its own inside a larger form: the backups of deleted
   // devices sit in the settings form of Devices, Backups, next to the device table, and the two
   // must not count each other's boxes. A list inside a scope belongs to it, whatever form wraps it.
@@ -163,7 +223,7 @@
       all.indeterminate = nView > 0 && nView < inView.length;
     });
     document.querySelectorAll("[data-select-count]").forEach(function (c) {
-      c.textContent = n + " of " + list.length + " selected";
+      c.textContent = msg.selectedOf(n, list.length);
     });
     // "Select all N" of the device list's bulk bar: N is every device of the list, after a list swap too
     form.querySelectorAll("[data-select-total]").forEach(function (c) {
@@ -173,13 +233,13 @@
       c.textContent = String(n);
     });
     form.querySelectorAll("[data-bar-label]").forEach(function (c) {
-      c.textContent = n === 1 ? "1 device selected" : n + " devices selected";
+      c.textContent = msg.devicesSelected(n);
     });
     // The count, said politely when it changes (#1076): a persistent region beside the bar (the bar is hidden at none,
     // and a region that its first change unhides is not reliably read). Nothing is written while none was ever
     // selected, so a page load says nothing, and an equal text is not written again (a rewrite would be read again).
     form.querySelectorAll("[data-bar-live]").forEach(function (c) {
-      var said = n === 1 ? "1 device selected" : n + " devices selected";
+      var said = msg.devicesSelected(n);
       if ((n === 0 && c.textContent === "") || c.textContent === said) {
         return;
       }
@@ -191,7 +251,7 @@
     });
     // Selected rows the filter hides still post: the count says so, and the plan below counts them too.
     form.querySelectorAll("[data-select-n]").forEach(function (c) {
-      var said = n + " selected" + (hid > 0 ? " (" + hid + " hidden by the filter)" : "");
+      var said = msg.selected(n, hid);
       if (c.textContent !== said) {
         c.textContent = said; // a text that is the same is not written again: a live region would read it again
       }
@@ -259,14 +319,7 @@
         });
       }
       el.hidden = bad === 0;
-      el.textContent =
-        bad === 0
-          ? ""
-          : "Push upload is for ESP32 devices only. " +
-            (bad === 1
-              ? "1 selected device is an ESP8266 or of unknown type and downloads its file instead."
-              : bad +
-                " selected devices are ESP8266 or of unknown type and download their files instead.");
+      el.textContent = msg.pushHint(bad);
     });
     // buttons that act on the selection stay off until something is selected
     form.querySelectorAll("[data-needs-selection]").forEach(function (b) {
@@ -284,16 +337,7 @@
     }).length;
     form.querySelectorAll("[data-bar-note]").forEach(function (c) {
       c.hidden = down === 0;
-      c.textContent =
-        down === 0
-          ? ""
-          : down === n
-            ? n === 1
-              ? "it is not online"
-              : "none of them is online"
-            : down === 1
-              ? "1 of them is not reachable now and will be skipped"
-              : down + " of them are not reachable now and will be skipped";
+      c.textContent = msg.barNote(down, n);
     });
     form
       .querySelectorAll("[data-bulkbar] [data-needs-device]")

@@ -57,9 +57,9 @@ func txTitle(j model.Job, devices int) string {
 	case j.IsCommand():
 		return txTarget(j)
 	case j.IsBackup():
-		return "Back up " + plural(devices, "device")
+		return msgBackupTitle(devices)
 	case j.IsTemplate():
-		return "Apply GPIO template to " + plural(devices, "device")
+		return msgTemplateTitle(devices)
 	case j.TargetCustom != "":
 		return "Update to custom firmware " + j.TargetRelease
 	}
@@ -346,9 +346,9 @@ type txnPage struct {
 // the number is the devices that were changed.
 func policyStatus(active bool, total, changed, ended int) string {
 	if active {
-		return "Changing " + plural(total, "device") + " · " + strconv.Itoa(changed+ended) + " done"
+		return msgPolicyRunning(total, changed+ended)
 	}
-	return "Finished · " + strconv.Itoa(changed) + " of " + plural(total, "device") + " changed"
+	return msgPolicyFinished(total, changed)
 }
 
 // policyBackKind is the kind of "Back to policy" on a Make compliant job's page: primary only once the job

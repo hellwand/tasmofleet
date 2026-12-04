@@ -169,7 +169,7 @@ func (h *handler) txnSchedOf(r *http.Request, b batchPage, first model.Job, who,
 	case b.Planned > 0 && b.Running+b.Queued+b.Done == 0:
 		s.Kind, s.In = schedWaiting, planIn(now, s.Start)
 		// The devices that will not start: one cancelled by hand is no longer part of the plan.
-		s.CancelText = planCancelText(txTitle(first, b.Planned)+" ("+plural(b.Planned, "device")+")", s.Start)
+		s.CancelText = planCancelText(msgPlanTitle(txTitle(first, b.Planned), b.Planned), s.Start)
 	case b.NotStarted > 0 && b.NotStarted+b.Early == b.Total:
 		s.Kind = schedNotStarted
 		if s.BackAt.IsZero() {

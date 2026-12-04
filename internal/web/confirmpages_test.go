@@ -78,7 +78,7 @@ func TestCancelConfirmPages(t *testing.T) {
 	e, o, _, _ := setupOTA(t)
 	r, body := e.do(t, "GET", "/transactions/7/cancel", "operator", nil)
 	if r.StatusCode != 200 || !strings.Contains(body, `class="ucard confirm-card"`) || !strings.Contains(body, `action="/tf/transactions/7/cancel"`) ||
-		!strings.Contains(body, cancelText(0)[:60]) || !strings.Contains(body, ">Cancel remaining<") {
+		!strings.Contains(body, msgCancelRemaining(0)[:60]) || !strings.Contains(body, ">Cancel remaining<") {
 		t.Fatalf("batch: %d %.600s", r.StatusCode, body)
 	}
 	r, body = e.do(t, "GET", "/jobs/1/cancel", "operator", nil)

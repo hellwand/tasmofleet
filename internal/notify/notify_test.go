@@ -34,6 +34,28 @@ func newDispatcher(c *config.Config, log *bytes.Buffer) *Dispatcher {
 	return New(o)
 }
 
+// Why (#1513): the message names its devices in one whole phrase per count form, so a single device reads "1 device"
+// and a translation gets complete texts rather than a noun with an "s" added.
+func TestUpdateMessagesNameTheirDevicesPerCountForm(t *testing.T) {
+	at := time.Date(2026, 10, 31, 3, 12, 7, 0, time.UTC)
+	for _, c := range []struct {
+		ok, failed, cancelled int
+		target, want          string
+	}{
+		{1, 0, 0, "16.1.0", "1 device to 16.1.0"},
+		{11, 1, 0, "16.1.0", "12 devices to 16.1.0; 1 failed"},
+		{0, 1, 0, "", "1 device; 1 failed"},
+		{0, 0, 2, "", "2 devices"},
+	} {
+		if got := UpdateFinished(baseConfig(), 1, c.ok, c.failed, c.cancelled, c.target, at).Text; got != c.want {
+			t.Errorf("finished %+v: %q, want %q", c, got, c.want)
+		}
+	}
+	if got := UpdateNotStarted(baseConfig(), 5, 3, "16.1.0", at, at).Text; !strings.HasPrefix(got, "TX-0005 (Update to Tasmota 16.1.0, 3 devices) was planned") {
+		t.Errorf("not started, several devices: %q", got)
+	}
+}
+
 // Why: the person chose which events they want. A message for an event they switched off (or for
 // a successful update when they only want problems) is noise, and the reason they would switch
 // the whole thing off.
