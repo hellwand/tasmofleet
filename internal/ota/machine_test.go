@@ -958,6 +958,25 @@ func TestStepVerifyCustomImage(t *testing.T) {
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
 		},
 		{
+			// Why: the custom rule must also decide what counts as "still old" in the retry rule, not only in the
+			// check. A device on another build of its old version is not the old image: the official rule (same
+			// version and variant) would call it old and send a second OtaUrl and Upgrade to a device that runs
+			// firmware nobody asked for; it must end as unexpected firmware instead.
+			name: "another build of the old version is unexpected, not old", in: func() model.Job { j := customVerifyJob(selfBuilt); j.TargetRelease = "16.1.0"; return j }(),
+			ev:    ident(customESP32("16.0.0", "tasmota32-other", "unknown", "2026-12-03T10:00:00"), 3),
+			state: failLeg, actions: probeFirst,
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
+		},
+		{
+			// Why: a reading without a chip family cannot show it is the same hardware (hardwareChanged ignores an
+			// unknown family), so a new tag and the right version alone must not let a custom image pass; the
+			// official rule has the same row ("stage final, unknown family").
+			name: "custom image on a full firmware that cannot name its family is not reached", in: customVerifyJob(official16),
+			ev:    ident(func() model.Identity { i := gate; i.Family, i.Hardware = model.ChipUnknown, ""; return i }(), 3),
+			state: failLeg, actions: probeFirst,
+			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextUnexpected) },
+		},
+		{
 			name: "hardware changed stays critical", in: customVerifyJob(official16), ev: ident(otherChip, 3),
 			state: model.JobFailed, actions: []ActionKind{ActNotify},
 			check: func(t *testing.T, j model.Job, _ []Action) { wantErrContains(t, j, ErrTextHardwareChanged) },
@@ -1089,6 +1108,13 @@ func TestStepFailureRestoresOtaURL(t *testing.T) {
 			name: "plain/cancel requested", in: withCancel(withAttempt(vDirect, 2)), ev: ident(plug1M(), fwURL),
 			state: model.JobCancelled, actions: []ActionKind{ActNotify},
 		},
+		{
+			// Why: after a person cancelled, TasmoFleet must write nothing more to the device. A cancel that came
+			// during await_reboot or verify, followed by a read of unexpected firmware, reaches the failure leg's
+			// entry, not retry's own cancel branch: it must end as a plain fail without a probe or an OtaUrl write.
+			name: "plain/cancel requested, unexpected firmware", in: withCancel(vDirect), ev: ident(sensors, fwURL),
+			state: model.JobFailed, actions: []ActionKind{ActNotify},
+		},
 		// The leg: read, then write once, and end failed.
 		{
 			name: "leg/same device on its full image, OtaUrl still TasmoFleet's", in: leg, ev: ident(plug1M(), fwURL),
@@ -1153,6 +1179,12 @@ func TestStepFailureRestoresOtaURL(t *testing.T) {
 			state: model.JobRestoreOtaURL, actions: nil,
 		},
 	})
+	// A stray or late event (a delayed MQTT upgrade report, an old probe result) must not move the leg or write.
+	for _, k := range []EventKind{EvStart, EvPlanned, EvGuardRefused, EvProbeOnline, EvProbeOffline, EvBackupDone, EvBackupFailed, EvUpgradeReport, EvStartDue, EvNotStarted} {
+		if got, as := Step(leg, fullEvent(k), t0, testCfg()); !reflect.DeepEqual(got, leg) || len(as) != 0 {
+			t.Errorf("leg/%s changed the job or produced actions %v", k, kinds(as))
+		}
+	}
 }
 
 func TestStepCancel(t *testing.T) {
