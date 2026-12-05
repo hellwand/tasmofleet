@@ -28,20 +28,28 @@ const testToken = "0123456789abcdef0123456789abcdef-token"
 
 var ctx = context.Background()
 
-// fakeSource writes the sample files a Tasmota tree has, so builderd can place the profile files.
+// fakeSource writes the sample files a Tasmota tree has, so builderd can place the profile files, and the
+// version header a development build reads (16.0.0.1); every tree reports the same commit.
 type fakeSource struct{}
 
 func (fakeSource) Fetch(_ context.Context, _, dir string, _ io.Writer) error {
-	for _, p := range []string{"tasmota/user_config_override_sample.h", "platformio_tasmota_cenv_sample.ini",
-		"tasmota/include/local_ca_descriptor_sample.h", "tasmota/include/local_ca_data_sample.h"} {
+	for p, content := range map[string]string{
+		"tasmota/user_config_override_sample.h": "", "platformio_tasmota_cenv_sample.ini": "",
+		"tasmota/include/local_ca_descriptor_sample.h": "", "tasmota/include/local_ca_data_sample.h": "",
+		"tasmota/include/tasmota_version.h": "const uint32_t TASMOTA_VERSION = 0x10000001;   // 16.0.0.1\n",
+	} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, p), nil, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o600); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (fakeSource) Commit(context.Context, string) (string, error) {
+	return "0123456789abcdef0123456789abcdef01234567", nil
 }
 
 // fakeRunner is "pio run": it echoes the placed override file (as a failing compile would) and writes

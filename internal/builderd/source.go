@@ -1,11 +1,13 @@
 package builderd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,23 +18,48 @@ import (
 // TasmotaRepo is the upstream repository every tag is cloned from.
 const TasmotaRepo = "https://github.com/arendst/Tasmota.git"
 
-// Source makes the Tasmota tree of a release tag available.
+// Source makes the Tasmota tree of a release tag or of the head of the development branch available.
 type Source interface {
-	// Fetch creates dir (it does not exist yet) holding the tree of tag; tool output goes to log.
-	Fetch(ctx context.Context, tag, dir string, log io.Writer) error
+	// Fetch creates dir (it does not exist yet) holding the tree of ref (a release tag or
+	// builderapi.Development); tool output goes to log.
+	Fetch(ctx context.Context, ref, dir string, log io.Writer) error
+	// Commit returns the full commit hash (40 lower-case hex digits) of the tree in dir.
+	Commit(ctx context.Context, dir string) (string, error)
 }
 
-// gitSource shallow-clones one tag. The tag has passed builderapi.TagPattern (it cannot start with a dash),
-// and "--" ends the options before the URL and the directory anyway.
+// gitSource shallow-clones one tag or the head of the development branch (git clone --branch takes both). The
+// ref has passed builderapi.ValidRef (it cannot start with a dash), and "--" ends the options before the URL and
+// the directory anyway.
 type gitSource struct {
 	url    string
 	runner Runner
 	env    []string
 }
 
-func (g gitSource) Fetch(ctx context.Context, tag, dir string, log io.Writer) error {
-	argv := []string{"git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag, "--", g.url, dir}
+func (g gitSource) Fetch(ctx context.Context, ref, dir string, log io.Writer) error {
+	argv := []string{"git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", ref, "--", g.url, dir}
 	return g.runner.Run(ctx, "", argv, g.env, log)
+}
+
+// commitPattern is what git rev-parse prints for HEAD (SHA-1 repository), newline included.
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}\n$`)
+
+// maxRevParseOutput bounds what Commit keeps of git's output; a hash with its newline is 41 bytes.
+const maxRevParseOutput = 4 << 10
+
+// Commit runs git's own rev-parse in dir, so a shallow clone's branch (a symbolic or packed ref) needs no rules
+// of its own here. The errors are fixed texts: git's output comes from the tree's side of the build.
+func (g gitSource) Commit(ctx context.Context, dir string) (string, error) {
+	var buf bytes.Buffer
+	out := &cappedLog{w: &buf, max: maxRevParseOutput}
+	if err := g.runner.Run(ctx, dir, []string{"git", "rev-parse", "--verify", "HEAD"}, g.env, out); err != nil {
+		return "", errors.New("builderd: git rev-parse failed")
+	}
+	got := buf.Bytes()
+	if !commitPattern.Match(got) {
+		return "", errors.New("builderd: git rev-parse printed no commit hash")
+	}
+	return string(got[:40]), nil
 }
 
 // partialPrefix names a clone in progress; a clone that did not finish (crash, kill) is removed at startup.

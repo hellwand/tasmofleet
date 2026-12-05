@@ -34,6 +34,8 @@ type build struct {
 	started   time.Time
 	finished  time.Time
 	image     *builderapi.Image
+	commit    string // the source a succeeded build used (builderapi.Build); set with the image, kept after DELETE
+	version   string
 	cancelled bool // set by DELETE or Close; the build then ends as cancelled, not failed
 	cancel    context.CancelFunc
 	done      chan struct{} // closed when the build goroutine has cleaned up and will not touch its files again
@@ -74,7 +76,7 @@ func (s *Server) run(ctx context.Context, b *build) {
 	b.state, b.started = builderapi.StateRunning, s.now()
 	s.mu.Unlock()
 
-	img, errText := s.execute(ctx, b)
+	out, errText := s.execute(ctx, b)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -87,28 +89,45 @@ func (s *Server) run(ctx context.Context, b *build) {
 	case errText != "":
 		b.state, b.errText = builderapi.StateFailed, errText
 	default:
-		b.state, b.image = builderapi.StateSucceeded, img
+		b.state, b.image, b.commit, b.version = builderapi.StateSucceeded, out.image, out.commit, out.version
 	}
 	s.log.Info("build finished", "id", b.id, "state", b.state)
 }
 
-// execute runs the steps and returns the image or a fixed error text (tag, env, names only: never build
+// The fixed errors of a tree whose source cannot be told: no output of the tree's side goes into them.
+const (
+	errTextCommit  = "reading the commit of the Tasmota tree failed"
+	errTextVersion = "unsupported Tasmota layout: development has no readable TASMOTA_VERSION in " + versionHeader
+)
+
+// outcome is what a succeeded build hands to its record: the image and the source it was built from.
+type outcome struct {
+	image   *builderapi.Image
+	commit  string
+	version string
+}
+
+// execute runs the steps and returns the outcome or a fixed error text (tag, env, names only: never build
 // output, which may echo passwords from the profile, CLAUDE.md safety rule 4). The work tree is removed
 // whatever happens, because it holds the profile files; image and log stay in the build directory.
 //
 // The env becomes pio's -e value and the image's file name. POST already ran builderapi.BuildRequest.Validate;
 // the pattern is checked again here, where it is used, so no other way to a build can hand pio an option or
 // name a path outside the work tree. The tag is checked here too, before the build directory and its log exist,
-// and again in srcCache.get, where it becomes a path of the cache.
-func (s *Server) execute(ctx context.Context, b *build) (*builderapi.Image, string) {
+// and a release tag again in srcCache.get, where it becomes a path of the cache.
+//
+// A release tag comes from the tag cache. builderapi.Development (#898) is a moving branch head, so it never goes
+// through the cache: each such build clones it into its own work tree. Commit and version are read before the
+// profile files are placed and before pio runs, so build code cannot have changed what they say.
+func (s *Server) execute(ctx context.Context, b *build) (*outcome, string) {
 	env := b.env
 	if !builderapi.EnvPattern.MatchString(env) {
 		s.log.Error("refusing a build with an invalid env", "id", b.id)
 		return nil, "the builder refused the env: it is not a PlatformIO environment name"
 	}
-	if !builderapi.TagPattern.MatchString(b.tag) {
+	if !builderapi.ValidRef(b.tag) {
 		s.log.Error("refusing a build with an invalid tag", "id", b.id)
-		return nil, "the builder refused the tag: it is not a Tasmota release tag"
+		return nil, "the builder refused the tag: it is not a Tasmota release tag or " + builderapi.Development
 	}
 	dir := filepath.Join(s.cfg.WorkDir, b.id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -134,17 +153,23 @@ func (s *Server) execute(ctx context.Context, b *build) (*builderapi.Image, stri
 		s.log.Error("build log", "id", b.id, "err", err)
 		return nil, "the builder could not write the build log"
 	}
-	tree, err := s.cache.get(ctx, b.tag, lw)
-	if err != nil {
-		s.log.Error("fetching the source", "id", b.id, "tag", b.tag, "exit", exitCode(err))
-		return nil, "fetching Tasmota " + b.tag + " failed"
-	}
-	if err := os.CopyFS(src, os.DirFS(tree)); err != nil {
-		s.log.Error("copying the source", "id", b.id, "err", err)
-		return nil, "copying the Tasmota tree failed"
+	if msg := s.fetchTree(ctx, b, src, lw); msg != "" {
+		return nil, msg
 	}
 	if ctx.Err() != nil {
 		return nil, "stopped"
+	}
+	commit, err := s.cfg.Source.Commit(ctx, src)
+	if err != nil {
+		s.log.Error("reading the commit", "id", b.id, "err", err)
+		return nil, errTextCommit
+	}
+	version := strings.TrimPrefix(b.tag, "v")
+	if b.tag == builderapi.Development {
+		if version, err = treeVersion(src); err != nil {
+			s.log.Error("reading the version", "id", b.id, "err", err)
+			return nil, errTextVersion
+		}
 	}
 	if msg := placeFiles(src, b.files, b.tag); msg != "" {
 		return nil, msg
@@ -162,7 +187,29 @@ func (s *Server) execute(ctx context.Context, b *build) (*builderapi.Image, stri
 	if msg != "" {
 		return nil, msg
 	}
-	return img, ""
+	return &outcome{image: img, commit: commit, version: version}, ""
+}
+
+// fetchTree creates src holding the tree of the build's tag: a copy of the cached tree of a release tag, or a
+// fresh clone of the development branch head. It returns a fixed error text or "".
+func (s *Server) fetchTree(ctx context.Context, b *build, src string, lw io.Writer) string {
+	if b.tag == builderapi.Development {
+		if err := s.cfg.Source.Fetch(ctx, builderapi.Development, src, lw); err != nil {
+			s.log.Error("fetching the source", "id", b.id, "tag", b.tag, "exit", exitCode(err))
+			return "fetching Tasmota " + b.tag + " failed"
+		}
+		return ""
+	}
+	tree, err := s.cache.get(ctx, b.tag, lw)
+	if err != nil {
+		s.log.Error("fetching the source", "id", b.id, "tag", b.tag, "exit", exitCode(err))
+		return "fetching Tasmota " + b.tag + " failed"
+	}
+	if err := os.CopyFS(src, os.DirFS(tree)); err != nil {
+		s.log.Error("copying the source", "id", b.id, "err", err)
+		return "copying the Tasmota tree failed"
+	}
+	return ""
 }
 
 // exitCode is what the builder's own log says about a failed command: its exit code, or -1. The error text
