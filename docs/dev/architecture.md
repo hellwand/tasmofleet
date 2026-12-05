@@ -32,6 +32,7 @@ internal/events           in-process pub/sub for SSE
 internal/inventory        device service layer (validation, upsert, audit)
 internal/devicecmd        single commands to single devices on behalf of a person
 internal/devlock          per-device operation lock (restore, OTA, backup)
+internal/datalock         one server per data directory: flock on <DATA_DIR>/tasmofleet.lock, taken by serve only (#1552)
 internal/tasmoadmin       TasmoAdmin devices.csv / MyConfig.json parsers
 internal/backup           .dmp + snapshot + decoded JSON backups, retention, Decoder
 internal/restore          restore a stored .dmp onto a device, Replace device
