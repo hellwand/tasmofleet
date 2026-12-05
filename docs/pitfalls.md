@@ -189,7 +189,7 @@ means nothing stops you: you have to know it. The full working rules are in
   a manifest of the old edge, read from the registry (after the push) which digests the tagged indexes use and
   which children they list, and keep all of those. `scripts/edge-cleanup.mjs` decides, with tests; do not infer what
   is unused from the order of events or from comparing two indexes.
-- **Enforced:** `make scripts-test` (the decision). The registry calls around it only run on `main` (`_image.yml`, mode edge).
+- **Enforced:** `make scripts-test` (the decision, and `scripts/edge-cleanup.sh` against fake registries). The registry calls around it only run on `main` (`_image.yml` and `_builder-image.yml`, mode edge, through that one script, #1543).
 
 ### Base images pulled straight from Docker Hub hit the pull limit (#1212)
 

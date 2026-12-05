@@ -1,13 +1,13 @@
-# Prunes ghcr.io/<owner>/tasmofleet and, for untagged versions only, ghcr.io/<owner>/tasmofleet-builder (#896).
+# Prunes ghcr.io/<owner>/tasmofleet and ghcr.io/<owner>/tasmofleet-builder (#896, #1543).
 # Every push to main replaces :edge and leaves the previous edge build behind untagged; this deletes those
 # untagged images (with their attestation manifests) plus ghost, partial and
 # orphaned ones. Tagged images (:X.Y.Z, :latest, :edge) and the manifests
 # they reference are never touched, so every release stays pullable.
-# It also keeps only the newest X.Y.Z of each older minor version, on ghcr and on Docker Hub
-# (the decision lives in scripts/prune-patch-tags.mjs): all patches of the highest minor,
+# It also keeps only the newest X.Y.Z of each older minor version of both images, on ghcr and on Docker Hub
+# (the decision lives in scripts/prune-patch-tags.mjs, the same rule for both): all patches of the highest minor,
 # :latest, :edge and every other tag stay. A ghcr version is deleted only if all its tags are
-# superseded patches; its now untagged child manifests go in the untagged pass below. The superseded patch
-# pass covers the main image only: X.Y.Z tags of the builder image stay for now.
+# superseded patches; its now untagged child manifests go in the untagged pass below. The main image is pruned
+# first; a package or repository that does not exist yet (before the first push, a fork) is skipped.
 # Called by main.yml after each :edge build and by nightly.yml (dry-run unless the schedule started it);
 # dispatch it by hand with dry-run to preview.
 name: ghcr-cleanup
@@ -58,72 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: ghcr, delete superseded patch versions
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          set -eu
-          owner=$(echo "$OWNER" | tr 'A-Z' 'a-z')
-          api="/users/$owner/packages/container/tasmofleet/versions"
-          gh api --paginate "$api?per_page=100" |
-            jq -s '[.[][] | {id, digest: .name, tags: (.metadata.container.tags // [])}]' >versions.json
-          node scripts/prune-patch-tags.mjs <versions.json >delete.json
-          echo "ghcr: $(jq length delete.json) superseded patch versions"
-          jq -r '.[] | "\(.id)\t\(.tags | join(","))"' delete.json | while IFS="$(printf '\t')" read -r id tags; do
-            if [ "$DRY_RUN" = true ]; then
-              echo "ghcr: would delete $tags (version $id)"
-            elif gh api -X DELETE "$api/$id" >/dev/null; then
-              echo "ghcr: deleted $tags (version $id)"
-            else
-              echo "::warning::ghcr: could not delete $tags (version $id)"
-            fi
-          done
-      - name: Docker Hub, delete superseded patch tags
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          REQUIRE_DOCKERHUB: ${{ github.repository == 'hellwand/tasmofleet' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-        run: |
-          set -eu
-          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
-            if [ "$REQUIRE_DOCKERHUB" = true ]; then
-              echo "::error::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN are missing in the dockerhub environment (#693)" >&2
-              exit 1
-            fi
-            echo "Docker Hub is not configured, skipping"
-            exit 0
-          fi
-          user=$(echo "$DOCKERHUB_USERNAME" | tr 'A-Z' 'a-z')
-          # Tags are listed publicly; one entry per digest, so a digest that `latest` points to is
-          # kept with all its tags.
-          url="https://hub.docker.com/v2/repositories/$user/tasmofleet/tags?page_size=100"
-          : >tags.ndjson
-          while [ -n "$url" ] && [ "$url" != null ]; do
-            page=$(curl -fsS "$url")
-            echo "$page" | jq -c '.results[] | {name, digest}' >>tags.ndjson
-            url=$(echo "$page" | jq -r '.next')
-          done
-          jq -s 'group_by(.digest) | map({id: .[0].digest, digest: .[0].digest, tags: map(.name)})' tags.ndjson >versions.json
-          node scripts/prune-patch-tags.mjs <versions.json >delete.json
-          echo "Docker Hub: $(jq '[.[].tags[]] | length' delete.json) superseded patch tags"
-          if [ "$DRY_RUN" = true ]; then
-            jq -r '.[].tags[] | "Docker Hub: would delete " + .' delete.json
-            exit 0
-          fi
-          jwt=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{username:$u,password:$p}' |
-            curl -fsS -H 'Content-Type: application/json' -d @- https://hub.docker.com/v2/users/login | jq -r .token)
-          jq -r '.[].tags[]' delete.json | while read -r tag; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: JWT $jwt" \
-              "https://hub.docker.com/v2/repositories/$user/tasmofleet/tags/$tag/")
-            case "$code" in
-              2*) echo "Docker Hub: deleted $tag" ;;
-              *) echo "::warning::Docker Hub: deleting $tag answered $code" ;;
-            esac
-          done
-      # The untagged pass below also covers the firmware builder image (#896). Its package exists only after the first
-      # push of _builder-image.yml, and the action fails on a package it does not find, so ask first: a missing one
-      # (before the first push, a fork) is skipped, any other error ends the job.
+      # The package tasmofleet-builder exists only after the first push of _builder-image.yml, and the cleanup action
+      # fails on a package it does not find, so ask first: a missing one (before the first push, a fork) is skipped,
+      # any other error ends the job. The main image comes first, so a problem with the builder never keeps it from
+      # being pruned.
       - name: packages to prune
         id: pkgs
         env:
@@ -142,7 +80,94 @@ jobs:
             exit 1
           fi
           echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
+      - name: ghcr, delete superseded patch versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGES: ${{ steps.pkgs.outputs.packages }}
+        run: |
+          set -eu
+          owner=$(echo "$OWNER" | tr 'A-Z' 'a-z')
+          for pkg in $(echo "$PACKAGES" | tr ',' ' '); do
+            api="/users/$owner/packages/container/$pkg/versions"
+            gh api --paginate "$api?per_page=100" |
+              jq -s '[.[][] | {id, digest: .name, tags: (.metadata.container.tags // [])}]' >versions.json
+            node scripts/prune-patch-tags.mjs <versions.json >delete.json
+            echo "ghcr $pkg: $(jq length delete.json) superseded patch versions"
+            jq -r '.[] | "\(.id)\t\(.tags | join(","))"' delete.json | while IFS="$(printf '\t')" read -r id tags; do
+              if [ "$DRY_RUN" = true ]; then
+                echo "ghcr $pkg: would delete $tags (version $id)"
+              elif gh api -X DELETE "$api/$id" >/dev/null; then
+                echo "ghcr $pkg: deleted $tags (version $id)"
+              else
+                echo "::warning::ghcr $pkg: could not delete $tags (version $id)"
+              fi
+            done
+          done
+      # A failure of the step above (the builder's packages come second) does not keep Docker Hub and the untagged pass
+      # from running: the deletes are independent, and the job still ends red.
+      - name: Docker Hub, delete superseded patch tags
+        if: ${{ !cancelled() && steps.pkgs.outcome == 'success' }}
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          PACKAGES: ${{ steps.pkgs.outputs.packages }}
+          REQUIRE_DOCKERHUB: ${{ github.repository == 'hellwand/tasmofleet' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+        run: |
+          set -eu
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            if [ "$REQUIRE_DOCKERHUB" = true ]; then
+              echo "::error::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN are missing in the dockerhub environment (#693)" >&2
+              exit 1
+            fi
+            echo "Docker Hub is not configured, skipping"
+            exit 0
+          fi
+          user=$(echo "$DOCKERHUB_USERNAME" | tr 'A-Z' 'a-z')
+          jwt=
+          for pkg in $(echo "$PACKAGES" | tr ',' ' '); do
+            # Tags are listed publicly; one entry per digest, so a digest that `latest` points to is
+            # kept with all its tags. A repository that does not exist (404) is skipped, any other answer ends the job.
+            url="https://hub.docker.com/v2/repositories/$user/$pkg/tags?page_size=100"
+            : >tags.ndjson
+            missing=false
+            while [ -n "$url" ] && [ "$url" != null ]; do
+              code=$(curl -sS -o page.json -w '%{http_code}' "$url")
+              case "$code" in
+                200) ;;
+                404) missing=true; break ;;
+                *) echo "Docker Hub $pkg: listing the tags answered $code" >&2; exit 1 ;;
+              esac
+              jq -c '.results[] | {name, digest}' page.json >>tags.ndjson
+              url=$(jq -r '.next' page.json)
+            done
+            if [ "$missing" = true ]; then
+              echo "Docker Hub: no repository $user/$pkg, skipping"
+              continue
+            fi
+            jq -s 'group_by(.digest) | map({id: .[0].digest, digest: .[0].digest, tags: map(.name)})' tags.ndjson >versions.json
+            node scripts/prune-patch-tags.mjs <versions.json >delete.json
+            echo "Docker Hub $pkg: $(jq '[.[].tags[]] | length' delete.json) superseded patch tags"
+            if [ "$DRY_RUN" = true ]; then
+              jq -r --arg p "$pkg" '.[].tags[] | "Docker Hub " + $p + ": would delete " + .' delete.json
+              continue
+            fi
+            if [ -z "$jwt" ]; then
+              jwt=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{username:$u,password:$p}' |
+                curl -fsS -H 'Content-Type: application/json' -d @- https://hub.docker.com/v2/users/login | jq -r .token)
+            fi
+            jq -r '.[].tags[]' delete.json | while read -r tag; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: JWT $jwt" \
+                "https://hub.docker.com/v2/repositories/$user/$pkg/tags/$tag/")
+              case "$code" in
+                2*) echo "Docker Hub $pkg: deleted $tag" ;;
+                *) echo "::warning::Docker Hub $pkg: deleting $tag answered $code" ;;
+              esac
+            done
+          done
+      # The untagged pass below covers both images; its package list comes from the step "packages to prune" above.
       - uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        if: ${{ !cancelled() && steps.pkgs.outcome == 'success' }}
         with:
           package: ${{ steps.pkgs.outputs.packages }}
           delete-untagged: true
