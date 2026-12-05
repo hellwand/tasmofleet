@@ -113,6 +113,10 @@
           <h3>Metrics and a tidy UI</h3>
           <p>Prometheus metrics with an example Grafana dashboard, light and dark theme, a phone layout, and support for a reverse proxy under a base path.</p>
         </li>
+        <li class="wide">
+          <h3>Build your own firmware</h3>
+          <p>Optional. Upload your <code>user_config_override.h</code>, <code>platformio_tasmota_cenv.ini</code> and CA headers as a profile, or generate them from a shared part plus a per-device part. A separate builder container compiles release or development builds, and can rebuild for each new Tasmota release. TasmoFleet checks the chip family and offers an image only to matching devices. Off unless you set up the container.</p>
+        </li>
       </ul>
       <p class="sub">Background work only reads from your devices. A device is changed only when someone starts an action, and each action is audited.</p>
     </div>
@@ -161,6 +165,11 @@ volumes:
           <h3>Home Assistant app <span class="tag">experimental</span></h3>
           <p>Not published yet. A first version exists in the repository (ports only, no sidebar entry, no Home Assistant sign-in) and is for testing, not for daily use.</p>
           <p><a href="https://github.com/hellwand/tasmofleet/blob/main/deploy/homeassistant/tasmofleet/DOCS.md">Read what works today</a></p>
+        </article>
+        <article class="card wide">
+          <h3>Firmware builder (optional)</h3>
+          <p>Only if you want to build your own firmware: a second container, <code>nofuturekid/tasmofleet-builder</code> on Docker Hub and <code>ghcr.io/hellwand/tasmofleet-builder</code>, for <code>linux/amd64</code> only. TasmoFleet works without it. On Unraid use the <code>tasmofleet-builder</code> template, from Community Applications once it is listed there or from the repository.</p>
+          <p><a href="https://github.com/hellwand/tasmofleet/blob/main/docs/firmware-builder.md">Firmware builder guide</a> and <a href="https://github.com/hellwand/tasmofleet/blob/main/deploy/unraid/tasmofleet-builder.xml">Unraid template on GitHub</a></p>
         </article>
       </div>
       <p class="sub">Set the URL your devices use for firmware (for example <code>http://&lt;host-ip&gt;</code>) on the System settings page; until then firmware updates are off. Details, bind mounts and every setting are in the <a href="https://github.com/hellwand/tasmofleet#quick-start-docker">README</a> and <a href="https://github.com/hellwand/tasmofleet/blob/main/docs/configuration.md">configuration docs</a>.</p>

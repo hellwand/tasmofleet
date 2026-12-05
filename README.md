@@ -38,6 +38,7 @@ devices, saved as static pages (actions are disabled).
 - **Guarded firmware updates**: server-side jobs that keep running when you close the browser, with a check before every upgrade.
 - **Backups with diff and restore**: scheduled and before every update, compared side by side.
 - **Settings policy with drift**: rules per chip family, tag or device, and "Make compliant" as one transaction.
+- **Your own firmware, optional**: build Tasmota from your own `user_config_override.h` in a separate builder container and offer it to matching devices ([docs/firmware-builder.md](docs/firmware-builder.md)).
 - **Docker** and an **Unraid template**; a **Home Assistant app** is experimental and not published yet.
 
 ![A tour: the dashboard, a device behind the latest release, its backups, then its update from review to the running transaction](https://hellwand.github.io/tasmofleet/assets/tour.webp)
