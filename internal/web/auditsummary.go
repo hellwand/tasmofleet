@@ -48,6 +48,7 @@ var auditLabels = map[string]string{ //nolint:gosec // G101: words for action ke
 	"firmware.custom.upload": "Upload firmware", "firmware.custom.use": "Use uploaded firmware",
 	"firmware.builder.profile.create": "Add build profile", "firmware.builder.profile.update": "Change build profile", "firmware.builder.profile.delete": "Delete build profile",
 	"firmware.builder.build.start": "Start firmware build", "firmware.builder.build.cancel": "Cancel firmware build", "firmware.builder.build.end": "Firmware build ended",
+	"firmware.builder.build.rebuild": "Rebuild for a new Tasmota release",
 	"firmware.builder.shared.create": "Add shared part", "firmware.builder.shared.update": "Change shared part", "firmware.builder.shared.delete": "Delete shared part",
 	"backup.bulk.start": "Start backups", "command.bulk.start": "Start command run",
 	"import.tasmoadmin": "TasmoAdmin import", "import.tasmoadmin.plan": "TasmoAdmin import check", "transaction.retry": "Retry job", "transaction.start": "Start update",
@@ -391,7 +392,7 @@ func summaryOK(e model.AuditEvent, d map[string]any) (string, bool) {
 		return join(dStr(d, "name"), dStr(d, "tasmota")), true
 	case "firmware.builder.shared.create", "firmware.builder.shared.update", "firmware.builder.shared.delete":
 		return dStr(d, "name"), true
-	case "firmware.builder.build.start":
+	case "firmware.builder.build.start", "firmware.builder.build.rebuild":
 		return join(dStr(d, "profile"), dStr(d, "tasmota")), true
 	case "firmware.builder.build.cancel":
 		return dStr(d, "profile"), true

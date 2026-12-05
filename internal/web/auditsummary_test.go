@@ -95,6 +95,7 @@ func TestAuditSummaryPerActionType(t *testing.T) {
 		{"builder profile changed", ev("firmware.builder.profile.update", "build-profile:3", "ok", `{"name":"garage","tasmota":"v15.1.0"}`), "Change build profile", "ok", "garage · v15.1.0"},
 		{"builder profile deleted", ev("firmware.builder.profile.delete", "build-profile:3", "ok", `{"name":"garage","tasmota":"v15.1.0"}`), "Delete build profile", "ok", "garage · v15.1.0"},
 		{"builder start", ev("firmware.builder.build.start", "build:7", "ok", `{"profile":"garage","tasmota":"v15.1.0"}`), "Start firmware build", "ok", "garage · v15.1.0"},
+		{"builder rebuild for a release", ev("firmware.builder.build.rebuild", "build:8", "ok", `{"profile":"garage","tasmota":"v16.0.0","from":"v15.1.0","env":"tasmota"}`), "Rebuild for a new Tasmota release", "ok", "garage · v16.0.0"},
 		{"shared part", ev("firmware.builder.shared.create", "build-profile:4", "ok", `{"name":"home","fields":["mqtt_host","mqtt_password"]}`), "Add shared part", "ok", "home"},
 		{"shared part changed", ev("firmware.builder.shared.update", "build-profile:4", "ok", `{"name":"home","fields":["sta_pass1"]}`), "Change shared part", "ok", "home"},
 		{"shared part deleted", ev("firmware.builder.shared.delete", "build-profile:4", "ok", `{"name":"home"}`), "Delete shared part", "ok", "home"},

@@ -198,3 +198,73 @@ func TestDeletingAUsedSharedPartIsRefused(t *testing.T) {
 		t.Fatalf("deleting it again = %v; want ErrNotFound", err)
 	}
 }
+
+// Why (#898): the follow switch and the source a build reports are what the release and development channels rest on.
+// The switch must survive a restart and an edit, and the commit and version of a succeeded build must come back from
+// every read the build page and the follow check use (one build and the list of a profile), or a development build
+// would show no version and a follow check would not see it.
+func TestFollowSwitchAndReportedSourceRoundTrip(t *testing.T) {
+	s, _, _ := newStore(t)
+	p := model.BuildProfile{Name: "plugs", Kind: model.BuildKindFiles, Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "v15.0.1", FollowReleases: true}
+	id, err := s.CreateBuildProfile(ctx, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.BuildProfile(ctx, id); err != nil || !got.FollowReleases {
+		t.Fatalf("created profile = %+v, %v; want follow on", got, err)
+	}
+	p.ID, p.FollowReleases = id, false
+	if err := s.UpdateBuildProfile(ctx, p, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.ListBuildProfiles(ctx); err != nil || len(list) != 1 || list[0].FollowReleases {
+		t.Fatalf("profiles after switching follow off = %+v, %v", list, err)
+	}
+
+	bid, err := s.CreateFirmwareBuild(ctx, model.FirmwareBuild{ProfileID: id, ProfileName: "plugs", TasmotaTag: "development", Env: "tasmota", State: model.BuildQueued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	if err := s.UpdateFirmwareBuild(ctx, model.FirmwareBuild{ID: bid, State: model.BuildSucceeded, SourceCommit: commit, SourceVersion: "16.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.FirmwareBuild(ctx, bid); err != nil || b.SourceCommit != commit || b.SourceVersion != "16.0.0.1" {
+		t.Errorf("FirmwareBuild = %+v, %v; want the reported commit and version", b, err)
+	}
+	if list, err := s.ListFirmwareBuilds(ctx, id); err != nil || len(list) != 1 || list[0].SourceCommit != commit || list[0].SourceVersion != "16.0.0.1" {
+		t.Errorf("ListFirmwareBuilds = %+v, %v; want the reported commit and version", list, err)
+	}
+}
+
+// Why (#898): a following profile moves to a new release only after the build at that release succeeded, and that move
+// runs on its own, possibly while an admin edits the profile. It must change the tag only while the tag is still the
+// one the check read and follow is still on: an admin who picked another tag or switched follow off in the meantime
+// keeps their choice.
+func TestSetBuildProfileTagMovesOnlyAnUnchangedFollowingProfile(t *testing.T) {
+	s, _, _ := newStore(t)
+	id, err := s.CreateBuildProfile(ctx, model.BuildProfile{Name: "plugs", Kind: model.BuildKindFiles, Env: "tasmota", TasmotaTag: "v15.0.1", FollowReleases: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := func() string {
+		t.Helper()
+		p, err := s.BuildProfile(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.TasmotaTag
+	}
+	if moved, err := s.SetBuildProfileTag(ctx, id, "v15.0.0", "v16.0.0"); err != nil || moved || tag() != "v15.0.1" {
+		t.Fatalf("move from a tag the profile no longer has: moved %v, %v, tag %s; the admin's tag must stay", moved, err, tag())
+	}
+	if moved, err := s.SetBuildProfileTag(ctx, id, "v15.0.1", "v16.0.0"); err != nil || !moved || tag() != "v16.0.0" {
+		t.Fatalf("move of an unchanged following profile: moved %v, %v, tag %s; want v16.0.0", moved, err, tag())
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE build_profiles SET follow_releases = 0 WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.SetBuildProfileTag(ctx, id, "v16.0.0", "v16.1.0"); err != nil || moved || tag() != "v16.0.0" {
+		t.Fatalf("move after follow was switched off: moved %v, %v, tag %s; want no move", moved, err, tag())
+	}
+}

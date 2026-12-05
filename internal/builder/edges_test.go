@@ -39,6 +39,9 @@ func newScripted(t *testing.T, routes map[string]http.HandlerFunc) (*httptest.Se
 		"DELETE /v1/builds/{id}":    func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
 		"GET /v1/builds/{id}":       func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"state":"running"}`) },
 		"GET /v1/builds/{id}/image": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) },
+		"GET /v1/health": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"busy":false,"features":["development"]}`)
+		},
 	}
 	mux := http.NewServeMux()
 	for pattern, h := range defaults {

@@ -58,6 +58,8 @@ type Options struct {
 	Log    *slog.Logger
 	Poll   time.Duration  // how often a running build is asked; 0 = every 2 s
 	Audit  audit.Recorder // where the end of every build is recorded; nil records nothing
+	// Index is the cached Tasmota release index FollowReleases reads (#898); nil: no profile follows releases.
+	Index firmware.CachedLister
 }
 
 // Limits of a build.
@@ -68,10 +70,18 @@ const (
 	maxNameRunes = 40          // a profile name; "<name> #<build id>" stays within the 64 runes of a custom image label
 )
 
+// msgTooOld is the fixed reason of a development build on a builder that does not name builderapi.Development among
+// its features (a builder from before #898, which would refuse the request as an invalid tag).
+const msgTooOld = "This builder is too old for development builds: update the tasmofleet-builder image"
+
+// systemActor starts the builds FollowReleases starts and moves the tags it moves.
+const systemActor = "system"
+
 // Service manages the profiles and runs at most one build at a time.
 type Service struct {
 	st     store.BuildStore
 	images Images
+	index  firmware.CachedLister
 	audit  audit.Recorder
 	log    *slog.Logger
 	poll   time.Duration
@@ -81,6 +91,9 @@ type Service struct {
 	life context.Context // ends with Close; every poller runs under it
 	end  context.CancelFunc
 	wg   sync.WaitGroup
+
+	// followMu serialises FollowReleases; it is always taken before mu, never while mu is held.
+	followMu sync.Mutex
 
 	mu       sync.Mutex
 	cl       *client              // nil: off
@@ -111,7 +124,7 @@ func New(o Options) *Service {
 		o.Poll = defaultPoll
 	}
 	life, end := context.WithCancel(context.Background())
-	return &Service{st: o.Store, images: o.Images, audit: o.Audit, log: o.Log, poll: o.Poll, now: time.Now, life: life, end: end}
+	return &Service{st: o.Store, images: o.Images, index: o.Index, audit: o.Audit, log: o.Log, poll: o.Poll, now: time.Now, life: life, end: end}
 }
 
 // Configure applies the builder settings (at start and on every change, without a restart). Off when the
@@ -196,9 +209,6 @@ func (s *Service) save(ctx context.Context, b model.FirmwareBuild) {
 // the redacted Error the build page shows.
 func (s *Service) endBuild(ctx context.Context, b model.FirmwareBuild, img *firmware.CustomImage) {
 	s.save(ctx, b)
-	if s.audit == nil {
-		return
-	}
 	d := map[string]any{"profile": b.ProfileName, "tasmota": b.TasmotaTag, "env": b.Env, "state": string(b.State)}
 	result := "failed"
 	if img != nil {
@@ -209,10 +219,19 @@ func (s *Service) endBuild(ctx context.Context, b model.FirmwareBuild, img *firm
 	} else {
 		d["reason"] = b.Error
 	}
-	raw, _ := json.Marshal(d) // a plain map of strings and numbers always encodes
-	s.audit.Record(ctx, model.AuditEvent{At: s.now(), Actor: b.StartedBy, Action: "firmware.builder.build.end",
-		Target: "build:" + strconv.FormatInt(int64(b.ID), 10), Detail: string(raw), Result: result})
+	s.record(ctx, b.StartedBy, "firmware.builder.build.end", buildTarget(b.ID), d, result)
 }
+
+// record writes one audit row; d holds names, tags and numbers only, never file contents.
+func (s *Service) record(ctx context.Context, actor, action, target string, d map[string]any, result string) {
+	if s.audit == nil {
+		return
+	}
+	raw, _ := json.Marshal(d) // a plain map of strings and numbers always encodes
+	s.audit.Record(ctx, model.AuditEvent{At: s.now(), Actor: actor, Action: action, Target: target, Detail: string(raw), Result: result})
+}
+
+func buildTarget(id model.BuildID) string { return "build:" + strconv.FormatInt(int64(id), 10) }
 
 // ProfileInput is a new profile, or the change of one: Files are added or replaced, Remove names the files to drop.
 // For a shared part and a generated profile (#1049) Files are the two boxes of text (TextFiles). A shared part has
@@ -228,6 +247,8 @@ type ProfileInput struct {
 	Clear      []string             // kind shared: the password fields to empty (FieldMQTTPassword, FieldWiFiPassword)
 	Files      map[string][]byte
 	Remove     []string
+	// FollowReleases: rebuild for each new Tasmota release (#898); refused for a development profile and a shared part.
+	FollowReleases bool
 }
 
 var familyPattern = regexp.MustCompile(`^esp[0-9a-z]{1,12}$`)
@@ -243,6 +264,15 @@ func (in ProfileInput) check(files map[string][]byte) error {
 	}
 	if _, err := request(in.TasmotaTag, in.Env, files).Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return nil
+}
+
+// checkFollow refuses the follow switch on a development profile: it builds the newest commit of the development
+// branch, so there is no release for it to follow (#898).
+func checkFollow(p model.BuildProfile) error {
+	if p.FollowReleases && p.TasmotaTag == builderapi.Development {
+		return fmt.Errorf("%w: only a profile on a release tag can be rebuilt for each new Tasmota release", ErrInvalid)
 	}
 	return nil
 }
@@ -314,7 +344,7 @@ func (s *Service) UpdateProfile(ctx context.Context, id model.BuildProfileID, in
 // prepare checks a new profile or a change of one against the rules of its kind, starting from the stored files
 // (none for a new one), and returns the row to write and the files to put.
 func (s *Service) prepare(ctx context.Context, kind model.BuildProfileKind, in ProfileInput, stored map[string][]byte) (model.BuildProfile, map[string][]byte, error) {
-	p := model.BuildProfile{Name: strings.TrimSpace(in.Name), Kind: kind, Family: in.Family, Env: in.Env, TasmotaTag: in.TasmotaTag}
+	p := model.BuildProfile{Name: strings.TrimSpace(in.Name), Kind: kind, Family: in.Family, Env: in.Env, TasmotaTag: in.TasmotaTag, FollowReleases: in.FollowReleases}
 	files := maps.Clone(stored)
 	for _, name := range in.Remove {
 		if kind != model.BuildKindFiles && !isTextFile(name) {
@@ -325,9 +355,15 @@ func (s *Service) prepare(ctx context.Context, kind model.BuildProfileKind, in P
 	maps.Copy(files, in.Files)
 	switch kind {
 	case model.BuildKindFiles:
-		return p, in.Files, in.check(files)
+		if err := in.check(files); err != nil {
+			return p, nil, err
+		}
+		return p, in.Files, checkFollow(p)
 	case model.BuildKindShared:
 		p.Family, p.Env, p.TasmotaTag = "", "", ""
+		if p.FollowReleases {
+			return p, nil, fmt.Errorf("%w: a shared part is not built on its own, so it cannot be rebuilt for new releases", ErrInvalid)
+		}
 		if err := checkName(p.Name); err != nil {
 			return p, nil, err
 		}
@@ -365,7 +401,10 @@ func (s *Service) prepare(ctx context.Context, kind model.BuildProfileKind, in P
 			return p, nil, err
 		}
 		// The generated files are checked like uploaded ones, so a profile that is stored can be sent.
-		return p, in.Files, in.check(generate(f, shared, files))
+		if err := in.check(generate(f, shared, files)); err != nil {
+			return p, nil, err
+		}
+		return p, in.Files, checkFollow(p)
 	}
 	return p, nil, fmt.Errorf("%w: unknown profile kind %q", ErrInvalid, kind)
 }
@@ -403,7 +442,7 @@ func (s *Service) SharedPartUsers(ctx context.Context, id model.BuildProfileID) 
 }
 
 // inputs returns the files a build of p sends and the passwords in them the log must hide as typed. One function
-// for the build (send) and for CurrentInputs, so the outdated check compares exactly what a build would send.
+// for the build (submit) and for CurrentInputs, so the outdated check compares exactly what a build would send.
 func (s *Service) inputs(ctx context.Context, p model.BuildProfile) (map[string][]byte, []string, error) {
 	switch p.Kind {
 	case model.BuildKindShared:
@@ -475,6 +514,11 @@ func inputsSHA256(tag, env string, files map[string][]byte) string {
 // is sent without the lock (it can wait up to requestTimeout), so Enabled, Configure and the other calls are not
 // held up; the slot is marked as starting meanwhile.
 func (s *Service) StartBuild(ctx context.Context, actor string, id model.BuildProfileID) (model.FirmwareBuild, error) {
+	return s.start(ctx, actor, id, "")
+}
+
+// start is StartBuild at the tag tag; "" is the profile's own tag.
+func (s *Service) start(ctx context.Context, actor string, id model.BuildProfileID, tag string) (model.FirmwareBuild, error) {
 	s.mu.Lock()
 	cl := s.cl
 	var err error
@@ -495,7 +539,7 @@ func (s *Service) StartBuild(ctx context.Context, actor string, id model.BuildPr
 	s.mu.Unlock()
 	defer s.wg.Done()
 
-	b, r, err := s.send(ctx, cl, actor, id)
+	b, r, err := s.submit(ctx, cl, actor, id, tag)
 	s.mu.Lock()
 	s.starting = 0
 	if err != nil || r == nil {
@@ -528,27 +572,36 @@ func (s *Service) StartBuild(ctx context.Context, actor string, id model.BuildPr
 	return b, nil
 }
 
-// send creates the build row and posts the profile to the builder, without the lock. The request ends with ctx or
-// with Close. It returns the running build to follow, or nil with the build already failed (or an error before
-// anything was sent).
-func (s *Service) send(ctx context.Context, cl *client, actor string, id model.BuildProfileID) (model.FirmwareBuild, *running, error) {
+// submit creates the build row and posts the profile to the builder at tag ("" is the profile's tag), without the lock.
+// A development build is sent only to a builder that names the feature; otherwise it ends failed with msgTooOld and
+// nothing is posted. The requests end with ctx or with Close. It returns the running build to follow, or nil with the
+// build already failed (or an error before anything was sent).
+func (s *Service) submit(ctx context.Context, cl *client, actor string, id model.BuildProfileID, tag string) (model.FirmwareBuild, *running, error) {
 	p, err := s.st.BuildProfile(ctx, id)
 	if err != nil {
 		return model.FirmwareBuild{}, nil, err
+	}
+	if tag == "" {
+		tag = p.TasmotaTag
 	}
 	files, passwords, err := s.inputs(ctx, p)
 	if err != nil {
 		return model.FirmwareBuild{}, nil, err
 	}
-	b := model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, InputsSHA256: inputsSHA256(p.TasmotaTag, p.Env, files),
-		TasmotaTag: p.TasmotaTag, Env: p.Env, State: model.BuildQueued, StartedBy: actor, StartedAt: s.now()}
+	b := model.FirmwareBuild{ProfileID: p.ID, ProfileName: p.Name, InputsSHA256: inputsSHA256(tag, p.Env, files),
+		TasmotaTag: tag, Env: p.Env, State: model.BuildQueued, StartedBy: actor, StartedAt: s.now()}
 	if b.ID, err = s.st.CreateFirmwareBuild(ctx, b); err != nil {
 		return model.FirmwareBuild{}, nil, err
 	}
 	red := newRedactor(files, append(passwords, cl.token)...)
 	pctx, cancel := context.WithCancel(ctx)
 	unhook := context.AfterFunc(s.life, cancel)
-	b.RemoteID, err = cl.create(pctx, request(p.TasmotaTag, p.Env, files))
+	if tag == builderapi.Development {
+		err = developmentReady(pctx, cl)
+	}
+	if err == nil {
+		b.RemoteID, err = cl.create(pctx, request(tag, p.Env, files))
+	}
 	unhook()
 	cancel()
 	if err != nil {
@@ -561,6 +614,19 @@ func (s *Service) send(ctx context.Context, cl *client, actor string, id model.B
 	}
 	s.save(ctx, b)
 	return b, &running{id: b.ID, profile: p.ID, family: p.Family, cl: cl, red: red, done: make(chan struct{})}, nil
+}
+
+// developmentReady asks the builder whether it builds the development branch. A builder from before #898 names no
+// such feature: msgTooOld, before the request is sent (it would refuse 'development' as an invalid tag).
+func developmentReady(ctx context.Context, cl *client) error {
+	h, err := cl.health(ctx)
+	if err != nil {
+		return fmt.Errorf("asking the builder what it can build failed: %w", err)
+	}
+	if !slices.Contains(h.Features, builderapi.Development) {
+		return errors.New(msgTooOld) //nolint:staticcheck // ST1005: the fixed text the build page shows as written
+	}
+	return nil
 }
 
 // CancelBuild stops the running build and waits until it has ended (or ctx ends).
@@ -640,7 +706,7 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 		var img *firmware.CustomImage
 		switch st.State {
 		case builderapi.StateSucceeded:
-			b, img = s.collect(ctx, r, b, st.Image)
+			b, img = s.publish(ctx, r, b, st)
 		case builderapi.StateQueued, builderapi.StateRunning:
 			if state := model.BuildState(st.State); changed || state != b.State {
 				b.State = state
@@ -669,20 +735,35 @@ func (s *Service) finish(ctx context.Context, r *running, b model.FirmwareBuild,
 	if s.cur == r {
 		s.cur = nil
 	}
+	// The builder is free: a following profile that waited for it is started now (#898), in its own goroutine, so
+	// CancelBuild and Close, which wait for this build to end, never wait for the next one's requests.
+	if s.index != nil && s.life.Err() == nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.FollowReleases(s.life)
+		}()
+	}
 	s.mu.Unlock()
 	s.log.Info("firmware build ended", "build", b.ID, "state", b.State)
 }
 
-// collect fetches the image of a successful build and publishes it in the custom firmware path only after its checks
+// publish fetches the image of a successful build and publishes it in the custom firmware path only after its checks
 // (#1550): the bytes must be the ones the builder described (size and SHA-256), checked on the image held in memory
 // (at most firmware.MaxCustomUpload bytes; one build runs at a time) before AddCustom is called, and AddCustom refuses
 // an image whose header names another chip family than the profile's before it stores anything. A refused image is
-// never listed. It returns the stored image, or nil when the build failed.
-func (s *Service) collect(ctx context.Context, r *running, b model.FirmwareBuild, img *builderapi.Image) (model.FirmwareBuild, *firmware.CustomImage) {
+// never listed. The source the builder reports is checked first (reportedSource), and the image is filed under the
+// reported version, never under the word development. It returns the stored image, or nil when the build failed.
+func (s *Service) publish(ctx context.Context, r *running, b model.FirmwareBuild, st builderapi.Build) (model.FirmwareBuild, *firmware.CustomImage) {
 	fail := func(why string) (model.FirmwareBuild, *firmware.CustomImage) {
 		b.State, b.Error = model.BuildFailed, r.red.errText(why)
 		return b, nil
 	}
+	commit, version, err := reportedSource(b.TasmotaTag, st)
+	if err != nil {
+		return fail(err.Error())
+	}
+	img := st.Image
 	switch {
 	case img == nil:
 		return fail("the builder reported success without an image")
@@ -702,12 +783,37 @@ func (s *Service) collect(ctx context.Context, r *running, b model.FirmwareBuild
 		return fail("the image received is not the one the builder described (size or SHA-256)")
 	}
 	ci, err := s.images.AddCustom(ctx, firmware.CustomInput{
-		Body: bytes.NewReader(data), FileName: img.Name, Label: fmt.Sprintf("%s #%d", b.ProfileName, b.ID), Version: strings.TrimPrefix(b.TasmotaTag, "v"),
+		Body: bytes.NewReader(data), FileName: img.Name, Label: fmt.Sprintf("%s #%d", b.ProfileName, b.ID), Version: version,
 		Variant: "tasmota", SingleCore: strings.Contains(b.Env, "solo1"), ExpectFamily: r.family, Actor: b.StartedBy,
 	})
 	if err != nil {
 		return fail("storing the image failed: " + err.Error())
 	}
-	b.State, b.ArtifactID = model.BuildSucceeded, ci.Artifact.ID
+	b.State, b.ArtifactID, b.SourceCommit, b.SourceVersion = model.BuildSucceeded, ci.Artifact.ID, commit, version
 	return b, &ci
+}
+
+// commitPattern is a full git commit hash as the builder reports it.
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// reportedSource checks the source a succeeded build reports (#898) and returns the commit and the version to store.
+// A development build has no tag that says what it built, so it needs both: the version the image is filed under and
+// the commit. A release build is its tag: a builder from before #898 reports neither (the version is then the tag
+// without "v" and the commit stays empty), but a reported version other than the tag means the builder built something
+// else, and nothing is stored. A commit that is not a full hash is refused for both.
+func reportedSource(tag string, st builderapi.Build) (commit, version string, err error) {
+	if st.Commit != "" && !commitPattern.MatchString(st.Commit) {
+		return "", "", errors.New("the builder reported a commit that is not a full commit hash")
+	}
+	if tag == builderapi.Development {
+		if st.Version == "" || st.Commit == "" {
+			return "", "", errors.New("the builder reported no version or no commit for a development build")
+		}
+		return st.Commit, st.Version, nil
+	}
+	want := strings.TrimPrefix(tag, "v")
+	if st.Version != "" && st.Version != want {
+		return "", "", fmt.Errorf("the builder reported version %q for the tag %s", st.Version, tag)
+	}
+	return st.Commit, want, nil
 }

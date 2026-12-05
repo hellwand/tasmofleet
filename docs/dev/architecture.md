@@ -22,7 +22,7 @@ internal/fwselect         PURE: identity detection, artifact selection, image he
 internal/firmware         upstream sources, firmware cache, device-facing firmware HTTP server
 internal/builderapi       wire types and request validation of the builder API and the plain-HTTP host rule, shared by builderd, internal/builder and config (stdlib only)
 internal/builderd         builder service: token API, one PlatformIO build at a time, source cache, process-group kill, not dumpable (#896)
-internal/builder          TasmoFleet's side of the builder: build profiles (sealed files), the builder client, builds, log redaction; images go through firmware.Custom (SAFETY, #895, #896)
+internal/builder          TasmoFleet's side of the builder: build profiles (sealed files), the builder client, builds, log redaction, rebuilds for new releases (releases.go, #898); images go through firmware.Custom (SAFETY, #895, #896)
 internal/ota              PURE state machine (machine.go) + engine (engine.go)
 internal/mqttbus          optional MQTT connection (paho), topic decoding
 internal/mqttcmd          commands over MQTT: publish, reply correlation, one in flight per device (SAFETY)

@@ -1071,7 +1071,8 @@ packages `builderd` and `builderapi`) is described in docs/firmware-builder.md a
 Migration 0055 adds `build_profiles` (kind files, generated or shared; the last two and `device_build_profile` serve
 #1049 and #897 in 0.54.1), `build_profile_files` (content sealed with the store's secretbox, size, SHA-256; the file
 name allow-list lives in Go, `builderapi.AllowedFiles`), `firmware_builds` and `device_build_profile`. A profile of
-kind files has a name (1 to 40 characters, unique), a chip family, a PlatformIO env, a Tasmota release tag and up to
+kind files has a name (1 to 40 characters, unique), a chip family, a PlatformIO env, a Tasmota tag (a release tag or
+`development`, see the channels below) and up to
 the four allow-listed files; it is checked with `builderapi.BuildRequest.Validate`, so a stored profile can always be
 sent. The service returns profiles and builds with file names, sizes and SHA-256 only, never contents.
 
@@ -1083,7 +1084,8 @@ part of the log every 2 s, and after a final state reads the log to its end (at 
 TOKEN with 4 or more characters, and the literal values of such names in the profile's files) and the stored log keeps
 the last 256 KiB. On success the image is staged, checked, then published (#1550): it is read into memory (at most
 `firmware.MaxCustomUpload` bytes; one build at a time), its bytes must match the size and SHA-256 the builder reported,
-and only then is it handed to `firmware.Custom.AddCustom` (version = tag without `v`, variant `tasmota`, single core
+and only then is it handed to `firmware.Custom.AddCustom` (version = the version the builder reported, see the
+channels below; variant `tasmota`, single core
 when the env contains `solo1`, label `<profile> #<build>`, actor = who started it, `ExpectFamily` = the profile's
 family, which AddCustom compares with the header before it stores anything). A refused image is never stored or
 listed, and the build fails. Same bytes as a stored image: AddCustom refuses, the build fails. Every final state
@@ -1125,6 +1127,39 @@ their help names the stored size and SHA-256, new lines replace them, a box remo
 uses is kept: the database refuses the delete (`ON DELETE RESTRICT`), which `DeleteBuildProfile` maps to
 `store.ErrProfileInUse`, and the page names the profiles that use it. Audit: `firmware.builder.shared.create`,
 `.update` and `.delete` with the name and the names of the changed fields, never a value.
+
+Release and development channels (#898, migration 0056). The channel is the profile's Tasmota tag, no column of its
+own: a release tag, or `development` (`builderapi.Development`), the head of Tasmota's development branch, which the
+builder clones afresh per build. Migration 0056 is additive: `build_profiles.follow_releases` (0 or 1, default 0) and
+`firmware_builds.source_commit` and `source_version` (default empty). A development build is posted only to a builder
+whose `GET /v1/health` names the `development` feature (asked through the same client after the row is created);
+otherwise it ends failed with the fixed text "This builder is too old for development builds: update the
+tasmofleet-builder image" and nothing is posted. Before the image is fetched the reported source is checked
+(`reportedSource`): a development build needs a version and a 40-hex commit; a release build's reported version must be
+its tag without `v` (an empty report, from a builder before 0.55.0, means the tag; its commit stays empty); a commit
+that is not 40 lower-case hex fails any build. The image goes to `AddCustom` under the reported version, never
+`development`, and the succeeded row stores the commit and version, which stay after the image is deleted.
+`store.ListCustomMeta` also returns the build's tag, and `firmware.CustomImage.Development` is true exactly when that
+tag is `development`: the update page labels such an image as a development build and never preselects it (C11).
+
+Follow (`FollowReleases`, `releases.go`). The switch is refused on save for a development profile and a shared part.
+After each successful index refresh (`app.afterIndexRefresh`, after the prune) and after each build end (its own
+goroutine, counted in the service's wait group: `CancelBuild` never waits for it; `Close` does, and it ends at once
+because `Close` cancels first (a start gets `ErrOff`, a request in flight is cancelled)), the service takes R =
+`v` + `firmware.Latest` of the cached index; nothing happens without an index. A profile is due when follow is on, its
+kind is not shared, its tag is a release tag and `firmware.CompareVersions` puts it below R, and none of its builds is
+at R in any state (one attempt per profile and release; a build `Recover` failed counts). The first due profile is
+started at R (the build's tag is R, the profile keeps its tag) as `system` when the builder is on, no build runs or
+starts here, and the builder's health says it is not busy; otherwise no row is created and the next check tries
+again. A due profile whose start fails before its row exists (an unreadable file, a store error) is logged as a warning
+and passed over for the next due profile, so it holds up no other. A refusal by the builder after the health check
+said it was free (409 when another client started a build in between, or 400) is that attempt as well. Audit
+`firmware.builder.build.rebuild` (actor `system`, target `build:<id>`, profile, tag, previous tag, env).
+A profile with a succeeded build at R has its tag moved to R by `store.SetBuildProfileTag`, a compare-and-set on the
+tag that was read and follow still on, audited as `firmware.builder.profile.update` by `system`. The move is derived
+from the stored builds, so it heals after a restart; while follow is on it also undoes a manual move below R. No state
+is kept in memory, checks are serialised by their own mutex (taken before the service's lock, never under it), and
+nothing is pruned for it.
 
 ---
 

@@ -591,6 +591,20 @@ Generated `#define` lines for `STA_SSID1` or `MQTT_HOST` change the firmware's d
 settings: Tasmota uses them only after a settings reset or a changed `CFG_HOLDER`. Never change `CFG_HOLDER` for the
 admin (the device would reset its settings on the next update); say it in the help text instead.
 
+### A development build compiled for minutes and could not be stored (#898)
+
+- **Happened:** once the builder accepted `development`, TasmoFleet stored a development profile and sent it, and the
+  build failed only after the whole compile: the image was filed under the tag without `v`, and custom firmware
+  refuses the version `development`.
+- **Rule:** a build's version is the one the builder reports, checked before the image is fetched
+  (`reportedSource` in `internal/builder/service.go`): a development build needs a version and a full commit; a
+  release build's reported version must equal its tag without `v`. A change to how the builder reports a release's
+  version (a fourth number, a suffix) therefore fails every release build until that check changes with it. A
+  development build goes only to a builder whose health names the `development` feature, so an old builder's 400
+  never reaches the admin as "must be a release tag".
+- **Enforced:** `TestReportedSourceDecidesWhetherTheImageIsStored`, `TestDevelopmentBuildOnAnOldBuilderFailsWithTheFixedText`,
+  `TestDevelopmentBuildIsFiledUnderTheReportedVersion` (`internal/builder`).
+
 ## Repository administration
 
 ### Moving the repository to an organization (#690)

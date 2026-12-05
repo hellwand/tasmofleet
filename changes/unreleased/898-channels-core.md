@@ -1,0 +1,5 @@
+---
+section: Added
+user: Build profiles can follow the development branch or rebuild themselves for each new Tasmota release.
+---
+Firmware builder: a profile's Tasmota field is its channel, a release tag or `development` (the newest commit of Tasmota's development branch). Every successful build records the Tasmota commit and the version it was built from, a development image is stored under that version (such as 16.0.0.1) and marked as a development build, and a development build on a builder image older than 0.55.0 fails at once with "This builder is too old for development builds: update the tasmofleet-builder image". A release profile can switch on "Rebuild for each new Tasmota release" (off by default): after each release index refresh and each build end, TasmoFleet builds it once at the newest release as `system` while the builder is idle, and moves the profile to that release only when the build succeeded; a failed attempt is not retried. Rebuilt images are offered like every built image, never preselected (#898, thanks @Noschvie)
