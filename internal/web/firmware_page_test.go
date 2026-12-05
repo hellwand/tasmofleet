@@ -206,6 +206,25 @@ func TestFirmwarePageCountsKnownDevicesOnly(t *testing.T) {
 	}
 }
 
+// Why (#1572): a device on a custom or unrecognised build needs no file from a release until somebody asks for its
+// replacement. The card names it with that reason in a sentence; the wrapped fwselect refusal ("Device runs "unknown":
+// fwselect: ... fwselect: variant change without explicit choice") is developer text nobody can act on.
+func TestFirmwarePageNamesACustomBuildInASentence(t *testing.T) {
+	fleet := append(mixedFleet()[:1], model.Device{ID: 7, Name: "office-monitor", Address: "10.0.0.7",
+		Identity: model.Identity{LanguageKnown: true, Family: model.ChipESP32, Version: "16.0.0", Image: "tasmota32-gate0540b", Variant: "unknown"}})
+	e := fwEnvWithUpdates(t, &fakeMgrFW{releases: baseRelease()}, fleet)
+	_, body := e.do(t, "GET", "/firmware", "operator", nil)
+	card := fwSection(t, body, "release")
+	if !strings.Contains(card, "office-monitor (Runs a custom or unrecognised firmware, which is only replaced on request)") {
+		t.Errorf("the custom build is not named with the plain reason:\n%s", card)
+	}
+	for _, internal := range []string{"fwselect", "variant change", "explicit choice", "Device runs"} {
+		if strings.Contains(card, internal) {
+			t.Errorf("the card shows the internal text %q:\n%s", internal, card)
+		}
+	}
+}
+
 // Why: the cached files are where an admin frees space. Each row says what the file is and
 // whether a transaction needs it; a needed file links its transaction and has no Delete, the
 // others open a confirmation that says who would download it again.

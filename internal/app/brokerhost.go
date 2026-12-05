@@ -73,12 +73,13 @@ import (
 // A restart the retry braked whose broker read is then refused puts the identity and data schedule back as they were
 // (pass), so forged restarts cannot move those reads to the address.
 //
-// Three more things ask for the identity alone, at once and inside the hour (#1003): a live INFO1 or a backup that names
-// another firmware version than the stored identity (identityChanged), and a console or bulk write the device accepted
+// Three more things ask for the identity alone, at once and inside the hour (#1003): a live INFO1 that names another
+// firmware than the stored identity (another version, or another build tag of the same version, #1572) or a backup that
+// names another version (identityChanged), and a console or bulk write the device accepted
 // for a value the identity holds (identityWritten: OtaUrl, a group topic, the topic, the names, the hostname). They
 // only ask: nothing of the INFO1, the backup or the answer is stored, the identity read stores what it reads with its
-// own checks (T20). A version asks once (versionAsked) until an identity read of the device succeeds, so a boot loop on
-// that version stays braked, and a version reads the identity at most once per brokerHostRetry (versionReadNext): an
+// own checks (T20). A firmware asks once (versionAsked) until an identity read of the device succeeds, so a boot loop on
+// that firmware stays braked, and a version reads the identity at most once per brokerHostRetry (versionReadNext): an
 // INFO1 carries no MAC, so a forged one repeated, or two versions in turn, must not read the device after every message.
 // Such an ask waits for that time, it is not dropped, and a further ask never moves a waiting read later. The requests of
 // a device share its one pending entry, and the reader reads one device at a time, so there is never more than one
@@ -211,9 +212,11 @@ type brokerHostReader struct {
 	retryAt       map[retryKey]time.Time
 	retrying      map[retryKey]bool
 	inRestartRead bool
-	// versionAsked: the firmware version that last asked for an identity read of a device (#1003). The same version
-	// asks no more until an identity read of the device succeeds (readLocked) or the device is gone (pass): a boot loop
-	// announces its version at every boot.
+	// versionAsked: the firmware that last asked for an identity read of a device (#1003): version and build tag from an
+	// INFO1 (#1572), the bare version from a backup, which has no build tag. The same firmware asks no more until an
+	// identity read of the device succeeds (readLocked) or the device is gone (pass): a boot loop announces its firmware
+	// at every boot. One update seen by both may ask twice under the two forms; the asks share the pending entry and
+	// versionReadNext, so that is still one identity read per brokerHostRetry.
 	versionAsked map[model.DeviceID]string
 	// versionReadNext: a version reads the identity of a device again no sooner than this (#1003). Set when a visit read
 	// the identity a version asked for (an answer or a refusal; not when the device was busy or did not answer), ended
@@ -310,7 +313,7 @@ func (r *brokerHostReader) restarted(id model.DeviceID) {
 }
 
 // identityChanged asks for an identity read of id, whose live INFO1 or newest backup names version, another firmware
-// version than the stored identity (#1003), and returns at once. It is called from the MQTT identity reader and the
+// than the stored identity (#1003; an INFO1 names version and build tag, #1572), and returns at once. It is called from the MQTT identity reader and the
 // backup watcher, which must not wait for the reader.
 func (r *brokerHostReader) identityChanged(id model.DeviceID, version string) {
 	r.kickIdentityRead(identityKick{id: id, version: version})

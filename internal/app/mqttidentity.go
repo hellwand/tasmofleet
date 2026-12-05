@@ -68,8 +68,9 @@ type mqttIdentity struct {
 	log      *slog.Logger
 	grace    time.Duration
 	fw       *firmwareState // optional: the firmware an INFO1 names (#558)
-	// onVersion is told of a probed device whose live INFO1 names another regular firmware version than the stored
-	// identity (#1003): it asks for the identity read (brokerHostReader.identityChanged). nil: nobody.
+	// onVersion is told of a probed device whose live INFO1 names another regular firmware than the stored identity
+	// (another version or another build tag of the same version, #1003, #1572), named as version(tag): it asks for the
+	// identity read (brokerHostReader.identityChanged). nil: nobody.
 	onVersion func(id model.DeviceID, version string)
 
 	// known, if set, limits the topic table to inventory devices (mqttKnown.Known): a flood of
@@ -209,19 +210,21 @@ func (m *mqttIdentity) handle(ctx context.Context, msg mqttbus.Message) {
 	m.applyInfo1(ctx, d, msg.Payload)
 }
 
-// newVersion asks for the identity read of a probed device whose live INFO1 on regular firmware names another version
-// than the stored identity (#1003): a firmware update outside TasmoFleet. The INFO1 has no MAC check, so its version is
-// never stored here; the identity read stores what it reads with its own checks (T20). The version is read with the
-// grammar the stored one was read with (fwselect: the part before the build tag), so the two compare as they are.
+// newVersion asks for the identity read of a probed device whose live INFO1 on regular firmware names another firmware
+// than the stored identity (#1003): a firmware update outside TasmoFleet. Another firmware is another version or another
+// build tag of the same version (#1572: a self-built image and the official build of a release both report 16.0.0). The
+// INFO1 has no MAC check, so nothing of it is stored here; the identity read stores what it reads with its own checks
+// (T20). Version and build tag are read with the grammar the stored ones were read with (fwselect.applyVersion, for
+// Status 2 as for INFO1), so they compare as they are. The ask names the firmware as version and build tag.
 func (m *mqttIdentity) newVersion(d model.Device, payload []byte) {
 	if m.onVersion == nil || d.Identity.DetectedAt.IsZero() {
 		return // never probed: applyInfo1 below and the first probe deal with it
 	}
-	parsed, err := fwselect.DetectInfo1(payload, model.Identity{}) // the version only: no hardware to check it against
-	if err != nil || parsed.Version == "" || parsed.Version == d.Identity.Version {
+	parsed, err := fwselect.DetectInfo1(payload, model.Identity{}) // the firmware only: no hardware to check it against
+	if err != nil || parsed.Version == "" || (parsed.Version == d.Identity.Version && parsed.Image == d.Identity.Image) {
 		return
 	}
-	m.onVersion(d.ID, parsed.Version)
+	m.onVersion(d.ID, parsed.Version+"("+parsed.Image+")")
 }
 
 // info1GroupTopic is the GroupTopic of an INFO1 message as the plain topic. INFO1 writes it in

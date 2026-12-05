@@ -127,6 +127,11 @@ func FleetNeeds(rel Release, devs []model.Device) ReleaseNeeds {
 // errLanguageChoice is why a device with no known language build has no file yet.
 var errLanguageChoice = errors.New("language choice needed")
 
+// ErrCustomFirmware is why a device that runs a custom or unrecognised build has no file (fwselect.ErrVariantChoiceNeeded,
+// #1572): TasmoFleet does not replace such a build unasked. Its text is the clause the Firmware page shows after the
+// device name and the update preview builds its advice on, so the two say the same.
+var ErrCustomFirmware = errors.New("runs a custom or unrecognised firmware, which is only replaced on request")
+
 func deviceFiles(release string, d model.Device) ([]string, error) {
 	id := d.Identity
 	c := fwselect.Choice{Release: release, Policy: model.PolicyOnlyNewer}
@@ -136,6 +141,9 @@ func deviceFiles(release string, d model.Device) ([]string, error) {
 	sel, err := fwselect.Select(id, c)
 	if errors.Is(err, fwselect.ErrLanguageUnknown) {
 		return nil, errLanguageChoice
+	}
+	if errors.Is(err, fwselect.ErrVariantChoiceNeeded) {
+		return nil, ErrCustomFirmware
 	}
 	if err != nil {
 		return nil, fmt.Errorf("no build can be chosen: %w", err)

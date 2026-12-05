@@ -13,6 +13,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/cmdpolicy"
 	"github.com/hellwand/tasmofleet/internal/events"
+	"github.com/hellwand/tasmofleet/internal/fwselect"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/mqttbus"
 	"github.com/hellwand/tasmofleet/internal/settings"
@@ -197,7 +198,7 @@ func TestANewVersionInINFO1ReadsTheIdentityAtOnceAndABootLoopOnItStaysBraked(t *
 	far := g.clock.Add(48 * time.Hour)
 	g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
 	running := "15.1.0"
-	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: running, DetectedAt: g.clock}}
+	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: running, Image: "release-tasmota", DetectedAt: g.clock}}
 	var ident, data int
 	g.r.readIdentity = func(context.Context, model.DeviceID) error { ident++; stored.Identity.Version = running; return nil }
 	g.r.readData = func(context.Context, model.Device) error { data++; return nil }
@@ -246,7 +247,7 @@ func TestAFailedReadOfANewVersionIsRetriedSoonAndThenBraked(t *testing.T) {
 	far := g.clock.Add(48 * time.Hour)
 	g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
 	running := "15.1.0"
-	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: running, DetectedAt: g.clock}}
+	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: running, Image: "release-tasmota", DetectedAt: g.clock}}
 	fail := false
 	var reads []time.Time
 	g.r.readIdentity = func(context.Context, model.DeviceID) error {
@@ -336,7 +337,7 @@ func TestForgedINFO1ReadTheIdentityAtMostOncePerTenMinutes(t *testing.T) {
 			g.r.wantRestart(1) // a restart read a little earlier: the hour's brake is on
 			g.advance(brokerHostSettle)
 			g.r.pass(t.Context())
-			stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: "15.1.0", DetectedAt: g.clock}}
+			stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: "15.1.0", Image: "release-tasmota", DetectedAt: g.clock}}
 			ident := 0
 			g.r.readIdentity = func(context.Context, model.DeviceID) error { // the device still runs 15.1.0
 				ident++
@@ -372,7 +373,7 @@ func TestAStreamOfINFO1CannotPushTheIdentityReadAway(t *testing.T) {
 	g := newRefreshRig(1)
 	far := g.clock.Add(48 * time.Hour)
 	g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
-	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: "15.1.0", DetectedAt: g.clock}}
+	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: "15.1.0", Image: "release-tasmota", DetectedAt: g.clock}}
 	var reads []time.Time
 	g.r.readIdentity = func(context.Context, model.DeviceID) error { reads = append(reads, g.clock); return nil } // still 15.1.0
 	m := newMQTTIdentity(nil, nil, func(context.Context) ([]model.Device, error) { return []model.Device{stored}, nil }, nil, nil, nil, slog.New(slog.DiscardHandler))
@@ -407,7 +408,7 @@ func TestAVersionAskInsideTheTenMinutesIsReadWhenTheyAreOver(t *testing.T) {
 	far := g.clock.Add(48 * time.Hour)
 	g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
 	running := "15.1.0"
-	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: running, DetectedAt: g.clock}}
+	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: running, Image: "release-tasmota", DetectedAt: g.clock}}
 	var reads []time.Time
 	g.r.readIdentity = func(context.Context, model.DeviceID) error {
 		reads = append(reads, g.clock)
@@ -452,7 +453,7 @@ func TestAVersionAskInsideTheTenMinutesIsReadWhenTheyAreOver(t *testing.T) {
 // identity read, and only for a version other than the stored one on regular firmware: a minimal or safeboot INFO1 (the
 // first step of an update), a retained one (no reading of now) and one with the stored version ask for nothing.
 func TestOnlyALiveINFO1WithAnotherRegularVersionAsksForTheIdentity(t *testing.T) {
-	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: "15.1.0", DetectedAt: time.Unix(1700000000, 0)}}
+	stored := model.Device{ID: 1, Topic: "plug", MQTT: model.MQTTOurs, Identity: model.Identity{Version: "15.1.0", Image: "release-tasmota", DetectedAt: time.Unix(1700000000, 0)}}
 	var asked []string
 	m := newMQTTIdentity(nil, nil, func(context.Context) ([]model.Device, error) { return []model.Device{stored}, nil }, nil, nil, nil, slog.New(slog.DiscardHandler))
 	m.onVersion = func(id model.DeviceID, v string) { asked = append(asked, fmt.Sprint(id, " ", v)) }
@@ -473,8 +474,215 @@ func TestOnlyALiveINFO1WithAnotherRegularVersionAsksForTheIdentity(t *testing.T)
 		t.Fatalf("asked %v", asked)
 	}
 	m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "plug", Suffix: "INFO1", Payload: info1Of("16.0.0.5(release-tasmota)")})
-	if len(asked) != 1 || asked[0] != "1 16.0.0.5" {
-		t.Fatalf("a live INFO1 with a new version asked %v, want [1 16.0.0.5]", asked)
+	if len(asked) != 1 || asked[0] != "1 16.0.0.5(release-tasmota)" {
+		t.Fatalf("a live INFO1 with a new version asked %v, want [1 16.0.0.5(release-tasmota)]", asked)
+	}
+}
+
+// Why (#1572): a self-built image and the official build of the same release report the same version
+// ("16.0.0(tasmota32-gate0540b)", "16.0.0(release-tasmota32)"), and only the build tag tells them apart. A device
+// updated from one to the other outside TasmoFleet must ask for its identity, or the stored variant stays "unknown"
+// and the Firmware page asks for a build choice the device no longer needs. The same build asks nothing: it is the
+// message every boot sends. The INFO1 is only a trigger: what it names is never stored (T20).
+func TestALiveINFO1WithAnotherBuildOfTheStoredVersionAsksForTheIdentity(t *testing.T) {
+	stored := model.Device{ID: 1, Topic: "monitor", MQTT: model.MQTTOurs,
+		Identity: model.Identity{Version: "16.0.0", Image: "tasmota32-gate0540b", Variant: "unknown", DetectedAt: time.Unix(1700000000, 0)}}
+	var asked []string
+	m := newMQTTIdentity(nil, nil, func(context.Context) ([]model.Device, error) { return []model.Device{stored}, nil }, nil, nil, nil, slog.New(slog.DiscardHandler))
+	m.onVersion = func(id model.DeviceID, v string) { asked = append(asked, fmt.Sprint(id, " ", v)) }
+	m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "monitor", Suffix: "INFO1", Payload: info1Of("16.0.0(tasmota32-gate0540b)")})
+	m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "monitor", Suffix: "INFO1", Payload: info1Of("16.0.0(release-tasmota32)"), Retained: true})
+	if len(asked) != 0 {
+		t.Fatalf("the stored build, or a retained message, asked %v", asked)
+	}
+	m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "monitor", Suffix: "INFO1", Payload: info1Of("16.0.0(release-tasmota32)")})
+	if len(asked) != 1 || asked[0] != "1 16.0.0(release-tasmota32)" {
+		t.Fatalf("a live INFO1 with another build of the stored version asked %v, want [1 16.0.0(release-tasmota32)]", asked)
+	}
+	if stored.Identity.Image != "tasmota32-gate0540b" || stored.Identity.Variant != "unknown" {
+		t.Fatalf("the INFO1 changed the stored identity: %+v", stored.Identity)
+	}
+}
+
+// Why (#1572): the restart read after a boot starts an hour in which further restarts read no identity (boot-loop
+// brake, #600). A device moved outside TasmoFleet from a self-built image to the official build of the same version
+// boots twice within minutes, so without the build tag counting as a change the second boot waited for the end of that
+// hour, and the device kept variant "unknown" for it. The identity must be read right after the boot settles, the data
+// read stays braked, and a boot loop on the new build still reads the identity only about once an hour.
+func TestABootIntoAnotherBuildOfTheSameVersionReadsTheIdentityAtOnce(t *testing.T) {
+	g := newRefreshRig(1)
+	far := g.clock.Add(48 * time.Hour)
+	g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
+	running := "16.0.0(tasmota32-gate0540b)"
+	stored := model.Device{ID: 1, Topic: "monitor", MQTT: model.MQTTOurs,
+		Identity: model.Identity{Version: "16.0.0", Image: "tasmota32-gate0540b", Variant: "unknown", DetectedAt: g.clock}}
+	var ident, data int
+	g.r.readIdentity = func(context.Context, model.DeviceID) error {
+		ident++
+		read, err := fwselect.DetectInfo1(info1Of(running), model.Identity{}) // what Status 2 would report
+		stored.Identity.Version, stored.Identity.Image, stored.Identity.Variant = read.Version, read.Image, read.Variant
+		return err
+	}
+	g.r.readData = func(context.Context, model.Device) error { data++; return nil }
+	m := newMQTTIdentity(nil, nil, func(context.Context) ([]model.Device, error) { return []model.Device{stored}, nil }, nil, nil, nil, slog.New(slog.DiscardHandler))
+	m.onVersion = g.r.identityChanged
+	boot := func() {
+		g.r.restarted(1) // the tracker's restart
+		m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "monitor", Suffix: "INFO1", Payload: info1Of(running)})
+		g.kicks()
+	}
+	boot()
+	g.advance(brokerHostSettle)
+	g.r.pass(t.Context())
+	if ident != 1 || data != 1 {
+		t.Fatalf("the first restart read the identity %d and the data %d times, want 1 and 1", ident, data)
+	}
+	g.advance(2 * time.Minute)
+	running = "16.0.0(release-tasmota32)" // pushed by another TasmoFleet
+	boot()
+	g.advance(brokerHostSettle)
+	g.r.pass(t.Context())
+	if ident != 2 || data != 1 {
+		t.Fatalf("the boot into %s two minutes later read the identity %d and the data %d times in all, want 2 and 1 (the identity at once, the data braked)", running, ident, data)
+	}
+	if stored.Identity.Image != "release-tasmota32" || stored.Identity.Variant != "tasmota" {
+		t.Fatalf("stored %+v, want the official build with variant tasmota", stored.Identity)
+	}
+	for range 25 { // the new build boot-loops: a restart every seven minutes for three hours
+		boot()
+		for range 14 {
+			g.advance(30 * time.Second)
+			g.r.pass(t.Context())
+		}
+	}
+	if ident > 5 || data > 4 {
+		t.Fatalf("three hours of boots on the same build read the identity %d and the data %d times, want at most 5 and 4 (the two above, then about once an hour)", ident, data)
+	}
+}
+
+// Why (#1572): another TasmoFleet pushes an ESP32 update through safeboot: the device boots into safeboot, its restart
+// read fails while the upload runs, and it boots into the new firmware a minute later, all within the hour the last
+// restart read started. Whether the new firmware has another version or only another build of the same version, the
+// identity must be read soon after that last boot, not at the end of the hour.
+func TestAnUpdatePushedThroughSafebootReadsTheIdentitySoonAfterTheLastBoot(t *testing.T) {
+	for _, c := range []struct{ name, from, to string }{
+		{"another version", "16.0.0.7(tasmota32-gate0541)", "16.0.0(release-tasmota32)"},
+		{"another build of the same version", "16.0.0(tasmota32-gate0540b)", "16.0.0(release-tasmota32)"},
+	} {
+		g := newRefreshRig(1)
+		far := g.clock.Add(48 * time.Hour)
+		g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
+		running := c.from
+		first, err := fwselect.DetectInfo1(info1Of(running), model.Identity{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first.DetectedAt = g.clock
+		stored := model.Device{ID: 1, Topic: "monitor", MQTT: model.MQTTOurs, Identity: first}
+		var ident int
+		g.r.readIdentity = func(context.Context, model.DeviceID) error {
+			ident++
+			read, err := fwselect.DetectInfo1(info1Of(running), model.Identity{})
+			stored.Identity.Version, stored.Identity.Image, stored.Identity.Variant = read.Version, read.Image, read.Variant
+			return err
+		}
+		g.r.readData = func(context.Context, model.Device) error { return nil }
+		m := newMQTTIdentity(nil, nil, func(context.Context) ([]model.Device, error) { return []model.Device{stored}, nil }, nil, nil, nil, slog.New(slog.DiscardHandler))
+		m.onVersion = g.r.identityChanged
+		boot := func(info1 string) {
+			g.r.restarted(1)
+			m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "monitor", Suffix: "INFO1", Payload: info1Of(info1)})
+			g.kicks()
+		}
+		boot(running) // the boot into the old firmware: its restart read starts the hour
+		g.advance(brokerHostSettle)
+		g.r.pass(t.Context())
+		g.advance(10 * time.Minute)
+		boot("16.0.0(safeboot)") // the push starts: safeboot, the upload runs
+		g.fail[1] = true
+		g.advance(brokerHostSettle)
+		g.r.pass(t.Context())
+		g.advance(40 * time.Second)
+		g.fail[1] = false
+		running = c.to
+		boot(running) // the boot into the new firmware
+		before := ident
+		for range 6 { // one minute
+			g.advance(10 * time.Second)
+			g.r.pass(t.Context())
+		}
+		if ident != before+1 || stored.Identity.Image != "release-tasmota32" || stored.Identity.Version != "16.0.0" {
+			t.Errorf("%s: a minute after the boot into %s the identity was read %d times and is %s(%s), want once and 16.0.0(release-tasmota32)",
+				c.name, c.to, ident-before, stored.Identity.Version, stored.Identity.Image)
+		}
+	}
+}
+
+// Why (#1572): the issue's own sequence. Another TasmoFleet moves a device on the official build to a self-built image of
+// the same version through safeboot, and about five minutes later back to the official build, all inside the hour the
+// last restart read started. The first move asks for the identity read, which starts the ten-minute bound against forged
+// INFO1 (T20). The return must be read when that bound is over, a few minutes after its boot, not at the end of the
+// hour: until then the device shows the custom build and variant "unknown" while it runs the official one.
+func TestABuildRoundTripThroughSafebootReadsTheReturnWithinTheTenMinuteBound(t *testing.T) {
+	g := newRefreshRig(1)
+	far := g.clock.Add(48 * time.Hour)
+	g.r.next[1], g.r.dataNext[1], g.r.identityNext[1] = far, far, far
+	running := "16.0.0(release-tasmota32)"
+	first, err := fwselect.DetectInfo1(info1Of(running), model.Identity{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.DetectedAt = g.clock
+	stored := model.Device{ID: 1, Topic: "monitor", MQTT: model.MQTTOurs, Identity: first}
+	var reads []time.Time
+	g.r.readIdentity = func(context.Context, model.DeviceID) error {
+		reads = append(reads, g.clock)
+		read, err := fwselect.DetectInfo1(info1Of(running), model.Identity{})
+		stored.Identity.Version, stored.Identity.Image, stored.Identity.Variant = read.Version, read.Image, read.Variant
+		return err
+	}
+	g.r.readData = func(context.Context, model.Device) error { return nil }
+	m := newMQTTIdentity(nil, nil, func(context.Context) ([]model.Device, error) { return []model.Device{stored}, nil }, nil, nil, nil, slog.New(slog.DiscardHandler))
+	m.onVersion = g.r.identityChanged
+	boot := func(info1 string) {
+		g.r.restarted(1)
+		m.handle(t.Context(), mqttbus.Message{Kind: mqttbus.KindInfo, Topic: "monitor", Suffix: "INFO1", Payload: info1Of(info1)})
+		g.kicks()
+	}
+	tick := func(d time.Duration) {
+		for end := g.clock.Add(d); g.clock.Before(end); {
+			g.advance(10 * time.Second)
+			g.r.pass(t.Context())
+		}
+	}
+	push := func(to string) time.Time { // safeboot, the upload, the boot into the pushed firmware
+		boot("16.0.0(safeboot)")
+		g.fail[1] = true
+		tick(time.Minute)
+		g.fail[1] = false
+		running = to
+		boot(running)
+		return g.clock
+	}
+	boot(running) // the boot into the official build: its restart read starts the hour
+	tick(time.Minute)
+	tick(4 * time.Minute)
+	push("16.0.0(tasmota32-gate0541)")
+	tick(time.Minute)
+	if stored.Identity.Image != "tasmota32-gate0541" || len(reads) < 2 {
+		t.Fatalf("a minute after the push to the self-built image the identity is %s(%s) after %d reads, want the self-built image read",
+			stored.Identity.Version, stored.Identity.Image, len(reads))
+	}
+	asked := reads[len(reads)-1]
+	tick(4 * time.Minute)
+	back := push("16.0.0(release-tasmota32)")
+	tick(6 * time.Minute)
+	if stored.Identity.Image != "release-tasmota32" || stored.Identity.Variant != "tasmota" {
+		t.Fatalf("six minutes after the boot back into the official build (%v after the start) the identity is %s(%s), variant %q; reads at %v",
+			back.Sub(reads[0]), stored.Identity.Version, stored.Identity.Image, stored.Identity.Variant, reads)
+	}
+	if last := reads[len(reads)-1]; last.Sub(asked) < brokerHostRetry {
+		t.Fatalf("the return was read %v after the read the first push asked for, want at least %v (T20)", last.Sub(asked), brokerHostRetry)
 	}
 }
 

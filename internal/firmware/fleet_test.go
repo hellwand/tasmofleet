@@ -176,3 +176,21 @@ func TestFleetNeedsFlagsOnlyTheChoicesThePreviewAsks(t *testing.T) {
 		t.Errorf("a device with a build needs no choice: %+v", got["known"])
 	}
 }
+
+// Why (#1572): the Firmware page names every device that needs no file with the reason. A device on a custom or
+// unrecognised build is one TasmoFleet only replaces when asked, and the page must say that in a sentence, not print
+// the wrapped fwselect refusal ("select: device runs "unknown": fwselect: ..."). It stays no choice the preview
+// resolves on its own (NeedsChoice false): the build override is a step of its own.
+func TestFleetNeedsSaysPlainlyThatACustomBuildIsOnlyReplacedOnRequest(t *testing.T) {
+	rel := Release{Version: "16.1.0", Files: []string{"tasmota32.bin"}}
+	custom := dev(1, "office-monitor", model.Identity{LanguageKnown: true, Family: model.ChipESP32, Version: "16.0.0", Image: "tasmota32-gate0540b", Variant: "unknown"})
+	got := FleetNeeds(rel, []model.Device{custom}).Devices[0]
+	if got.Skip != ErrCustomFirmware.Error() || len(got.Files) != 0 || got.NeedsChoice {
+		t.Errorf("a custom build: skip %q files %v needs choice %v, want %q, no files, no choice", got.Skip, got.Files, got.NeedsChoice, ErrCustomFirmware.Error())
+	}
+	for _, internal := range []string{"fwselect", "select:", `"unknown"`, "variant change"} {
+		if strings.Contains(got.Skip, internal) {
+			t.Errorf("the reason %q shows the internal text %q", got.Skip, internal)
+		}
+	}
+}

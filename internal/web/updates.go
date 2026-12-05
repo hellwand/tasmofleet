@@ -633,10 +633,10 @@ func (r previewRow) LanguageName() string {
 }
 
 // VariantChoiceText explains a refusal that only the build override lifts (fwselect.ErrVariantChoiceNeeded):
-// the device runs a firmware TasmoFleet does not replace unasked. Only a chip with build options also
-// needs the build chosen.
+// the device runs a firmware TasmoFleet does not replace unasked, in the words the Firmware page uses for it
+// (firmware.ErrCustomFirmware). Only a chip with build options also needs the build chosen.
 func (r previewRow) VariantChoiceText() string {
-	t := `This device runs a custom or unrecognised firmware, which is only replaced on request: go Back, open Advanced and enter "tasmota" as the build override`
+	t := "This device " + firmware.ErrCustomFirmware.Error() + `: go Back, open Advanced and enter "tasmota" as the build override`
 	if len(r.BuildOptions) > 0 {
 		t += ", then choose the build"
 	}

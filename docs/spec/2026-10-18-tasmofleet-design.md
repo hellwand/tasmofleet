@@ -2346,10 +2346,11 @@ with one notification. The skip is the snapshot failure event `snapshot.failed` 
   hour. A restart read that read nothing for the device (its check met minimal firmware, another device or a topic it
   could not vouch for) does not count as the restart's read (#1003); when the identity read itself was refused, the next restart
   reads the identity and the data no sooner than 10 minutes later (a restart can be forged, and a refusal can last;
-  the first refusal by minimal firmware in an hour does not brake). A live INFO1 or a backup that names another
-  firmware version than the stored identity, and a console or bulk write the device accepted of a value the identity
-  holds (`cmdpolicy.SetsIdentityValue`), make the identity due at once, inside that hour. A version asks once until an
-  identity read succeeds (a boot loop keeps its version) and reads the identity of a device at most once per 10 minutes,
+  the first refusal by minimal firmware in an hour does not brake). A live INFO1 that names another firmware than
+  the stored identity (another version, or another build tag of the same version: a self-built image and the official
+  build of a release report the same version, #1572), a backup that names another version, and a console or bulk write the device accepted of a value the identity
+  holds (`cmdpolicy.SetsIdentityValue`), make the identity due at once, inside that hour. A firmware asks once until an
+  identity read succeeds (a boot loop keeps its firmware) and reads the identity of a device at most once per 10 minutes,
   a later ask waiting for them (an INFO1 carries no MAC and can be forged); nothing of the message, the backup or the
   answer is stored (T20 of `docs/security/mqtt-transport.md`).
   The device page's live refresh carries the Identity card when what it shows changed. The broker and the identity are read under the
