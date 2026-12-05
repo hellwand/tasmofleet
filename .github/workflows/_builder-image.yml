@@ -10,8 +10,9 @@
 #  - edge (main.yml, push to main): builds and pushes :edge.
 #  - check (pr.yml, pull requests that touch the builder or its image): build and smoke run, nothing is pushed.
 # linux/amd64 only (decided in #896). Before anything is pushed, the image is built, loaded and started: PlatformIO
-# and git are there, the user is not root, the image has no HEALTHCHECK, a process of user 65532 cannot read the
-# builder's /proc/1/environ, and the API answers only with the token.
+# and git are there, the user is not root, the HEALTHCHECK runs the setuid probe (#1563) and the container gets
+# healthy, a process of user 65532 can read neither the builder's /proc/1/environ nor a running probe's, the probe
+# refuses under no-new-privileges, and the API answers only with the token, except GET /v1/live (204, no body).
 # Docker Hub: the same build is pushed under the same tags when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist (the
 # `dockerhub` environment, see _image.yml). Unlike _image.yml, the previous :edge of Docker Hub is not deleted
 # after a push; ghcr-cleanup.yml prunes the untagged versions of this package on ghcr.
@@ -148,7 +149,8 @@ jobs:
           docker run --rm --entrypoint pio $i --version
           docker run --rm --entrypoint git $i --version
           token=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          cid=$(docker run -d -e TASMOFLEET_BUILDER_TOKEN="$token" -p 127.0.0.1:8095:8095 $i)
+          # the shipped check values are asserted below; the run checks every 2 s instead of 30 s to keep the step short
+          cid=$(docker run -d -e TASMOFLEET_BUILDER_TOKEN="$token" --health-interval=2s -p 127.0.0.1:8095:8095 $i)
           trap 'docker logs "$cid" 2>&1 | tail -n 20; docker rm -f "$cid" >/dev/null' EXIT
           ok=
           for _ in $(seq 1 30); do
@@ -157,15 +159,55 @@ jobs:
           done
           [ -n "$ok" ] || { echo "no healthy answer on :8095 within 30 s" >&2; exit 1; }
           echo
-          # no HEALTHCHECK (its docker exec would hand the token to user 65532), and a process of the build user
-          # cannot read the builder's environment (docs/security/firmware-builder.md, B9)
-          [ "$(docker image inspect -f '{{.Config.Healthcheck}}' $i)" = '<nil>' ]
+          # a process of the build user cannot read the builder's environment (docs/security/firmware-builder.md, B9)
           if out=$(docker exec -u 65532:65532 "$cid" cat /proc/1/environ 2>&1); then
             echo "user 65532 can read the builder's environment" >&2; exit 1
           fi
           case "$out" in *"Permission denied"*) ;; *) echo "reading /proc/1/environ as 65532 failed, but not with Permission denied" >&2; exit 1 ;; esac
-          # every route needs the token (B1, docs/security/firmware-builder.md)
+          # every route needs the token (B1), except GET /v1/live: 204 and no body, for the HEALTHCHECK (#1563)
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8095/v1/health)" = 401 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code} %{size_download}' http://127.0.0.1:8095/v1/live)" = "204 0" ]
+          # The HEALTHCHECK (#1563, B9): docker exec starts it with the container's environment (the token) as user
+          # 65532, so it must be the probe in exec form, setuid to 65533 with the shipped values, and it must work.
+          [ "$(docker image inspect -f '{{json .Config.Healthcheck.Test}} {{.Config.Healthcheck.Interval}} {{.Config.Healthcheck.Timeout}} {{.Config.Healthcheck.StartPeriod}} {{.Config.Healthcheck.Retries}}' $i)" = \
+            '["CMD","/usr/local/bin/tasmofleet-builder-probe"] 30s 5s 20s 3' ]
+          [ "$(docker run --rm --entrypoint stat $i -c '%u %g %a' /usr/local/bin/tasmofleet-builder-probe)" = '65533 65533 4755' ]
+          health=
+          for _ in $(seq 1 30); do
+            health=$(docker inspect -f '{{.State.Health.Status}}' "$cid")
+            [ "$health" = healthy ] && break
+            sleep 2
+          done
+          [ "$health" = healthy ] || { echo "the container is $health, not healthy, after 60 s" >&2; docker inspect -f '{{json .State.Health.Log}}' "$cid" >&2; exit 1; }
+          # A running probe holds the token in its environment, and user 65532 still cannot read it. To look at one from
+          # outside, it is pointed at a socket that accepts and never answers (signals to the container's PID 1, the
+          # builder, are ignored from inside), so it waits its 3 s; docker exec adds the variable to the container's
+          # environment, the token stays in it. It is found by its cmdline: even its /proc/<pid>/exe is closed to others.
+          docker exec -d "$cid" python3 -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.1", 18096)); s.listen(); time.sleep(20)'
+          sleep 1
+          docker exec -d -e TASMOFLEET_BUILDER_LISTEN=127.0.0.1:18096 "$cid" /usr/local/bin/tasmofleet-builder-probe
+          pid=
+          for _ in $(seq 1 20); do
+            pid=$(docker exec -u 0 "$cid" sh -c 'for p in /proc/[0-9]*; do [ "$(tr -d "\0" <"$p/cmdline")" = /usr/local/bin/tasmofleet-builder-probe ] && echo "${p#/proc/}" && break; done' || true)
+            [ -n "$pid" ] && break
+            sleep 0.1
+          done
+          [ -n "$pid" ] || { echo "no running probe found" >&2; exit 1; }
+          [ "$(docker exec -u 0 "$cid" sh -c "grep '^Uid:' /proc/$pid/status" | tr -s ' \t' ' ')" = 'Uid: 65532 65533 65533 65533' ]
+          [ "$(docker exec -u 0 --privileged "$cid" sh -c "tr '\\0' '\\n' </proc/$pid/environ | grep -c '^TASMOFLEET_BUILDER_TOKEN='")" = 1 ]
+          if out=$(docker exec -u 65532:65532 "$cid" cat "/proc/$pid/environ" 2>&1); then
+            echo "user 65532 can read the probe's environment" >&2; exit 1
+          fi
+          case "$out" in *"Permission denied"*) ;; *) echo "reading the probe's environ as 65532 failed, but not with Permission denied: $out" >&2; exit 1 ;; esac
+          # Under no-new-privileges the setuid switch is dropped: the probe refuses, and says why in the health log.
+          nnp=$(docker run -d -e TASMOFLEET_BUILDER_TOKEN="$token" --security-opt no-new-privileges --health-interval=1s --health-start-period=1s --health-retries=1 $i)
+          for _ in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' "$nnp")" = unhealthy ] && break
+            sleep 1
+          done
+          log=$(docker inspect -f '{{.State.Health.Status}} {{range .State.Health.Log}}{{.ExitCode}} {{.Output}}{{end}}' "$nnp")
+          docker rm -f "$nnp" >/dev/null
+          case "$log" in unhealthy*no-new-privileges*) ;; *) echo "under no-new-privileges the probe did not refuse with its reason: $log" >&2; exit 1 ;; esac
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: steps.v.outputs.push == 'true'
         with:

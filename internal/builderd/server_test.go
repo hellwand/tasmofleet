@@ -220,7 +220,9 @@ func (h *harness) do(method, path string, body []byte, auth string) reply {
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	resp, err := h.ts.Client().Do(req)
+	c := *h.ts.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse } // a redirect is an answer too
+	resp, err := c.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -292,13 +294,51 @@ func (h *harness) wait(id string) builderapi.Build {
 
 func (r reply) text() string { return string(r.Body) }
 
+// Docker's HEALTHCHECK (tasmofleet-builder-probe, #1563) cannot hold the token without handing it to build
+// code, so GET /v1/live answers without it. That is safe only while the answer says nothing at all: 204 and an
+// empty body, whatever Authorization header comes along. Only that method and path are open (see
+// TestEveryRouteNeedsTheBearerToken), and the answer does not wait for a running build, so a long build never
+// turns the container unhealthy.
+func TestLiveAnswersWithoutTheToken(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, a := range []string{"", "Bearer wrong", "Bearer " + testToken} {
+		resp := h.do(http.MethodGet, "/v1/live", nil, a)
+		if resp.StatusCode != http.StatusNoContent || len(resp.Body) != 0 {
+			t.Errorf("GET /v1/live with %q = %d %q, want 204 and no body", a, resp.StatusCode, resp.Body)
+		}
+		if resp.Header.Get("WWW-Authenticate") != "" {
+			t.Errorf("GET /v1/live with %q asked for the token", a)
+		}
+	}
+	h.s.mu.Lock() // a build holding the server's lock must not block the probe (Docker would kill it at 5 s)
+	defer h.s.mu.Unlock()
+	if resp := h.do(http.MethodGet, "/v1/live", nil, ""); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("GET /v1/live while the server is locked = %d, want 204", resp.StatusCode)
+	}
+}
+
 // The token is all that stands between a peer on the network and running code in the builder (a profile is
-// compiled, its scripts run), so every route refuses a request without exactly that bearer token.
+// compiled, its scripts run), so every route refuses a request without exactly that bearer token. The one
+// exception is GET /v1/live (TestLiveAnswersWithoutTheToken), and only that exact method and path: the other
+// methods on it and every path that merely starts like it stay behind the token, so nothing more opens by accident.
+// The paths that are not clean (double slash, dot segments) and HEAD are here because a router in front of the token
+// check answers them by itself (a 307 to the clean path, HEAD for a GET route): nothing may answer before authorize.
 func TestEveryRouteNeedsTheBearerToken(t *testing.T) {
 	h := newHarness(t, nil)
 	id := h.start("v15.0.1", "tasmota32", nil)
 	h.wait(id)
 	routes := []struct{ method, path string }{
+		{http.MethodPost, "/v1/live"},
+		{http.MethodDelete, "/v1/live"},
+		{http.MethodHead, "/v1/live"},
+		{http.MethodGet, "/v1//live"},
+		{http.MethodGet, "/v1/x/../live"},
+		{http.MethodGet, "/v1//health"},
+		{http.MethodGet, "/v1/x/../health"},
+		{http.MethodPost, "/v1//builds"},
+		{http.MethodGet, "/v1/live/"},
+		{http.MethodGet, "/v1/live/x"},
+		{http.MethodGet, "/v1/livez"},
 		{http.MethodGet, "/v1/health"},
 		{http.MethodPost, "/v1/builds"},
 		{http.MethodGet, "/v1/builds/" + id},
