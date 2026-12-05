@@ -439,11 +439,12 @@ const maxBuilderParts = 16
 
 // readBuilderUpload reads the multipart body as a stream (no form parsing, so no file spills to disk). Only the
 // four allowed file inputs are read, each at most MaxFileSize+1 bytes; any other file part is refused. It answers
-// the request itself and returns false when the body is not usable.
-func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (builderUpload, bool) {
+// the request itself, records the refusal under event (the save the form was for) and returns false when the body
+// is not usable.
+func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request, event string) (builderUpload, bool) {
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
-		h.builderReply(w, r, http.StatusUnsupportedMediaType, ui.ToneDanger, msgBuilderNotMultipart)
+		h.builderRefused(w, r, event, "", "", http.StatusUnsupportedMediaType, msgBuilderNotMultipart)
 		return builderUpload{}, false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, BuilderUploadLimit)
@@ -452,14 +453,14 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (bui
 	readErr := func(err error) {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			h.builderReply(w, r, http.StatusRequestEntityTooLarge, ui.ToneDanger, msgBuilderSize)
+			h.builderRefused(w, r, event, "", up.Name, http.StatusRequestEntityTooLarge, msgBuilderSize)
 			return
 		}
-		h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderRead)
+		h.builderRefused(w, r, event, "", up.Name, http.StatusBadRequest, msgBuilderRead)
 	}
 	for parts := 0; ; parts++ {
 		if parts > maxBuilderParts {
-			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderManyParts)
+			h.builderRefused(w, r, event, "", up.Name, http.StatusBadRequest, msgBuilderManyParts)
 			return up, false
 		}
 		part, err := mr.NextPart()
@@ -479,7 +480,7 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (bui
 			}
 			switch {
 			case len(b) > builderapi.MaxFileSize:
-				h.builderReply(w, r, http.StatusRequestEntityTooLarge, ui.ToneDanger, msgBuilderFileSize(name))
+				h.builderRefused(w, r, event, "", up.Name, http.StatusRequestEntityTooLarge, msgBuilderFileSize(name))
 				return up, false
 			case len(b) > 0: // an input with no file chosen is an empty part
 				up.Files[name] = b
@@ -487,12 +488,12 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (bui
 			continue
 		}
 		if part.FileName() != "" {
-			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderBadField)
+			h.builderRefused(w, r, event, "", up.Name, http.StatusBadRequest, msgBuilderBadField)
 			return up, false
 		}
 		b, err := io.ReadAll(io.LimitReader(part, maxFieldBytes+1))
 		if err != nil || len(b) > maxFieldBytes {
-			h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderBadText)
+			h.builderRefused(w, r, event, "", up.Name, http.StatusBadRequest, msgBuilderBadText)
 			return up, false
 		}
 		switch name {
@@ -543,19 +544,33 @@ func (h *handler) builderReply(w http.ResponseWriter, r *http.Request, status in
 	}
 }
 
-// builderInvalid maps the service's refusal of a profile to a status and words. The texts come from package builder
-// and builderapi (a file name, a size, the tag or env rule), never from a file's content.
-func (h *handler) builderInvalid(w http.ResponseWriter, r *http.Request, err error) {
+// builderRefused answers a profile or shared part save that is not stored and records it (#1550), as
+// firmwareCustomUpload records a refused upload: the action the save would have had, result refused (failed when
+// TasmoFleet itself could not store it), the words the person reads and the posted name. Never a field value or a
+// byte of a file: the words are fixed texts or come from builderInvalid.
+func (h *handler) builderRefused(w http.ResponseWriter, r *http.Request, event, target, name string, status int, msg string) {
+	result := "refused"
+	if status >= http.StatusInternalServerError {
+		result = "failed"
+	}
+	h.recordFirmware(r, event, target, map[string]any{"name": name, "reason": msg}, result)
+	h.builderReply(w, r, status, ui.ToneDanger, msg)
+}
+
+// builderInvalid maps the service's refusal of a profile to a status and words, and records it under event. The
+// texts come from package builder and builderapi (a file name, a size, the tag or env rule), never from a file's
+// content.
+func (h *handler) builderInvalid(w http.ResponseWriter, r *http.Request, event, target, name string, err error) {
 	switch {
 	case errors.Is(err, builder.ErrInvalid):
-		h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, builderErrText(err))
+		h.builderRefused(w, r, event, target, name, http.StatusUnprocessableEntity, builderErrText(err))
 	case errors.Is(err, store.ErrConflict):
-		h.builderReply(w, r, http.StatusConflict, ui.ToneDanger, msgBuilderNameTaken)
+		h.builderRefused(w, r, event, target, name, http.StatusConflict, msgBuilderNameTaken)
 	case errors.Is(err, store.ErrNotFound):
-		h.builderReply(w, r, http.StatusNotFound, ui.ToneDanger, msgBuilderNoProfile)
+		h.builderRefused(w, r, event, target, name, http.StatusNotFound, msgBuilderNoProfile)
 	default:
 		h.log.ErrorContext(r.Context(), "firmware builder: profile not stored", "err", err)
-		h.builderReply(w, r, http.StatusInternalServerError, ui.ToneDanger, msgBuilderNotStored)
+		h.builderRefused(w, r, event, target, name, http.StatusInternalServerError, msgBuilderNotStored)
 	}
 }
 
@@ -598,7 +613,7 @@ func profileTarget(id model.BuildProfileID) string {
 
 // builderCreate stores a new profile from one of the add forms: an upload, a shared part or a generated profile.
 func (h *handler) builderCreate(w http.ResponseWriter, r *http.Request) {
-	up, ok := h.readBuilderUpload(w, r)
+	up, ok := h.readBuilderUpload(w, r, "firmware.builder.profile.create")
 	if !ok {
 		return
 	}
@@ -611,13 +626,13 @@ func (h *handler) builderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(up.Files) == 0 {
-		h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, msgBuilderFiles)
+		h.builderRefused(w, r, "firmware.builder.profile.create", "", up.Name, http.StatusUnprocessableEntity, msgBuilderFiles)
 		return
 	}
 	p, err := h.d.Builder.CreateProfile(r.Context(), actor(r), builder.ProfileInput{Name: up.Name, Family: model.ChipFamily(up.Family),
 		Env: up.Env, TasmotaTag: up.Tag, Files: up.Files})
 	if err != nil {
-		h.builderInvalid(w, r, err)
+		h.builderInvalid(w, r, "firmware.builder.profile.create", "", up.Name, err)
 		return
 	}
 	h.recordFirmware(r, "firmware.builder.profile.create", profileTarget(p.ID), profileDetail(p, fileNames(up.Files)), "ok")
@@ -628,18 +643,18 @@ func (h *handler) builderCreate(w http.ResponseWriter, r *http.Request) {
 // form leaves out keeps its stored value (UpdateProfile writes name, family, env and tag as given, so the stored
 // ones are the starting point).
 func (h *handler) builderUpdate(w http.ResponseWriter, r *http.Request) {
-	up, ok := h.readBuilderUpload(w, r)
+	up, ok := h.readBuilderUpload(w, r, "firmware.builder.profile.update")
 	if !ok {
 		return
 	}
 	id, err := strconv.ParseInt(up.Profile, 10, 64)
 	if err != nil {
-		h.builderReply(w, r, http.StatusBadRequest, ui.ToneDanger, msgBuilderPickProfile)
+		h.builderRefused(w, r, "firmware.builder.profile.update", "", up.Name, http.StatusBadRequest, msgBuilderPickProfile)
 		return
 	}
 	cur, err := h.d.Builder.Profile(r.Context(), model.BuildProfileID(id))
 	if err != nil {
-		h.builderInvalid(w, r, err)
+		h.builderInvalid(w, r, "firmware.builder.profile.update", profileTarget(model.BuildProfileID(id)), up.Name, err)
 		return
 	}
 	if cur.Kind != model.BuildKindFiles {
@@ -661,7 +676,7 @@ func (h *handler) builderUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := h.d.Builder.UpdateProfile(r.Context(), cur.ID, in)
 	if err != nil {
-		h.builderInvalid(w, r, err)
+		h.builderInvalid(w, r, "firmware.builder.profile.update", profileTarget(cur.ID), in.Name, err)
 		return
 	}
 	h.recordFirmware(r, "firmware.builder.profile.update", profileTarget(p.ID), profileDetail(p, fileNames(up.Files)), "ok")
@@ -688,13 +703,26 @@ func (h *handler) builderSave(w http.ResponseWriter, r *http.Request, cur model.
 	if up.Name != "" {
 		in.Name = up.Name
 	}
+	// The actions are whole literals: the audit key test finds every recorded action in the source.
+	event, target := "firmware.builder.profile.update", profileTarget(cur.ID)
+	switch {
+	case kind == model.BuildKindShared && cur.ID == 0:
+		event = "firmware.builder.shared.create"
+	case kind == model.BuildKindShared:
+		event = "firmware.builder.shared.update"
+	case cur.ID == 0:
+		event = "firmware.builder.profile.create"
+	}
+	if cur.ID == 0 {
+		target = ""
+	}
 	var before builder.SharedView
 	if kind == model.BuildKindShared {
 		in.Fields = up.Fields
 		if up.Port != "" {
 			n, err := strconv.Atoi(up.Port)
 			if err != nil || n < 1 || n > 65535 {
-				h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, msgBuilderBadPort)
+				h.builderRefused(w, r, event, target, in.Name, http.StatusUnprocessableEntity, msgBuilderBadPort)
 				return
 			}
 			in.Fields.MQTTPort = n
@@ -702,7 +730,7 @@ func (h *handler) builderSave(w http.ResponseWriter, r *http.Request, cur model.
 		if cur.ID != 0 {
 			v, err := h.d.Builder.SharedPart(r.Context(), cur.ID)
 			if err != nil {
-				h.builderInvalid(w, r, err)
+				h.builderInvalid(w, r, event, target, in.Name, err)
 				return
 			}
 			before = v
@@ -720,7 +748,7 @@ func (h *handler) builderSave(w http.ResponseWriter, r *http.Request, cur model.
 		if up.Shared != "" {
 			n, err := strconv.ParseInt(up.Shared, 10, 64)
 			if err != nil {
-				h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, msgBuilderPickShared)
+				h.builderRefused(w, r, event, target, in.Name, http.StatusUnprocessableEntity, msgBuilderPickShared)
 				return
 			}
 			in.SharedID = model.BuildProfileID(n)
@@ -734,20 +762,11 @@ func (h *handler) builderSave(w http.ResponseWriter, r *http.Request, cur model.
 		p, err = h.d.Builder.UpdateProfile(r.Context(), cur.ID, in)
 	}
 	if err != nil {
-		h.builderInvalid(w, r, err)
+		h.builderInvalid(w, r, event, target, in.Name, err)
 		return
 	}
-	// The actions are whole literals: the audit key test finds every recorded action in the source.
 	detail := profileDetail(p, fileNames(up.Files))
-	event, to, flash := "firmware.builder.profile.update", BuilderPath+"/profiles/"+strconv.FormatInt(int64(p.ID), 10), "profile-saved"
-	switch {
-	case kind == model.BuildKindShared && cur.ID == 0:
-		event = "firmware.builder.shared.create"
-	case kind == model.BuildKindShared:
-		event = "firmware.builder.shared.update"
-	case cur.ID == 0:
-		event = "firmware.builder.profile.create"
-	}
+	to, flash := BuilderPath+"/profiles/"+strconv.FormatInt(int64(p.ID), 10), "profile-saved"
 	if cur.ID == 0 {
 		to, flash = BuilderPath, "profile-added"
 	}

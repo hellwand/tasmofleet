@@ -61,9 +61,15 @@ Do not add `init: true` (or `--init`, or `"init": true` in Docker's daemon.json)
 token in its environment, readable by build code.
 
 Named volumes work out of the box. For a bind mount the directory must belong to UID 65532, otherwise Docker creates it
-as root and the build fails: `mkdir -p /srv/builder/cache /srv/builder/work && chown -R 65532:65532 /srv/builder`. On
-Unraid use [deploy/unraid/tasmofleet-builder.xml](../deploy/unraid/tasmofleet-builder.xml) (copy it to
-`/boot/config/plugins/dockerMan/templates-user/`; the same `chown` applies to its two paths).
+as root and the build fails: `mkdir -p /srv/builder/cache /srv/builder/work && chown -R 65532:65532 /srv/builder`.
+
+On Unraid, install **tasmofleet-builder** from Community Applications (search for it in the Apps tab) once it is
+listed there; its template sits next to TasmoFleet's and is marked optional and amd64 only. Until it is listed, or
+without Community Applications, use [deploy/unraid/tasmofleet-builder.xml](../deploy/unraid/tasmofleet-builder.xml)
+(copy it to `/boot/config/plugins/dockerMan/templates-user/`, then add the container from that template). The
+Community Applications template pulls the image from Docker Hub (`nofuturekid/tasmofleet-builder`), the copy in this
+repository from `ghcr.io/hellwand/tasmofleet-builder`: the same build under the same tags. The same `chown` applies to
+the two paths of either template.
 The Unraid template runs the builder on the default `bridge` network and publishes port 8095 on the Unraid host, so
 every device that reaches the host can reach the port (the token still guards it). Keep the port off the router and
 limit it with the Unraid firewall or a VLAN to the host of TasmoFleet. A TasmoFleet container on `br0` (as in its own
@@ -266,7 +272,14 @@ of an uploaded copy per device:
 
 The pages never show or return a file's content: the files are sealed in the database (see
 [the security notes](security/firmware-builder.md#tasmofleet-side-895-896)). Profile changes, deletes, build starts and
-cancels are in the audit log (`firmware.builder.*`) with names and versions, never content.
+cancels are in the audit log (`firmware.builder.*`) with names and versions, never content; so are refused saves
+(result Refused, with the reason the page showed). Every build ends with one "Firmware build ended" row, by the person
+who started it: on success it names the image (label, release, file, chip family, SHA-256, size), otherwise the
+reason, also after a cancel, a stop or a restart of TasmoFleet.
+
+A built image is added to custom firmware only after its checks passed: its bytes must match the size and SHA-256 the
+builder reported, and its header must name the profile's chip family. An image that fails a check is never listed,
+not even for a moment; the build fails with the reason.
 
 If TasmoFleet stops or restarts during a build, the build is cancelled on the builder and marked failed. If the
 builder restarts, it forgets its builds; TasmoFleet marks the build failed ("the builder no longer knows this build").

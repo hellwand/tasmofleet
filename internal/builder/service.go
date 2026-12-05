@@ -1,13 +1,14 @@
 // Package builder is TasmoFleet's side of the optional firmware builder (#895, #896): build profiles (a Tasmota
 // tag, a PlatformIO env, a chip family and the allow-listed build files), the client of the builder's API
 // (internal/builderapi) and the builds. A finished image enters the existing custom firmware path
-// (firmware.Custom.AddCustom), so the Guard, Select, the update engine and the firmware server treat it like an
-// upload. Profile files can hold Wi-Fi and MQTT passwords: they are stored sealed, sent only to the builder
+// (firmware.Custom.AddCustom) only after its checks passed, so the Guard, Select, the update engine and the firmware
+// server treat it like an upload. Every build that ends leaves one firmware.builder.build.end audit row. Profile files can hold Wi-Fi and MQTT passwords: they are stored sealed, sent only to the builder
 // address the admin set (with its token), and never returned, logged or put into an error (CLAUDE.md safety
 // rule 4); the build log is redacted before it is stored. With no builder address the service sends nothing.
 package builder
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -21,12 +22,14 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hellwand/tasmofleet/internal/audit"
 	"github.com/hellwand/tasmofleet/internal/builderapi"
 	"github.com/hellwand/tasmofleet/internal/firmware"
 	"github.com/hellwand/tasmofleet/internal/model"
@@ -43,11 +46,9 @@ var (
 	ErrSharedPart = errors.New("builder: a shared part is not built on its own; build a generated profile that uses it")
 )
 
-// Images is where a finished image goes: the custom firmware path of the firmware cache (firmware.Custom and
-// firmware.Manager).
+// Images is where a finished image goes: the custom firmware path of the firmware cache (firmware.Custom).
 type Images interface {
 	AddCustom(ctx context.Context, in firmware.CustomInput) (firmware.CustomImage, error)
-	Delete(ctx context.Context, id model.ArtifactID) (model.Artifact, error)
 }
 
 // Options configure a Service.
@@ -55,7 +56,8 @@ type Options struct {
 	Store  store.BuildStore
 	Images Images // nil: no firmware cache; builds are refused with ErrNoFirmware
 	Log    *slog.Logger
-	Poll   time.Duration // how often a running build is asked; 0 = every 2 s
+	Poll   time.Duration  // how often a running build is asked; 0 = every 2 s
+	Audit  audit.Recorder // where the end of every build is recorded; nil records nothing
 }
 
 // Limits of a build.
@@ -70,6 +72,7 @@ const (
 type Service struct {
 	st     store.BuildStore
 	images Images
+	audit  audit.Recorder
 	log    *slog.Logger
 	poll   time.Duration
 	now    func() time.Time
@@ -108,7 +111,7 @@ func New(o Options) *Service {
 		o.Poll = defaultPoll
 	}
 	life, end := context.WithCancel(context.Background())
-	return &Service{st: o.Store, images: o.Images, log: o.Log, poll: o.Poll, now: time.Now, life: life, end: end}
+	return &Service{st: o.Store, images: o.Images, audit: o.Audit, log: o.Log, poll: o.Poll, now: time.Now, life: life, end: end}
 }
 
 // Configure applies the builder settings (at start and on every change, without a restart). Off when the
@@ -155,7 +158,7 @@ func (s *Service) Recover(ctx context.Context) error {
 			}
 		}
 		b.State, b.Error, b.FinishedAt = model.BuildFailed, "TasmoFleet restarted during the build", s.now()
-		s.save(ctx, b)
+		s.endBuild(ctx, b, nil)
 	}
 	return nil
 }
@@ -185,6 +188,33 @@ func (s *Service) save(ctx context.Context, b model.FirmwareBuild) {
 	if err := s.st.UpdateFirmwareBuild(context.WithoutCancel(ctx), b); err != nil {
 		s.log.Error("firmware build: storing the build", "build", b.ID, "err", err)
 	}
+}
+
+// endBuild writes the final build row and records the end of the build in the audit log (#1550): one
+// firmware.builder.build.end row per build, whichever way it ended, by the person who started it. On success it
+// names the stored image (artifact id, label, release, file, family, SHA-256, size); otherwise the reason, which is
+// the redacted Error the build page shows.
+func (s *Service) endBuild(ctx context.Context, b model.FirmwareBuild, img *firmware.CustomImage) {
+	s.save(ctx, b)
+	if s.audit == nil {
+		return
+	}
+	d := map[string]any{"profile": b.ProfileName, "tasmota": b.TasmotaTag, "env": b.Env, "state": string(b.State)}
+	result := "failed"
+	if img != nil {
+		a := img.Artifact
+		d["artifact"], d["label"], d["release"], d["file"] = a.ID, img.Label, a.Release, a.Filename
+		d["family"], d["sha256"], d["size"] = string(a.Family), a.SHA256, a.Size
+		result = "ok"
+	} else {
+		d["reason"] = b.Error
+	}
+	raw, err := json.Marshal(d)
+	if err != nil { // strings and numbers only: never happens
+		raw = []byte("{}")
+	}
+	s.audit.Record(ctx, model.AuditEvent{At: s.now(), Actor: b.StartedBy, Action: "firmware.builder.build.end",
+		Target: "build:" + strconv.FormatInt(int64(b.ID), 10), Detail: string(raw), Result: result})
 }
 
 // ProfileInput is a new profile, or the change of one: Files are added or replaced, Remove names the files to drop.
@@ -497,7 +527,7 @@ func (s *Service) StartBuild(ctx context.Context, actor string, id model.BuildPr
 		s.log.Warn("firmware build: the builder did not remove the build", "build", b.ID, "err", r.red.errText(err.Error()))
 	}
 	b.State, b.Error, b.FinishedAt = model.BuildFailed, reason, s.now()
-	s.save(ctx, b)
+	s.endBuild(ctx, b, nil)
 	return b, nil
 }
 
@@ -529,7 +559,7 @@ func (s *Service) send(ctx context.Context, cl *client, actor string, id model.B
 		if s.life.Err() != nil {
 			b.Error = "TasmoFleet stopped during the build"
 		}
-		s.save(ctx, b)
+		s.endBuild(ctx, b, nil)
 		return b, nil, nil
 	}
 	s.save(ctx, b)
@@ -572,7 +602,7 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 			s.mu.Lock()
 			b.State, b.Error = r.state, r.reason
 			s.mu.Unlock()
-			s.finish(ctx, r, b, logs)
+			s.finish(ctx, r, b, logs, nil)
 			return
 		}
 		st, err := r.cl.status(ctx, b.RemoteID)
@@ -581,14 +611,14 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 			continue // stopped: handled at the top
 		case isNotFound(err):
 			b.State, b.Error = model.BuildFailed, "the builder no longer knows this build (it restarted)"
-			s.finish(ctx, r, b, logs)
+			s.finish(ctx, r, b, logs, nil)
 			return
 		case err != nil:
 			// Time, not a count of polls: a builder that accepts the connection and never answers makes each
 			// poll wait requestTimeout, so a count would take many minutes.
 			if s.now().Sub(answered) >= maxSilence {
 				b.State, b.Error = model.BuildFailed, "the builder did not answer: "+r.red.errText(err.Error())
-				s.finish(ctx, r, b, logs)
+				s.finish(ctx, r, b, logs, nil)
 				return
 			}
 			continue
@@ -610,9 +640,10 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 				break
 			}
 		}
+		var img *firmware.CustomImage
 		switch st.State {
 		case builderapi.StateSucceeded:
-			b = s.collect(ctx, r, b, st.Image)
+			b, img = s.collect(ctx, r, b, st.Image)
 		case builderapi.StateQueued, builderapi.StateRunning:
 			if state := model.BuildState(st.State); changed || state != b.State {
 				b.State = state
@@ -624,18 +655,19 @@ func (s *Service) follow(ctx context.Context, r *running, b model.FirmwareBuild)
 		default: // a state this version does not know is no success either
 			b.State, b.Error = model.BuildFailed, "the build failed: "+r.red.errText(st.Error)
 		}
-		s.finish(ctx, r, b, logs)
+		s.finish(ctx, r, b, logs, img)
 		return
 	}
 }
 
-// finish writes the final state, removes the build from the builder and frees the slot.
-func (s *Service) finish(ctx context.Context, r *running, b model.FirmwareBuild, logs *lineRedactor) {
+// finish writes and audits the final state (img: the stored image of a successful build), removes the build from
+// the builder and frees the slot.
+func (s *Service) finish(ctx context.Context, r *running, b model.FirmwareBuild, logs *lineRedactor, img *firmware.CustomImage) {
 	if err := r.cl.remove(ctx, b.RemoteID); err != nil && !isNotFound(err) {
 		s.log.Warn("firmware build: the builder did not remove the build", "build", b.ID, "err", r.red.errText(err.Error()))
 	}
 	b.Log, b.FinishedAt = appendTail(b.Log, logs.flush()), s.now()
-	s.save(ctx, b)
+	s.endBuild(ctx, b, img)
 	s.mu.Lock()
 	if s.cur == r {
 		s.cur = nil
@@ -644,53 +676,41 @@ func (s *Service) finish(ctx context.Context, r *running, b model.FirmwareBuild,
 	s.log.Info("firmware build ended", "build", b.ID, "state", b.State)
 }
 
-// collect fetches the image of a successful build into the custom firmware path. The image must be the one the
-// builder described (size and SHA-256 of the bytes received) and of the profile's chip family; otherwise the stored
-// artifact is deleted again and the build fails.
-func (s *Service) collect(ctx context.Context, r *running, b model.FirmwareBuild, img *builderapi.Image) model.FirmwareBuild {
-	fail := func(why string) model.FirmwareBuild {
+// collect fetches the image of a successful build and publishes it in the custom firmware path only after its checks
+// (#1550): the bytes must be the ones the builder described (size and SHA-256), checked on the image held in memory
+// (at most firmware.MaxCustomUpload bytes; one build runs at a time) before AddCustom is called, and AddCustom refuses
+// an image whose header names another chip family than the profile's before it stores anything. A refused image is
+// never listed. It returns the stored image, or nil when the build failed.
+func (s *Service) collect(ctx context.Context, r *running, b model.FirmwareBuild, img *builderapi.Image) (model.FirmwareBuild, *firmware.CustomImage) {
+	fail := func(why string) (model.FirmwareBuild, *firmware.CustomImage) {
 		b.State, b.Error = model.BuildFailed, r.red.errText(why)
-		return b
+		return b, nil
 	}
-	if img == nil {
+	switch {
+	case img == nil:
 		return fail("the builder reported success without an image")
+	case img.Size > firmware.MaxCustomUpload:
+		return fail(fmt.Sprintf("the builder described an image of %d bytes, larger than custom firmware takes", img.Size))
 	}
 	body, err := r.cl.image(ctx, b.RemoteID)
 	if err != nil {
 		return fail("fetching the image failed: " + err.Error())
 	}
-	defer func() { _ = body.Close() }() // read to the end below
-	h := sha256.New()
-	cw := &countWriter{}
-	src := io.TeeReader(io.LimitReader(body, firmware.MaxCustomUpload+1), io.MultiWriter(h, cw))
+	defer func() { _ = body.Close() }() // read to its end (or the cap) below
+	data, err := io.ReadAll(io.LimitReader(body, firmware.MaxCustomUpload+1))
+	if err != nil {
+		return fail("fetching the image failed: " + err.Error())
+	}
+	if sum := sha256.Sum256(data); int64(len(data)) != img.Size || hex.EncodeToString(sum[:]) != img.SHA256 {
+		return fail("the image received is not the one the builder described (size or SHA-256)")
+	}
 	ci, err := s.images.AddCustom(ctx, firmware.CustomInput{
-		Body: src, FileName: img.Name, Label: fmt.Sprintf("%s #%d", b.ProfileName, b.ID), Version: strings.TrimPrefix(b.TasmotaTag, "v"),
-		Variant: "tasmota", SingleCore: strings.Contains(b.Env, "solo1"), Actor: b.StartedBy,
+		Body: bytes.NewReader(data), FileName: img.Name, Label: fmt.Sprintf("%s #%d", b.ProfileName, b.ID), Version: strings.TrimPrefix(b.TasmotaTag, "v"),
+		Variant: "tasmota", SingleCore: strings.Contains(b.Env, "solo1"), ExpectFamily: r.family, Actor: b.StartedBy,
 	})
 	if err != nil {
 		return fail("storing the image failed: " + err.Error())
 	}
-	_, rerr := io.Copy(io.Discard, src) // the rest a gzip reader left, so the hash covers every byte
-	var why string
-	switch {
-	case rerr != nil || cw.n != img.Size || hex.EncodeToString(h.Sum(nil)) != img.SHA256:
-		why = "the image received is not the one the builder described (size or SHA-256)"
-	case ci.Artifact.Family != r.family:
-		why = fmt.Sprintf("the image is for %s, the profile for %s", ci.Artifact.Family, r.family)
-	default:
-		b.State, b.ArtifactID = model.BuildSucceeded, ci.Artifact.ID
-		return b
-	}
-	if _, err := s.images.Delete(context.WithoutCancel(ctx), ci.Artifact.ID); err != nil {
-		s.log.Error("firmware build: the refused image could not be deleted", "build", b.ID, "artifact", ci.Artifact.ID, "err", err)
-		why += "; deleting the stored image failed, delete it on the firmware page"
-	}
-	return fail(why)
-}
-
-type countWriter struct{ n int64 }
-
-func (c *countWriter) Write(p []byte) (int, error) {
-	c.n += int64(len(p))
-	return len(p), nil
+	b.State, b.ArtifactID = model.BuildSucceeded, ci.Artifact.ID
+	return b, &ci
 }

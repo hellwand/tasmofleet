@@ -16,7 +16,7 @@ func (a *runtime) setupBuilder(ctx context.Context) {
 	if c, ok := a.cache.(builder.Images); ok {
 		images = c
 	}
-	a.builder = builder.New(builder.Options{Store: a.svc.Store, Images: images, Log: a.log.With("component", "builder")})
+	a.builder = builder.New(builder.Options{Store: a.svc.Store, Images: images, Audit: a.svc.Audit, Log: a.log.With("component", "builder")})
 	c := a.svc.Sys.Snapshot()
 	a.builder.Configure(c.BuilderURL, c.BuilderToken)
 	if err := a.builder.Recover(ctx); err != nil {

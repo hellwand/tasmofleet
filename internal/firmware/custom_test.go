@@ -239,6 +239,40 @@ func TestAddCustomRefusals(t *testing.T) {
 	}
 }
 
+// Why (#1550): a built image must be for the chip family of its profile, and an image in custom firmware is offered
+// for updates as soon as it is stored. So an image whose header names another family than the one asked for is
+// refused before anything is written: no row, no file, no temp file, nothing listed. An empty ExpectFamily (an
+// upload) accepts any family, as the header decides.
+func TestAddCustomRefusesAnotherFamilyBeforeStoring(t *testing.T) {
+	c, st, o := newCustomCache(t, nil)
+	in := upload(rawImage(t, "tasmota32.bin", 3000), "tasmota32.bin", "")
+	in.ExpectFamily = model.ChipESP8266
+	_, err := customOf(t, c).AddCustom(context.Background(), in)
+	if !errors.Is(err, ErrCustomImage) || !strings.Contains(err.Error(), "esp32") || !strings.Contains(err.Error(), "esp8266") {
+		t.Fatalf("err = %v; want a refusal that names both families", err)
+	}
+	arts, _ := st.ListArtifacts(context.Background())
+	imgs, _ := customOf(t, c).CustomImages(context.Background())
+	if len(arts) != 0 || len(st.metas) != 0 || len(imgs) != 0 {
+		t.Errorf("the refused image left rows: %v %v %v", arts, st.metas, imgs)
+	}
+	var left []string
+	_ = filepath.WalkDir(o.Dir, func(p string, d os.DirEntry, _ error) error {
+		if !d.IsDir() {
+			left = append(left, p)
+		}
+		return nil
+	})
+	if len(left) != 0 {
+		t.Errorf("the refused image left files: %v", left)
+	}
+	in = upload(rawImage(t, "tasmota32.bin", 3000), "tasmota32.bin", "")
+	in.ExpectFamily = model.ChipESP32
+	if ci, err := customOf(t, c).AddCustom(context.Background(), in); err != nil || ci.Artifact.Family != model.ChipESP32 {
+		t.Fatalf("the expected family was refused: %+v, %v", ci, err)
+	}
+}
+
 // Why: the uploaded file name is attacker-controlled text. It must never
 // reach the file system: the stored path comes from the family and variant only.
 func TestAddCustomIgnoresTheUploadedFileNameForThePath(t *testing.T) {

@@ -1068,13 +1068,20 @@ slot is marked as starting), so `Enabled`, `Configure` and `Close` never wait fo
 the post fails the build and sends DELETE with the client it was posted with. A poller asks for the state and the new
 part of the log every 2 s, and after a final state reads the log to its end (at most builderd's 8 MiB); complete lines are redacted (values of `#define` and `-D` names matching PASS, PWD, KEY, SECRET or
 TOKEN with 4 or more characters, and the literal values of such names in the profile's files) and the stored log keeps
-the last 256 KiB. On success the image is streamed into `firmware.Custom.AddCustom` (version = tag without `v`,
-variant `tasmota`, single core when the env contains `solo1`, label `<profile> #<build>`, actor = who started it); the
-bytes must match the size and SHA-256 the builder reported, and the family from the header must be the profile's,
-else `Manager.Delete` removes the artifact and the build fails. Same bytes as a stored image: AddCustom refuses, the
-build fails. Every final state sends DELETE for the build to the builder. A settings change, a cancel, a stop of
+the last 256 KiB. On success the image is staged, checked, then published (#1550): it is read into memory (at most
+`firmware.MaxCustomUpload` bytes; one build at a time), its bytes must match the size and SHA-256 the builder reported,
+and only then is it handed to `firmware.Custom.AddCustom` (version = tag without `v`, variant `tasmota`, single core
+when the env contains `solo1`, label `<profile> #<build>`, actor = who started it, `ExpectFamily` = the profile's
+family, which AddCustom compares with the header before it stores anything). A refused image is never stored or
+listed, and the build fails. Same bytes as a stored image: AddCustom refuses, the build fails. Every final state
+sends DELETE for the build to the builder. A settings change, a cancel, a stop of
 TasmoFleet, a 404 (the builder restarted) or a minute without an answer (measured in time, not in polls) end the build; `Recover` fails the rows a
-previous run left active (after a DELETE for each). The newest 10 final builds per profile are kept. Errors from the
+previous run left active (after a DELETE for each). Every build that ends, on any of these paths, records one
+`firmware.builder.build.end` audit row (actor = who started it, target `build:<id>`, result ok with the image's
+artifact id, label, release, file, family, SHA-256 and size, or failed with the redacted reason); a build the builder
+refuses at once gets its end row before the page records `firmware.builder.build.start`. Refused profile and shared
+part saves are recorded under the action of the save with result refused (failed for a server error) and the reason.
+The newest 10 final builds per profile are kept. Errors from the
 builder keep only the status and builderd's short error field (capped, redacted). The image then follows 8.6: the
 Guard, Select, the engine and the firmware server are unchanged.
 

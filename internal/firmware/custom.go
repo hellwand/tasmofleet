@@ -66,7 +66,10 @@ type CustomInput struct {
 	Version    string // dotted numeric, becomes the release directory
 	Variant    string // build name, default "tasmota"; decides the stored file name
 	SingleCore bool   // classic ESP32 only: a tasmota32solo1 build
-	Actor      string
+	// ExpectFamily is the chip family the image must be for (a built image: its profile's family); an image whose
+	// header names another family is refused before anything is stored. Empty accepts any family (an upload).
+	ExpectFamily model.ChipFamily
+	Actor        string
 }
 
 // CustomImage is an uploaded image with its provenance.
@@ -222,6 +225,9 @@ func (c *cache) AddCustom(ctx context.Context, in CustomInput) (CustomImage, err
 	fam, err := c.opts.Inspect(prefix[:headerLen])
 	if err != nil {
 		return CustomImage{}, refuse("not a Tasmota/ESP firmware image: %v", err)
+	}
+	if in.ExpectFamily != "" && fam != in.ExpectFamily {
+		return CustomImage{}, refuse("the image is for %s, not for %s", fam, in.ExpectFamily)
 	}
 	if n >= prefixLen && prefix[partitionTable] == 0xAA && prefix[partitionTable+1] == 0x50 {
 		return CustomImage{}, refuse("this is a full-flash image (it contains a partition table), not an OTA app image")

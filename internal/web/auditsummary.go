@@ -47,7 +47,7 @@ var auditLabels = map[string]string{ //nolint:gosec // G101: words for action ke
 	"firmware.delete": "Delete firmware file", "firmware.prune": "Prune firmware cache", "firmware.prefetch": "Download firmware",
 	"firmware.custom.upload": "Upload firmware", "firmware.custom.use": "Use uploaded firmware",
 	"firmware.builder.profile.create": "Add build profile", "firmware.builder.profile.update": "Change build profile", "firmware.builder.profile.delete": "Delete build profile",
-	"firmware.builder.build.start": "Start firmware build", "firmware.builder.build.cancel": "Cancel firmware build",
+	"firmware.builder.build.start": "Start firmware build", "firmware.builder.build.cancel": "Cancel firmware build", "firmware.builder.build.end": "Firmware build ended",
 	"firmware.builder.shared.create": "Add shared part", "firmware.builder.shared.update": "Change shared part", "firmware.builder.shared.delete": "Delete shared part",
 	"backup.bulk.start": "Start backups", "command.bulk.start": "Start command run",
 	"import.tasmoadmin": "TasmoAdmin import", "import.tasmoadmin.plan": "TasmoAdmin import check", "transaction.retry": "Retry job", "transaction.start": "Start update",
@@ -222,7 +222,7 @@ func auditSummary(e model.AuditEvent) string {
 				return "device was removed meanwhile"
 			}
 		}
-		if e.Action == "firmware.custom.upload" && dStr(d, "reason") != "" {
+		if (e.Action == "firmware.custom.upload" || strings.HasPrefix(e.Action, "firmware.builder.")) && dStr(d, "reason") != "" {
 			return dStr(d, "reason")
 		}
 		if e.Action == "device.mqtt_password_test" {
@@ -395,6 +395,8 @@ func summaryOK(e model.AuditEvent, d map[string]any) (string, bool) {
 		return join(dStr(d, "profile"), dStr(d, "tasmota")), true
 	case "firmware.builder.build.cancel":
 		return dStr(d, "profile"), true
+	case "firmware.builder.build.end":
+		return join(dStr(d, "label"), dStr(d, "release")), true
 	case "firmware.custom.use":
 		n, _ := dInt(d, "devices")
 		return join(dStr(d, "label"), count(n, "device", "devices")), true

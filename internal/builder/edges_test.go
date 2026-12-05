@@ -65,8 +65,8 @@ func edgeHarness(t *testing.T, routes map[string]http.HandlerFunc) (*harness, *s
 	t.Helper()
 	st := newStore(t)
 	srv, sc := newScripted(t, routes)
-	h := &harness{t: t, st: st, fw: newFirmware(t, st), srv: srv, count: &sc.count}
-	h.svc = newService(t, Options{Store: st, Images: h.fw.(Images), Poll: time.Millisecond})
+	h := &harness{t: t, st: st, fw: newFirmware(t, st), srv: srv, count: &sc.count, aud: &auditLog{}}
+	h.svc = newService(t, Options{Store: st, Images: h.fw.(Images), Poll: time.Millisecond, Audit: h.aud})
 	t.Cleanup(h.svc.Close)
 	h.svc.Configure(srv.URL, testToken)
 	return h, sc
@@ -221,9 +221,9 @@ func TestAnswersThatAreNotTheBuilders(t *testing.T) {
 	}
 }
 
-// Why (#896): success is only success with the image the builder described. A build without an image, an image
-// that cannot be fetched, and one whose bytes differ from the size and SHA-256 the builder reported all fail, and a
-// stored mismatch is deleted again (or the reason says to delete it when that fails).
+// Why (#896, #1550): success is only success with the image the builder described. A build without an image, an image
+// that cannot be fetched, and one whose bytes differ from the size and SHA-256 the builder reported all fail, and
+// none of them leaves an image in custom firmware.
 func TestImageProblemsFailTheBuild(t *testing.T) {
 	img := make([]byte, 1100)
 	hdr, err := os.ReadFile(filepath.Join("..", "..", "testdata", "fixtures", "firmware-headers", "tasmota.bin.gz.hdr"))
@@ -238,34 +238,21 @@ func TestImageProblemsFailTheBuild(t *testing.T) {
 	described := &builderapi.Image{Name: "tasmota.bin", Size: 5, SHA256: "00"}
 	for name, tc := range map[string]struct {
 		routes map[string]http.HandlerFunc
-		images func(Images) Images
 		want   string
 	}{
-		"no image": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(nil)}, nil, "without an image"},
-		"fetch":    {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described)}, nil, "fetching the image failed: the builder answered 404"},
-		"mismatch": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described), "GET /v1/builds/{id}/image": serve}, nil, "not the one the builder described"},
-		"undeletable": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described), "GET /v1/builds/{id}/image": serve},
-			func(i Images) Images { return undeletable{i} }, "delete it on the firmware page"},
+		"no image": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(nil)}, "without an image"},
+		"fetch":    {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described)}, "fetching the image failed: the builder answered 404"},
+		"mismatch": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described), "GET /v1/builds/{id}/image": serve}, "not the one the builder described"},
 	} {
 		h, _ := edgeHarness(t, tc.routes)
-		if tc.images != nil {
-			h.svc.images = tc.images(h.svc.images)
-		}
 		got := h.build()
 		if got.State != model.BuildFailed || !strings.Contains(got.Error, tc.want) || got.ArtifactID != 0 {
 			t.Errorf("%s: %+v", name, got)
 		}
-		arts, _ := h.st.ListArtifacts(ctx)
-		if name == "mismatch" && len(arts) != 0 {
+		if arts, _ := h.st.ListArtifacts(ctx); len(arts) != 0 {
 			t.Errorf("%s: the refused image stayed: %+v", name, arts)
 		}
 	}
-}
-
-type undeletable struct{ Images }
-
-func (undeletable) Delete(context.Context, model.ArtifactID) (model.Artifact, error) {
-	return model.Artifact{}, errors.New("in use")
 }
 
 // Why: stopping TasmoFleet while a status request hangs must still end the build (no goroutine left behind, no
@@ -561,6 +548,9 @@ func TestAHangingStartHoldsNothingUp(t *testing.T) {
 		if got, _ := h.svc.Build(ctx, r.b.ID); got.State != model.BuildFailed {
 			t.Fatalf("stored build = %+v", got)
 		}
+		if ends := h.aud.ends(r.b.ID); len(ends) != 1 || !strings.Contains(ends[0].Detail, "the builder settings changed") { // #1550
+			t.Fatalf("build.end rows = %+v; want one with the reason", ends)
+		}
 	})
 	t.Run("close", func(t *testing.T) {
 		h, _, _, res := hangingStart(t, nil)
@@ -598,6 +588,9 @@ func TestAHangingStartHoldsNothingUp(t *testing.T) {
 		}
 		if got, _ := h.svc.Build(ctx, b.ID); got.State != model.BuildFailed {
 			t.Fatalf("stored build = %+v", got)
+		}
+		if ends := h.aud.ends(b.ID); len(ends) != 1 || !strings.Contains(ends[0].Detail, "TasmoFleet stopped during the build") { // #1550
+			t.Fatalf("build.end rows = %+v; want one with the reason", ends)
 		}
 	})
 }

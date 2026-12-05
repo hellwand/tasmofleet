@@ -533,7 +533,7 @@ func TestBuilderBuildPageStates(t *testing.T) {
 		t.Errorf("succeeded page lacks the update link %s:\n%.2500s", want, ok)
 	}
 	goneURL := mk(model.FirmwareBuild{State: model.BuildSucceeded, ArtifactID: img.Artifact.ID})
-	if _, err := b.cache.(builder.Images).Delete(context.Background(), img.Artifact.ID); err != nil {
+	if _, err := b.cache.(firmware.Manager).Delete(context.Background(), img.Artifact.ID); err != nil {
 		t.Fatal(err)
 	}
 	_, gone := b.do(t, "GET", goneURL, "admin", nil)
@@ -971,5 +971,87 @@ func TestBuilderSurvivesASharedPartItCannotOpen(t *testing.T) {
 	}
 	if _, err := b.svc.Profile(ctx, spare.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the unused unreadable shared part is still there: %v", err)
+	}
+}
+
+// Why (#1550): a refused upload of a custom image leaves a firmware.custom.upload row with result refused and the
+// reason, so an admin can see who tried what. A refused profile or shared part save must leave the same trace: one
+// row with the action the save would have had, result refused (failed when TasmoFleet itself could not store it),
+// the reason the person was shown and the posted name, never a field value or a byte of a file.
+func TestBuilderRefusedSavesAreAudited(t *testing.T) {
+	b := builderEnv(t, true)
+	p := b.addProfile(t, "taken")
+	pid := strconv.Itoa(int(p.ID))
+	shared := bldSharedFields("home")
+	for i := range shared {
+		if shared[i][0] == "mqtt_port" {
+			shared[i][1] = "99999"
+		}
+	}
+	for _, tc := range []struct {
+		name           string
+		post           func() *result
+		action, target string
+		status         int
+		result, reason string
+	}{
+		{"not multipart", func() *result {
+			r, _ := b.bldPostRaw(t, "admin", BuilderCreatePath, "text/plain", strings.NewReader("name=x"))
+			return r
+		}, "firmware.builder.profile.create", "", http.StatusUnsupportedMediaType, "refused", msgBuilderNotMultipart},
+		{"no name", func() *result {
+			r, _ := b.bldPost(t, "admin", BuilderCreatePath, bldValid(""), bldFiles(""))
+			return r
+		}, "firmware.builder.profile.create", "", http.StatusUnprocessableEntity, "refused", "The name must be"},
+		{"no file", func() *result {
+			r, _ := b.bldPost(t, "admin", BuilderCreatePath, bldValid("y"), nil)
+			return r
+		}, "firmware.builder.profile.create", "", http.StatusUnprocessableEntity, "refused", msgBuilderFiles},
+		{"name taken", func() *result {
+			r, _ := b.bldPost(t, "admin", BuilderCreatePath, bldValid("taken"), bldFiles(""))
+			return r
+		}, "firmware.builder.profile.create", "", http.StatusConflict, "refused", msgBuilderNameTaken},
+		{"shared part with a bad port", func() *result {
+			r, _ := b.bldPost(t, "admin", BuilderCreatePath, shared, nil)
+			return r
+		}, "firmware.builder.shared.create", "", http.StatusUnprocessableEntity, "refused", msgBuilderBadPort},
+		{"change with a bad tag", func() *result {
+			r, _ := b.bldPost(t, "admin", BuilderFilesPath, [][2]string{{"profile", pid}, {"tasmota", "15.0"}}, nil)
+			return r
+		}, "firmware.builder.profile.update", "build-profile:" + pid, http.StatusUnprocessableEntity, "refused", "Tasmota must be a release tag"},
+		{"change of no profile", func() *result {
+			r, _ := b.bldPost(t, "admin", BuilderFilesPath, [][2]string{{"profile", "x"}}, nil)
+			return r
+		}, "firmware.builder.profile.update", "", http.StatusBadRequest, "refused", msgBuilderPickProfile},
+		{"store fails", func() *result {
+			_ = b.st.Close() // the error is the point: every later write fails
+			r, _ := b.bldPost(t, "admin", BuilderCreatePath, bldValid("z"), bldFiles(""))
+			return r
+		}, "firmware.builder.profile.create", "", http.StatusInternalServerError, "failed", msgBuilderNotStored},
+	} {
+		b.aud.mu.Lock()
+		before := len(b.aud.events)
+		b.aud.mu.Unlock()
+		r := tc.post()
+		b.aud.mu.Lock()
+		rows := append([]model.AuditEvent(nil), b.aud.events[before:]...)
+		b.aud.mu.Unlock()
+		if r.StatusCode != tc.status {
+			t.Errorf("%s: status %d, want %d", tc.name, r.StatusCode, tc.status)
+		}
+		if len(rows) != 1 {
+			t.Errorf("%s: %d audit rows, want one: %+v", tc.name, len(rows), rows)
+			continue
+		}
+		e := rows[0]
+		d := detailOf(e.Detail)
+		if reason, _ := d["reason"].(string); e.Action != tc.action || e.Target != tc.target || e.Result != tc.result || e.Actor == "" || !strings.Contains(reason, tc.reason) {
+			t.Errorf("%s: row %+v; want %s on %q, result %s, reason with %q", tc.name, e, tc.action, tc.target, tc.result, tc.reason)
+		}
+		for _, secret := range []string{bldMarker, bldMQTTPass, bldWiFiPass, "broker.lan"} {
+			if strings.Contains(e.Detail, secret) {
+				t.Errorf("%s: the row carries %q: %s", tc.name, secret, e.Detail)
+			}
+		}
 	}
 }

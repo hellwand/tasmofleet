@@ -133,6 +133,32 @@ type harness struct {
 	srv    *httptest.Server
 	count  *counter
 	runner *fakeRunner
+	aud    *auditLog
+}
+
+// auditLog keeps the audit rows the service records.
+type auditLog struct {
+	mu     sync.Mutex
+	events []model.AuditEvent
+}
+
+func (a *auditLog) Record(_ context.Context, e model.AuditEvent) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.events = append(a.events, e)
+}
+
+// ends returns the build.end rows of a build.
+func (a *auditLog) ends(id model.BuildID) []model.AuditEvent {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []model.AuditEvent
+	for _, e := range a.events {
+		if e.Action == "firmware.builder.build.end" && e.Target == fmt.Sprintf("build:%d", id) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func newStore(t *testing.T) *store.SQLite {
@@ -188,9 +214,9 @@ func startBuilder(t *testing.T, tls bool, runner *fakeRunner) (*httptest.Server,
 func newHarness(t *testing.T, tls bool) *harness {
 	t.Helper()
 	st := newStore(t)
-	h := &harness{t: t, st: st, fw: newFirmware(t, st), runner: &fakeRunner{hdr: "tasmota.bin.gz.hdr", stamp: "1"}}
+	h := &harness{t: t, st: st, fw: newFirmware(t, st), runner: &fakeRunner{hdr: "tasmota.bin.gz.hdr", stamp: "1"}, aud: &auditLog{}}
 	h.srv, h.count = startBuilder(t, tls, h.runner)
-	h.svc = newService(t, Options{Store: st, Images: h.fw.(Images), Poll: 5 * time.Millisecond})
+	h.svc = newService(t, Options{Store: st, Images: h.fw.(Images), Poll: 5 * time.Millisecond, Audit: h.aud})
 	if tls {
 		pool := x509.NewCertPool()
 		pool.AddCert(h.srv.Certificate())
