@@ -587,7 +587,7 @@ sit in a closed fold of the menu, "Customize order" (`details.colorder`), with t
 to reorder …") and the note on pinned columns. A column has one checkbox, in the list; the fold's rows have none. The
 fold belongs to the menu: closing the menu (Escape, a click elsewhere) closes it, a page load starts with it closed, and
 only the reload that a pin, a move or a row drag asks for opens menu and fold again, so a second pin is one click away.
-A list swap keeps an open fold open (`tables.js`). The saved layout (`table.KEY`) and the `data-colid`, `data-colrow`,
+A list swap keeps an open fold open (`tables.js`). A list swap also keeps the keyboard focus (#1568, WCAG 2.4.3): the control that has it when a swap begins is put back when the new content is in, found by its table, row (`data-id`), column id and place in the cell (a phone card by its `data-id` and place), not by an id; the neighbour in the same column (else the box) takes it when the control is gone, and a focus outside the swapped box is never taken. The saved layout (`table.KEY`) and the `data-colid`, `data-colrow`,
 `data-pin` and `data-move` hooks are what they were.
 
 A column is as wide as its content needs, and a saved layout keeps the widths a person set (#906, #912). The default
