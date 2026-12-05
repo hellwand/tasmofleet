@@ -13,6 +13,9 @@ import (
 // does not know, a shipped token or a root user cannot slip in unnoticed: all of them weaken B1 to B9 of
 // docs/security/firmware-builder.md without a single Go test failing.
 
+// probePath is where Dockerfile.builder installs cmd/tasmofleet-builder/probe, the image's HEALTHCHECK (#1563).
+const probePath = "/usr/local/bin/tasmofleet-builder-probe"
+
 type unraidConfig struct {
 	Name     string `xml:"Name,attr"`
 	Target   string `xml:"Target,attr"`
@@ -148,11 +151,31 @@ func TestDockerfileKeepsWhatTheSecurityRulesAssume(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^EXPOSE ` + strings.TrimPrefix(s.listen, ":") + `$`).MatchString(text) {
 		t.Errorf("EXPOSE does not match the default listen address %s", s.listen)
 	}
-	// no HEALTHCHECK: /v1/health needs the token, and docker runs the check with docker exec, so the check process
-	// carries the container's environment (the token) as user 65532, the user build code runs as; build code could
-	// read the token from that process's /proc/<pid>/environ while the builder's own entries are hidden
-	if regexp.MustCompile(`(?m)^HEALTHCHECK`).MatchString(text) {
-		t.Error("Dockerfile.builder must not have a HEALTHCHECK: its docker exec exposes the token to build code")
+	// The HEALTHCHECK (#1563): docker runs it with docker exec, so the check process carries the container's
+	// environment (the token) as user 65532, the user build code runs as, and a process of that user may read
+	// another one's /proc/<pid>/environ. Only the probe may run, in exec form (the shell form starts an ordinary sh
+	// holding the token), and only setuid to 65533, a user of its own: then the kernel keeps its /proc entries away
+	// from 65532. The image itself still ends as 65532, so the builder and build code never get 65533.
+	hc := regexp.MustCompile(`(?m)^HEALTHCHECK (.+)$`).FindAllStringSubmatch(text, -1)
+	if len(hc) != 1 || hc[0][1] != `--interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["`+probePath+`"]` {
+		t.Errorf("want exactly one exec-form HEALTHCHECK of %s (interval 30s, timeout 5s, start period 20s, retries 3), got %v", probePath, hc)
+	}
+	// any special bit (setuid, setgid, sticky; octal or symbolic) anywhere but on the probe is a finding
+	setuid := regexp.MustCompile(`(?m)^.*(?:--chmod=|chmod )(?:[0-7]*[1-7][0-7]{3}\b|\S*\+\S*[st]).*$`).FindAllString(text, -1)
+	if len(setuid) != 1 || !strings.Contains(setuid[0], "--chown=65533:65533") || !strings.Contains(setuid[0], "--chmod=4755") ||
+		!strings.HasSuffix(setuid[0], " "+probePath) {
+		t.Errorf("exactly one setuid file, the probe, owned by 65533 with mode 4755; got %q", setuid)
+	}
+	// 65533 owns the probe and nothing else: no home, no other chown
+	for _, l := range lines {
+		if !strings.Contains(l, "65533") || (len(setuid) == 1 && l == setuid[0]) || strings.Contains(l, "groupadd") ||
+			(strings.Contains(l, "useradd") && strings.Contains(l, "--no-create-home")) {
+			continue
+		}
+		t.Errorf("65533 may only be created (no home) and own the probe, found %q", l)
+	}
+	if !regexp.MustCompile(`(?m)^USER 65532:65532$`).MatchString(user[len(user)-1][0]) {
+		t.Errorf("the image must end as USER 65532:65532 (the probe gets 65533 only through its setuid bit), got %q", user[len(user)-1][0])
 	}
 	// the build context of Dockerfile.builder is its own ignore file: the main .dockerignore would drop nothing
 	// of what the builder needs, but it would also copy the whole tree into the context

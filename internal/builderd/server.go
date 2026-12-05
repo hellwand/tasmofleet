@@ -105,7 +105,13 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Handler returns the API. Every route needs the bearer token.
+// LivePath is the one route that answers without the token: GET returns 204 with no body, nothing else. It exists
+// for the image's HEALTHCHECK (cmd/tasmofleet-builder/probe, #1563), which cannot hold the token without exposing
+// it to build code. It takes no lock, so it says only that the builder process answers on its port.
+const LivePath = "/v1/live"
+
+// Handler returns the API. Every request needs the bearer token, except GET LivePath (exactly that method and path;
+// HEAD stays behind the token).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
@@ -114,7 +120,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/builds/{id}/log", s.logFrom)
 	mux.HandleFunc("GET /v1/builds/{id}/image", s.image)
 	mux.HandleFunc("DELETE /v1/builds/{id}", s.remove)
-	return s.authorize(mux)
+	// A plain check on the exact request, not a second ServeMux in front of authorize: a mux answers by itself
+	// (a 307 to the clean path for /v1//live or /v1/x/../health, HEAD for a GET pattern) before the token is checked.
+	auth := s.authorize(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == LivePath {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		auth.ServeHTTP(w, r)
+	})
 }
 
 // authorize compares SHA-256 digests of both tokens in constant time (the same check as the metrics gate in
