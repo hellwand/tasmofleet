@@ -56,6 +56,10 @@ type Builder interface {
 	Build(ctx context.Context, id model.BuildID) (model.FirmwareBuild, error)
 	StartBuild(ctx context.Context, actor string, id model.BuildProfileID) (model.FirmwareBuild, error)
 	CancelBuild(ctx context.Context, id model.BuildID) error
+	// SharedPart, SharedPartUsers and CurrentInputs serve shared parts and generated profiles (#1049).
+	SharedPart(ctx context.Context, id model.BuildProfileID) (builder.SharedView, error)
+	SharedPartUsers(ctx context.Context, id model.BuildProfileID) ([]string, error)
+	CurrentInputs(ctx context.Context, id model.BuildProfileID) (string, error)
 }
 
 // builderOn is the one rule for "the builder pages work now": the service exists, is switched on (BUILDER_URL and
@@ -85,6 +89,10 @@ const (
 	msgBuilderSaved        = "Saved."
 	msgBuilderPickProfile  = "Choose the profile to change."
 	msgBuilderDeleteBusy   = "A build of this profile is running. Cancel it first, then delete the profile."
+	msgBuilderSharedBuild  = "A shared part is not built on its own. Build a generated profile that uses it."
+	msgBuilderBadPort      = "The MQTT port must be a number from 1 to 65535."
+	msgBuilderPickShared   = "Choose the shared part."
+	msgBldOutdated         = "Outdated: the profile or its shared part changed since this build."
 )
 
 // The sentences with values inside, each written once as a whole (docs/dev/ground-rules.md, "Text shown to people").
@@ -105,6 +113,37 @@ func msgBldImageReady(label string) string {
 }
 
 func msgBldDeleteTitle(name string) string { return fmt.Sprintf("Delete the profile %s?", name) }
+
+func msgBldSharedDeleteTitle(name string) string {
+	return fmt.Sprintf("Delete the shared part %s?", name)
+}
+
+func msgBldGeneratedSub(p model.BuildProfile, shared string) string {
+	return fmt.Sprintf("Chip family %s, environment %s, Tasmota %s, shared part %s.", p.Family, p.Env, p.TasmotaTag, shared)
+}
+
+func msgBldOnShared(name string) string {
+	return fmt.Sprintf("Generated from the shared part %s.", name)
+}
+
+func msgBldStoredLines(f model.BuildFile) string {
+	return fmt.Sprintf("Stored: %s. Paste lines to replace them; they are never shown again.", bldFileLine(f))
+}
+
+// msgBldSharedInUse says why a shared part was kept and what to do, naming the profiles that build on it.
+func msgBldSharedInUse(name string, users []string) string {
+	if len(users) == 1 {
+		return fmt.Sprintf("The shared part %s is not deleted because the profile %s uses it. Move that profile to another shared part or delete it, then delete this shared part.", name, users[0])
+	}
+	return fmt.Sprintf("The shared part %s is not deleted because the profiles %s use it. Move those profiles to another shared part or delete them, then delete this shared part.", name, strings.Join(users, ", "))
+}
+
+func msgBldUsedBy(n int) string {
+	if n == 1 {
+		return "Used by 1 profile."
+	}
+	return fmt.Sprintf("Used by %d profiles.", n)
+}
 
 // builderOffPage is the answer of every builder page while the builder is off: the explanation of a switched-off
 // feature, naming the setting an admin has to set (operators never get here: the guard refuses them first).
@@ -143,11 +182,79 @@ func (h *handler) registerBuilder(route routeFunc, adm func(http.Handler) http.H
 
 // ---- the list and the add form ----
 
-// bldRow is a profile of the list with its newest build.
+// bldRow is a profile of the list with its newest build. For a generated profile, SharedName names its shared part
+// and Outdated says that the newest build was made from inputs that have changed since (#1049).
 type bldRow struct {
-	P       model.BuildProfile
-	Last    model.FirmwareBuild
-	HasLast bool
+	P          model.BuildProfile
+	Last       model.FirmwareBuild
+	HasLast    bool
+	SharedName string
+	Outdated   bool
+}
+
+// bldSharedRow is a shared part of the list: its fields (never a password) and how many profiles build on it.
+type bldSharedRow struct {
+	P     model.BuildProfile
+	V     builder.SharedView
+	Users int
+}
+
+// bldSharedForm is the form of a shared part: empty to add one, the stored fields to change one. A password is never
+// filled in: the form only says whether one is stored.
+type bldSharedForm struct {
+	ID                      model.BuildProfileID // 0: a new shared part
+	Name                    string
+	V                       builder.SharedView
+	Texts                   []bldTextInput
+	Base, CSRF, SubmitLabel string
+}
+
+// bldGenForm is the form of a generated profile.
+type bldGenForm struct {
+	ID                      model.BuildProfileID // 0: a new generated profile
+	Name, Family, Env, Tag  string
+	Families, Shared        []ui.Option
+	Texts                   []bldTextInput
+	Base, CSRF, SubmitLabel string
+}
+
+// bldTextInput is one of the two boxes of lines of a shared part or a generated profile. Stored lines are never put
+// back into the box (they can hold credentials, CLAUDE.md safety rule 4): the help says what is stored, and new
+// lines replace it.
+type bldTextInput struct {
+	Name, Label, Help string
+	Stored            *model.BuildFile
+}
+
+func bldTextInputs(stored []model.BuildFile, shared bool) []bldTextInput {
+	help := map[string]string{
+		builderapi.FileUserConfigOverride: "This profile's own defines, after the shared part's lines. To change a value the shared part sets, write #undef NAME before your #define.",
+		builderapi.FileCenv:               "This profile's own PlatformIO settings, after the shared part's.",
+	}
+	if shared {
+		help = map[string]string{
+			builderapi.FileUserConfigOverride: "Defines every profile on this shared part gets, after the fields above. Leave out the include guard.",
+			builderapi.FileCenv:               "PlatformIO settings every profile on this shared part gets.",
+		}
+	}
+	var out []bldTextInput
+	for _, name := range builder.TextFiles {
+		in := bldTextInput{Name: name, Label: name + " lines", Help: help[name]}
+		if i := slices.IndexFunc(stored, func(f model.BuildFile) bool { return f.Name == name }); i >= 0 {
+			in.Stored = &stored[i]
+		}
+		out = append(out, in)
+	}
+	return out
+}
+
+// bldSharedOptions lists the shared parts for the select of a generated profile.
+func bldSharedOptions(shared []bldSharedRow, current model.BuildProfileID) []ui.Option {
+	var out []ui.Option
+	for _, r := range shared {
+		out = append(out, ui.Option{Value: strconv.FormatInt(int64(r.P.ID), 10), Label: r.P.Name, Checked: r.P.ID == current})
+	}
+	return out
 }
 
 // bldForm is the values of the profile form: the add form is empty, the change form on a profile's page holds the
@@ -197,48 +304,91 @@ func bldFamilies(current string) []ui.Option {
 
 // bldPage is the data of the list page.
 type bldPage struct {
-	Base, CSRF string
-	Rows       []bldRow
-	Active     *model.FirmwareBuild // the build that runs now, if any
-	Add        bldForm
-	Error      string
+	Base, CSRF   string
+	Rows         []bldRow             // uploaded and generated profiles
+	Shared       []bldSharedRow       // shared parts
+	Active       *model.FirmwareBuild // the build that runs now, if any
+	Add          bldForm
+	AddShared    bldSharedForm
+	AddGenerated bldGenForm
+	Error        string
 }
 
-// builderRows lists the profiles with their newest build and finds the active one. One query per profile: a home
-// lab has a handful.
-func (h *handler) builderRows(ctx context.Context) ([]bldRow, *model.FirmwareBuild, error) {
+// bldLists are the profiles and the shared parts of the list, and the build that runs now.
+type bldLists struct {
+	Rows   []bldRow
+	Shared []bldSharedRow
+	Active *model.FirmwareBuild
+}
+
+// builderRows lists the profiles with their newest build, the shared parts, and finds the active build. One query
+// per profile: a home lab has a handful.
+func (h *handler) builderRows(ctx context.Context) (bldLists, error) {
+	var out bldLists
 	ps, err := h.d.Builder.Profiles(ctx)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
-	var active *model.FirmwareBuild
-	rows := make([]bldRow, 0, len(ps))
+	names, users := map[model.BuildProfileID]string{}, map[model.BuildProfileID]int{}
 	for _, p := range ps {
-		row := bldRow{P: p}
+		names[p.ID] = p.Name
+		if p.SharedID != 0 {
+			users[p.SharedID]++
+		}
+	}
+	for _, p := range ps {
+		if p.Kind == model.BuildKindShared {
+			v, err := h.d.Builder.SharedPart(ctx, p.ID)
+			if err != nil {
+				return out, err
+			}
+			out.Shared = append(out.Shared, bldSharedRow{P: p, V: v, Users: users[p.ID]})
+			continue
+		}
+		row := bldRow{P: p, SharedName: names[p.SharedID]}
 		bs, err := h.d.Builder.Builds(ctx, p.ID)
 		if err != nil {
-			return nil, nil, err
+			return out, err
 		}
 		if len(bs) > 0 {
 			row.Last, row.HasLast = bs[0], true
-			if bs[0].State.Active() && active == nil {
+			row.Outdated = h.bldOutdated(ctx, p, bs[0])
+			if bs[0].State.Active() && out.Active == nil {
 				a := bs[0]
-				active = &a
+				out.Active = &a
 			}
 		}
-		rows = append(rows, row)
+		out.Rows = append(out.Rows, row)
 	}
-	return rows, active, nil
+	return out, nil
+}
+
+// bldOutdated reports whether build b of the generated profile p was made from inputs that changed since: its
+// profile or its shared part (#1049). Nothing is stored; it is worked out on every page. Uploaded profiles are
+// not marked. A profile whose inputs cannot be read now shows no mark and logs why, without a value.
+func (h *handler) bldOutdated(ctx context.Context, p model.BuildProfile, b model.FirmwareBuild) bool {
+	if p.Kind != model.BuildKindGenerated {
+		return false
+	}
+	now, err := h.d.Builder.CurrentInputs(ctx, p.ID)
+	if err != nil {
+		h.log.WarnContext(ctx, "firmware builder: the inputs of a generated profile cannot be read", "profile", p.ID, "err", err)
+		return false
+	}
+	return now != b.InputsSHA256
 }
 
 func (h *handler) builderPageData(r *http.Request) (bldPage, error) {
-	rows, active, err := h.builderRows(r.Context())
+	l, err := h.builderRows(r.Context())
 	if err != nil {
 		return bldPage{}, err
 	}
 	base, csrf := httpBase(r), h.d.Guard.CSRFToken(r)
-	return bldPage{Base: base, CSRF: csrf, Rows: rows, Active: active,
-		Add: bldForm{Base: base, CSRF: csrf, Families: bldFamilies(""), Files: bldFileInputs(nil), SubmitLabel: "Add profile"}}, nil
+	return bldPage{Base: base, CSRF: csrf, Rows: l.Rows, Shared: l.Shared, Active: l.Active,
+		Add:       bldForm{Base: base, CSRF: csrf, Families: bldFamilies(""), Files: bldFileInputs(nil), SubmitLabel: "Add profile"},
+		AddShared: bldSharedForm{Base: base, CSRF: csrf, Texts: bldTextInputs(nil, true), SubmitLabel: "Add shared part"},
+		AddGenerated: bldGenForm{Base: base, CSRF: csrf, Families: bldFamilies(""), Shared: bldSharedOptions(l.Shared, 0),
+			Texts: bldTextInputs(nil, false), SubmitLabel: "Add generated profile"}}, nil
 }
 
 func (h *handler) builderPage(w http.ResponseWriter, r *http.Request) {
@@ -253,13 +403,20 @@ func (h *handler) builderPage(w http.ResponseWriter, r *http.Request) {
 
 // ---- the upload forms ----
 
-// builderUpload is what a profile form posted: the text fields and the files that were chosen.
+// builderUpload is what a profile form posted: the text fields and the files that were chosen (for a shared part and
+// a generated profile the boxes of lines, posted under the names of the files they end up in). Kind and Shared come
+// from the forms of #1049, Fields and Clear from the shared part's form. The passwords in Fields go only to the
+// service: never into an answer, a log line or the audit.
 type builderUpload struct {
 	Profile, Name, Family, Env, Tag string
+	Kind, Shared, Port              string
+	Fields                          builder.SharedFields
+	Clear                           []string
 	Files                           map[string][]byte
 }
 
-// maxBuilderParts bounds the parts of one upload: five text fields and the four files, with room for a stray one.
+// maxBuilderParts bounds the parts of one upload. The largest form, a shared part's, has thirteen (profile, name,
+// six fields, two boxes, up to four Clear boxes, or kind instead of profile); the upload form has nine.
 const maxBuilderParts = 16
 
 // readBuilderUpload reads the multipart body as a stream (no form parsing, so no file spills to disk). Only the
@@ -331,6 +488,24 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request) (bui
 			up.Env = strings.TrimSpace(string(b))
 		case "tasmota":
 			up.Tag = strings.TrimSpace(string(b))
+		case "kind":
+			up.Kind = string(b)
+		case "shared":
+			up.Shared = string(b)
+		case builder.FieldMQTTHost:
+			up.Fields.MQTTHost = strings.TrimSpace(string(b))
+		case builder.FieldMQTTPort:
+			up.Port = strings.TrimSpace(string(b))
+		case builder.FieldMQTTUser:
+			up.Fields.MQTTUser = string(b)
+		case builder.FieldMQTTPassword:
+			up.Fields.MQTTPassword = string(b)
+		case builder.FieldWiFiSSID:
+			up.Fields.WiFiSSID = string(b)
+		case builder.FieldWiFiPassword:
+			up.Fields.WiFiPassword = string(b)
+		case "clear":
+			up.Clear = append(up.Clear, string(b))
 		}
 	}
 }
@@ -403,10 +578,18 @@ func profileTarget(id model.BuildProfileID) string {
 	return "build-profile:" + strconv.FormatInt(int64(id), 10)
 }
 
-// builderCreate stores a new profile from the add form.
+// builderCreate stores a new profile from one of the add forms: an upload, a shared part or a generated profile.
 func (h *handler) builderCreate(w http.ResponseWriter, r *http.Request) {
 	up, ok := h.readBuilderUpload(w, r)
 	if !ok {
+		return
+	}
+	switch up.Kind {
+	case string(model.BuildKindShared):
+		h.builderSave(w, r, model.BuildProfile{}, up)
+		return
+	case string(model.BuildKindGenerated):
+		h.builderSave(w, r, model.BuildProfile{Kind: model.BuildKindGenerated}, up)
 		return
 	}
 	if len(up.Files) == 0 {
@@ -441,6 +624,10 @@ func (h *handler) builderUpdate(w http.ResponseWriter, r *http.Request) {
 		h.builderInvalid(w, r, err)
 		return
 	}
+	if cur.Kind != model.BuildKindFiles {
+		h.builderSave(w, r, cur, up)
+		return
+	}
 	in := builder.ProfileInput{Name: cur.Name, Family: cur.Family, Env: cur.Env, TasmotaTag: cur.TasmotaTag, Files: up.Files}
 	if up.Name != "" {
 		in.Name = up.Name
@@ -461,6 +648,120 @@ func (h *handler) builderUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordFirmware(r, "firmware.builder.profile.update", profileTarget(p.ID), profileDetail(p, fileNames(up.Files)), "ok")
 	h.builderDone(w, r, BuilderPath+"/profiles/"+strconv.FormatInt(int64(p.ID), 10), "profile-saved")
+}
+
+// builderSave adds (cur.ID 0) or changes a shared part or a generated profile (#1049). A new shared part comes with
+// an empty cur and up.Kind "shared"; a new generated profile with cur.Kind generated. The stored values are the
+// starting point of a change, as for an upload; the fields of a shared part are always posted whole, so an empty
+// field is cleared (a password only through its Clear box: empty keeps it).
+func (h *handler) builderSave(w http.ResponseWriter, r *http.Request, cur model.BuildProfile, up builderUpload) {
+	kind := cur.Kind
+	if cur.ID == 0 && up.Kind == string(model.BuildKindShared) {
+		kind = model.BuildKindShared
+	}
+	in := builder.ProfileInput{Kind: kind, Name: cur.Name, Family: cur.Family, Env: cur.Env, TasmotaTag: cur.TasmotaTag, SharedID: cur.SharedID, Files: up.Files}
+	for _, c := range up.Clear {
+		if slices.Contains(builder.TextFiles, c) {
+			in.Remove = append(in.Remove, c)
+		} else {
+			in.Clear = append(in.Clear, c)
+		}
+	}
+	if up.Name != "" {
+		in.Name = up.Name
+	}
+	var before builder.SharedView
+	if kind == model.BuildKindShared {
+		in.Fields = up.Fields
+		if up.Port != "" {
+			n, err := strconv.Atoi(up.Port)
+			if err != nil || n < 1 || n > 65535 {
+				h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, msgBuilderBadPort)
+				return
+			}
+			in.Fields.MQTTPort = n
+		}
+		if cur.ID != 0 {
+			v, err := h.d.Builder.SharedPart(r.Context(), cur.ID)
+			if err != nil {
+				h.builderInvalid(w, r, err)
+				return
+			}
+			before = v
+		}
+	} else {
+		if up.Family != "" {
+			in.Family = model.ChipFamily(up.Family)
+		}
+		if up.Env != "" {
+			in.Env = up.Env
+		}
+		if up.Tag != "" {
+			in.TasmotaTag = up.Tag
+		}
+		if up.Shared != "" {
+			n, err := strconv.ParseInt(up.Shared, 10, 64)
+			if err != nil {
+				h.builderReply(w, r, http.StatusUnprocessableEntity, ui.ToneDanger, msgBuilderPickShared)
+				return
+			}
+			in.SharedID = model.BuildProfileID(n)
+		}
+	}
+	var p model.BuildProfile
+	var err error
+	if cur.ID == 0 {
+		p, err = h.d.Builder.CreateProfile(r.Context(), actor(r), in)
+	} else {
+		p, err = h.d.Builder.UpdateProfile(r.Context(), cur.ID, in)
+	}
+	if err != nil {
+		h.builderInvalid(w, r, err)
+		return
+	}
+	// The actions are whole literals: the audit key test finds every recorded action in the source.
+	detail := profileDetail(p, fileNames(up.Files))
+	event, to, flash := "firmware.builder.profile.update", BuilderPath+"/profiles/"+strconv.FormatInt(int64(p.ID), 10), "profile-saved"
+	switch {
+	case kind == model.BuildKindShared && cur.ID == 0:
+		event = "firmware.builder.shared.create"
+	case kind == model.BuildKindShared:
+		event = "firmware.builder.shared.update"
+	case cur.ID == 0:
+		event = "firmware.builder.profile.create"
+	}
+	if cur.ID == 0 {
+		to, flash = BuilderPath, "profile-added"
+	}
+	if kind == model.BuildKindShared {
+		detail = map[string]any{"name": p.Name, "fields": changedFields(before, in), "files": fileNames(up.Files)}
+	} else if sp, err := h.d.Builder.Profile(r.Context(), p.SharedID); err == nil {
+		detail["shared"] = sp.Name
+	}
+	if len(in.Remove) > 0 {
+		detail["removed"] = in.Remove
+	}
+	h.recordFirmware(r, event, profileTarget(p.ID), detail, "ok")
+	h.builderDone(w, r, to, flash)
+}
+
+// changedFields names the fields of a shared part a save changed, never their values: a password counts when one
+// was typed or its Clear box was ticked.
+func changedFields(before builder.SharedView, in builder.ProfileInput) []string {
+	f := in.Fields
+	var out []string
+	add := func(name string, changed bool) {
+		if changed {
+			out = append(out, name)
+		}
+	}
+	add(builder.FieldMQTTHost, f.MQTTHost != before.MQTTHost)
+	add(builder.FieldMQTTPort, f.MQTTPort != before.MQTTPort)
+	add(builder.FieldMQTTUser, f.MQTTUser != before.MQTTUser)
+	add(builder.FieldMQTTPassword, f.MQTTPassword != "" || slices.Contains(in.Clear, builder.FieldMQTTPassword))
+	add(builder.FieldWiFiSSID, f.WiFiSSID != before.WiFiSSID)
+	add(builder.FieldWiFiPassword, f.WiFiPassword != "" || slices.Contains(in.Clear, builder.FieldWiFiPassword))
+	return out
 }
 
 // bldBuildText says what Build does, as one sentence with its values inside.
@@ -484,14 +785,32 @@ func bldFacts(d bldBuild) []ui.KVRow {
 
 // ---- a profile ----
 
-// bldProfile is the data of a profile's page.
+// bldProfile is the data of a profile's page: an uploaded profile (Change), a generated one (ChangeGen, SharedName,
+// Outdated) or a shared part (ChangeShared, Users).
 type bldProfile struct {
-	Base, CSRF string
-	P          model.BuildProfile
-	Builds     []bldBuildRow
-	Active     *model.FirmwareBuild
-	Change     bldForm
-	Error      string
+	Base, CSRF   string
+	P            model.BuildProfile
+	Builds       []bldBuildRow
+	Active       *model.FirmwareBuild
+	Change       bldForm
+	ChangeGen    bldGenForm
+	ChangeShared bldSharedForm
+	SharedName   string
+	Outdated     bool                 // the newest build of a generated profile is outdated (#1049)
+	Users        []model.BuildProfile // the profiles that build on this shared part
+	Error        string
+}
+
+// Sub is the line under the page title.
+func (d bldProfile) Sub() string {
+	switch d.P.Kind {
+	case model.BuildKindShared:
+		return msgBldUsedBy(len(d.Users))
+	case model.BuildKindGenerated:
+		return msgBldGeneratedSub(d.P, d.SharedName)
+	case model.BuildKindFiles:
+	}
+	return msgBldProfileSub(d.P)
 }
 
 // bldBuildRow is one build of the history with its words.
@@ -532,15 +851,41 @@ func (h *handler) builderProfileData(w http.ResponseWriter, r *http.Request) (bl
 		h.fail(w, r, err)
 		return bldProfile{}, false
 	}
-	_, active, err := h.builderRows(r.Context())
+	l, err := h.builderRows(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
 		return bldProfile{}, false
 	}
 	base, csrf := httpBase(r), h.d.Guard.CSRFToken(r)
-	d := bldProfile{Base: base, CSRF: csrf, P: p, Active: active,
-		Change: bldForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
-			Families: bldFamilies(string(p.Family)), Files: bldFileInputs(p.Files), SubmitLabel: "Save changes"}}
+	d := bldProfile{Base: base, CSRF: csrf, P: p, Active: l.Active}
+	switch p.Kind {
+	case model.BuildKindShared:
+		v, err := h.d.Builder.SharedPart(r.Context(), p.ID)
+		if err != nil {
+			h.fail(w, r, err)
+			return bldProfile{}, false
+		}
+		for _, row := range l.Rows {
+			if row.P.SharedID == p.ID {
+				d.Users = append(d.Users, row.P)
+			}
+		}
+		d.ChangeShared = bldSharedForm{ID: p.ID, Name: p.Name, V: v, Texts: bldTextInputs(p.Files, true), Base: base, CSRF: csrf, SubmitLabel: "Save changes"}
+	case model.BuildKindGenerated:
+		for _, row := range l.Shared {
+			if row.P.ID == p.SharedID {
+				d.SharedName = row.P.Name
+			}
+		}
+		if len(bs) > 0 {
+			d.Outdated = h.bldOutdated(r.Context(), p, bs[0])
+		}
+		d.ChangeGen = bldGenForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
+			Families: bldFamilies(string(p.Family)), Shared: bldSharedOptions(l.Shared, p.SharedID), Texts: bldTextInputs(p.Files, false), SubmitLabel: "Save changes"}
+	case model.BuildKindFiles:
+		d.Change = bldForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
+			Families: bldFamilies(string(p.Family)), Files: bldFileInputs(p.Files), SubmitLabel: "Save changes"}
+	}
 	for _, b := range bs {
 		d.Builds = append(d.Builds, bldBuildRow{B: b, By: h.pr.Text(b.StartedBy)})
 	}
@@ -574,6 +919,8 @@ func (h *handler) builderStart(w http.ResponseWriter, r *http.Request) {
 		refused = msgBuilderGone
 	case errors.Is(err, builder.ErrNoFirmware):
 		refused = msgBuilderNoRoom
+	case errors.Is(err, builder.ErrSharedPart):
+		refused = msgBuilderSharedBuild
 	case err != nil:
 		h.fail(w, r, err)
 		return
@@ -608,13 +955,28 @@ func (h *handler) builderDeleteConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strconv.FormatInt(int64(d.P.ID), 10)
+	facts := []confirmFact{{Name: "Profile", Value: d.P.Name}, {Name: "Chip family", Value: string(d.P.Family), Code: true},
+		{Name: "Tasmota", Value: d.P.TasmotaTag + " · " + d.P.Env, Code: true}}
+	words := builderDeleteWords(d.P.Name)
+	if d.P.Kind == model.BuildKindShared {
+		facts = []confirmFact{{Name: "Shared part", Value: d.P.Name}}
+		words = builderSharedDeleteWords(d.P.Name)
+	}
 	h.renderActionConfirm(w, r, "builder", actionConfirm{
 		Crumbs: []ui.Crumb{{Label: d.P.Name, Path: BuilderPath + "/profiles/" + id}}, Last: "Delete",
-		Facts: []confirmFact{{Name: "Profile", Value: d.P.Name}, {Name: "Chip family", Value: string(d.P.Family), Code: true},
-			{Name: "Tasmota", Value: d.P.TasmotaTag + " · " + d.P.Env, Code: true}},
+		Facts:  facts,
 		Action: BuilderPath + "/profiles/" + id + "/delete", Fields: []confirmField{{Name: "confirm", Value: "yes"}},
 		CancelHref: BuilderPath + "/profiles/" + id,
-	}.words(builderDeleteWords(d.P.Name)))
+	}.words(words))
+}
+
+// builderSharedDeleteWords confirm deleting a shared part.
+func builderSharedDeleteWords(name string) confirmWords {
+	return confirmWords{
+		Title: msgBldSharedDeleteTitle(name),
+		Text:  "The shared part, its fields and its lines are removed for good, and TasmoFleet cannot show them again, so keep your own copy. A shared part that a profile uses is kept.",
+		Verb:  "Delete shared part",
+	}
 }
 
 func (h *handler) builderDelete(w http.ResponseWriter, r *http.Request) {
@@ -632,8 +994,22 @@ func (h *handler) builderDelete(w http.ResponseWriter, r *http.Request) {
 		d.Error = msgBuilderDeleteBusy
 		h.showBuilderProfile(w, r, http.StatusConflict, d)
 		return
+	case errors.Is(err, store.ErrProfileInUse):
+		users, uerr := h.d.Builder.SharedPartUsers(r.Context(), d.P.ID)
+		if uerr != nil {
+			h.fail(w, r, uerr)
+			return
+		}
+		d.Error = msgBldSharedInUse(d.P.Name, users)
+		h.showBuilderProfile(w, r, http.StatusConflict, d)
+		return
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		h.fail(w, r, err)
+		return
+	}
+	if d.P.Kind == model.BuildKindShared {
+		h.recordFirmware(r, "firmware.builder.shared.delete", profileTarget(d.P.ID), map[string]any{"name": d.P.Name}, "ok")
+		redirect(w, r, BuilderPath+"?ok=profile-deleted")
 		return
 	}
 	h.recordFirmware(r, "firmware.builder.profile.delete", profileTarget(d.P.ID), profileDetail(d.P, nil), "ok")
@@ -829,3 +1205,5 @@ func (h *handler) builderCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	redirect(w, r, BuilderPath+"/builds/"+strconv.FormatInt(int64(b.ID), 10))
 }
+
+func msgBldRemoveLines(name string) string { return fmt.Sprintf("Remove the stored %s lines", name) }

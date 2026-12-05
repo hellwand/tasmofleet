@@ -257,3 +257,33 @@ func (h *harness) waitRunning(id model.BuildID) {
 }
 
 func contains(b []byte, s string) bool { return bytes.Contains(b, []byte(s)) }
+
+// The passwords of the shared part fixture: one with a quote and a backslash (C-escaped in the generated file), one
+// under minSecretLen (hidden only where it stands as a value of a secret name).
+const (
+	fixtureWiFiPass = `wifi"pass\word-42`
+	fixtureMQTTPass = `ab"`
+)
+
+// shared stores a shared part with every field set and a line in each box.
+func (h *harness) shared(name string) model.BuildProfile {
+	h.t.Helper()
+	p, err := h.svc.CreateProfile(ctx, "adam", ProfileInput{Kind: model.BuildKindShared, Name: name,
+		Fields: SharedFields{MQTTHost: "broker.lan", MQTTPort: 1883, MQTTUser: "fleet", MQTTPassword: fixtureMQTTPass, WiFiSSID: "Home", WiFiPassword: fixtureWiFiPass},
+		Files:  map[string][]byte{"user_config_override.h": []byte("#define USE_RULES_COMPRESSION\n"), "platformio_tasmota_cenv.ini": []byte("[env:tasmota-fleet]\nextends = env:tasmota\n")}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return p
+}
+
+// generated stores a generated profile on the shared part sharedID.
+func (h *harness) generated(name string, sharedID model.BuildProfileID) model.BuildProfile {
+	h.t.Helper()
+	p, err := h.svc.CreateProfile(ctx, "adam", ProfileInput{Kind: model.BuildKindGenerated, Name: name, Family: model.ChipESP8266, Env: "tasmota",
+		TasmotaTag: "v15.0.1", SharedID: sharedID, Files: map[string][]byte{"user_config_override.h": []byte("#define USE_EXPRESSION\n")}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return p
+}

@@ -11,7 +11,7 @@ type BuildID int64
 // BuildProfileKind is how a profile holds its build files.
 type BuildProfileKind string
 
-// Profile kinds. Only BuildKindFiles is used in 0.54.0; the other two serve #1049.
+// Profile kinds (#895, #1049).
 const (
 	BuildKindFiles     BuildProfileKind = "files"     // the build files as uploaded
 	BuildKindGenerated BuildProfileKind = "generated" // generated from a shared part and a per-device part
@@ -25,8 +25,9 @@ type BuildProfile struct {
 	Name       string
 	Kind       BuildProfileKind
 	Family     ChipFamily
-	Env        string // PlatformIO env, e.g. tasmota32
-	TasmotaTag string // release tag, e.g. v15.0.1
+	Env        string         // PlatformIO env, e.g. tasmota32
+	TasmotaTag string         // release tag, e.g. v15.0.1
+	SharedID   BuildProfileID // kind generated: the shared part it builds on; 0 for the other kinds
 	CreatedBy  string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time

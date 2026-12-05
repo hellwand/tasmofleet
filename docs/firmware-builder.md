@@ -241,6 +241,26 @@ when the cache is missing). Simple mode only hides the menu entry; the address s
   a success, **Update devices with it**, which opens the update page with the image chosen. The image is delivered to
   devices by the normal update, so it goes the usual way (MQTT first where the device is set up for it).
 
+**Shared parts and generated profiles** (#1049). Many devices share the broker, the Wi-Fi and a few defines. Instead
+of an uploaded copy per device:
+
+- **Add a shared part**: a name, the MQTT host, port, user and password, the Wi-Fi name and password (empty fields
+  keep Tasmota's defaults), and two boxes of lines for `user_config_override.h` and `platformio_tasmota_cenv.ini` that
+  every profile on it gets. Leave out the include guard: TasmoFleet writes it. A shared part is not built on its own.
+- **Add generated profile**: a name, the shared part, the chip family, environment and release, and two boxes of this
+  profile's own lines. TasmoFleet writes the build files: the fields as `#undef`/`#define` pairs, then the shared
+  part's lines, then the profile's lines, so a later line wins (write `#undef NAME` before your own `#define NAME` to
+  replace a shared value). The ini lines of the shared part come first, then the profile's. A per-device part is a
+  generated profile only one device uses.
+- The passwords are write-only: the form says only whether one is stored, an empty input keeps it, and a box removes
+  it. The boxes of lines are never shown again either: their help names what is stored, lines you paste replace it,
+  and a box removes it. Keep your own copy.
+- After you change a profile or its shared part, the list and the profile's page say **Outdated: the profile or its
+  shared part changed since this build.** until it is built again.
+- A shared part that a profile uses is not deleted; the page names the profiles to move or delete first.
+- Wi-Fi and MQTT values compiled into the firmware reach a device that already runs only after a reset of its
+  settings, not with the update.
+
 The pages never show or return a file's content: the files are sealed in the database (see
 [the security notes](security/firmware-builder.md#tasmofleet-side-895-896)). Profile changes, deletes, build starts and
 cancels are in the audit log (`firmware.builder.*`) with names and versions, never content.

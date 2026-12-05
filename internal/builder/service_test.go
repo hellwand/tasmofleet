@@ -10,6 +10,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/firmware"
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/store"
 )
 
 var secrets = []string{"wifi-secret-1", "mqtt pass 2", "web-secret-3", "tok-secret-4"}
@@ -348,5 +349,162 @@ func TestFailedCompileIsReported(t *testing.T) {
 	got := h.wait(b.ID)
 	if got.State != model.BuildFailed || !strings.Contains(got.Error, "env tasmota failed") || !strings.HasSuffix(got.Log, "error: 'x' undeclared\n") {
 		t.Fatalf("build = %+v", got)
+	}
+}
+
+// Why (#1049, CLAUDE.md safety rule 4): a generated profile must build from the files generated out of its shared
+// part and its own lines (the builder echoes what it got), and the two passwords of the shared part must never come
+// back: not in the stored log (also the short one and the C-escaped form), not in any read of the service, not in
+// an error. They exist only sealed and in the request to the builder.
+func TestGeneratedBuildSendsGeneratedFilesAndHidesBothPasswords(t *testing.T) {
+	h := newHarness(t, false)
+	sp := h.shared("home")
+	p := h.generated("plug", sp.ID)
+	b, err := h.svc.StartBuild(ctx, "adam", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.wait(b.ID)
+	if got.State != model.BuildSucceeded {
+		t.Fatalf("build = %+v", got)
+	}
+	for _, want := range []string{`#define MQTT_HOST "broker.lan"`, "#define USE_RULES_COMPRESSION", "// Profile\n#define USE_EXPRESSION"} {
+		if !strings.Contains(got.Log, want) {
+			t.Errorf("the builder did not get the generated file: log lacks %q:\n%s", want, got.Log)
+		}
+	}
+	// A refused change with both passwords in it: the error names the field, never a value.
+	_, uerr := h.svc.UpdateProfile(ctx, sp.ID, ProfileInput{Name: "home", Fields: SharedFields{MQTTHost: "x\ny", MQTTPassword: "new-" + fixtureWiFiPass, WiFiPassword: fixtureWiFiPass}})
+	if !errors.Is(uerr, ErrInvalid) {
+		t.Fatalf("UpdateProfile with a line break = %v; want ErrInvalid", uerr)
+	}
+	view, _ := h.svc.SharedPart(ctx, sp.ID)
+	profiles, _ := h.svc.Profiles(ctx)
+	one, _ := h.svc.Profile(ctx, sp.ID)
+	builds, _ := h.svc.Builds(ctx, p.ID)
+	forbidden := []string{fixtureWiFiPass, `wifi\"pass\\word-42`, `"ab\""`, `MQTT_PASS "ab`}
+	for _, v := range []any{got, view, profiles, one, builds, b, uerr.Error()} {
+		raw, _ := json.Marshal(v)
+		for _, s := range forbidden {
+			if strings.Contains(string(raw), s) || strings.Contains(got.Log, s) {
+				t.Errorf("%T or the log carries %q", v, s)
+			}
+		}
+	}
+	if !view.MQTTPasswordSet || !view.WiFiPasswordSet || view.MQTTHost != "broker.lan" {
+		t.Errorf("SharedPart = %+v; want the fields and that both passwords are stored", view)
+	}
+	for _, f := range one.Files {
+		if f.Name == FileFields {
+			return
+		}
+	}
+	t.Errorf("the shared part's fields are not stored as %s: %+v", FileFields, one.Files)
+}
+
+// Why (#1049): an image built before its shared part changed holds the old broker or Wi-Fi values, so the page must
+// be able to say it is outdated: the inputs a build would have now differ from the build's own after the shared part
+// is edited, and stay equal while nothing that reaches the builder changed (a rename does not).
+func TestEditingTheSharedPartMarksItsProfilesBuildsOutdated(t *testing.T) {
+	h := newHarness(t, false)
+	sp := h.shared("home")
+	p := h.generated("plug", sp.ID)
+	b, err := h.svc.StartBuild(ctx, "adam", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wait(b.ID)
+	now, err := h.svc.CurrentInputs(ctx, p.ID)
+	if err != nil || now != b.InputsSHA256 {
+		t.Fatalf("CurrentInputs = %q, %v; want the build's %q while nothing changed", now, err, b.InputsSHA256)
+	}
+	if _, err := h.svc.UpdateProfile(ctx, p.ID, ProfileInput{Name: "plug renamed", Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "v15.0.1", SharedID: sp.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := h.svc.CurrentInputs(ctx, p.ID); now != b.InputsSHA256 {
+		t.Errorf("a rename marked the build outdated")
+	}
+	// An empty password keeps the stored one: saving the form without retyping it changes nothing.
+	if _, err := h.svc.UpdateProfile(ctx, sp.ID, ProfileInput{Name: "home", Fields: SharedFields{MQTTHost: "broker.lan", MQTTPort: 1883, MQTTUser: "fleet", WiFiSSID: "Home"}}); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := h.svc.CurrentInputs(ctx, p.ID); now != b.InputsSHA256 {
+		t.Errorf("saving the shared part with the passwords left empty changed the inputs: a stored password was lost")
+	}
+	if _, err := h.svc.UpdateProfile(ctx, sp.ID, ProfileInput{Name: "home", Fields: SharedFields{MQTTHost: "broker2.lan", MQTTPort: 1883, MQTTUser: "fleet", WiFiSSID: "Home"}}); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := h.svc.CurrentInputs(ctx, p.ID); now == b.InputsSHA256 {
+		t.Errorf("the shared part's broker changed, but the build is not outdated")
+	}
+}
+
+// Why (#1049): a password field has to be emptied on purpose (the checkbox); a text box is cleared through Remove.
+// Both must reach the generated file, or a removed password keeps being built into firmware.
+func TestClearingAPasswordAndABox(t *testing.T) {
+	h := newHarness(t, false)
+	sp := h.shared("home")
+	p := h.generated("plug", sp.ID)
+	if _, err := h.svc.UpdateProfile(ctx, sp.ID, ProfileInput{Name: "home", Clear: []string{FieldMQTTPassword}, Remove: []string{"user_config_override.h"},
+		Fields: SharedFields{MQTTHost: "broker.lan"}}); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := h.svc.SharedPart(ctx, sp.ID)
+	if view.MQTTPasswordSet || !view.WiFiPasswordSet {
+		t.Errorf("SharedPart = %+v; want the MQTT password cleared and the Wi-Fi password kept", view)
+	}
+	pp, _ := h.svc.Profile(ctx, p.ID)
+	files, _, err := h.svc.inputs(ctx, pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hdr := string(files["user_config_override.h"]); strings.Contains(hdr, "MQTT_PASS") || strings.Contains(hdr, "USE_RULES_COMPRESSION") || !strings.Contains(hdr, "STA_PASS1") {
+		t.Errorf("generated file after clearing:\n%s", hdr)
+	}
+}
+
+// Why (#1049): a shared part has no chip family, release or env of its own, so a build of it can only fail; it
+// is refused before anything reaches the builder, and the slot stays free for the next build.
+func TestASharedPartCannotBeBuilt(t *testing.T) {
+	h := newHarness(t, false)
+	sp := h.shared("home")
+	n := h.count.n()
+	if _, err := h.svc.StartBuild(ctx, "adam", sp.ID); !errors.Is(err, ErrSharedPart) {
+		t.Fatalf("StartBuild(shared part) = %v; want ErrSharedPart", err)
+	}
+	if bs, _ := h.svc.Builds(ctx, sp.ID); len(bs) != 0 || h.count.n() != n {
+		t.Errorf("a build was stored (%v) or sent (%d requests)", bs, h.count.n()-n)
+	}
+	p := h.generated("plug", sp.ID)
+	if b, err := h.svc.StartBuild(ctx, "adam", p.ID); err != nil {
+		t.Fatalf("the next build was refused: %v", err)
+	} else {
+		h.wait(b.ID)
+	}
+}
+
+// Why (#1049): the database only knows that shared_id names some profile. A generated profile on an uploaded
+// profile, on another generated one or on none would generate from fields that are not there, so the service
+// refuses each; a shared part in use is kept with its own error.
+func TestGeneratedProfileNeedsASharedPart(t *testing.T) {
+	h := newHarness(t, false)
+	files := h.profile("uploaded", model.ChipESP8266, "tasmota")
+	sp := h.shared("home")
+	gen := h.generated("plug", sp.ID)
+	for name, id := range map[string]model.BuildProfileID{"uploaded": files.ID, "generated": gen.ID, "none": 0, "unknown": 999} {
+		_, err := h.svc.CreateProfile(ctx, "adam", ProfileInput{Kind: model.BuildKindGenerated, Name: "x-" + name, Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "v15.0.1", SharedID: id})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("generated profile on %s = %v; want ErrInvalid", name, err)
+		}
+		_, err = h.svc.UpdateProfile(ctx, gen.ID, ProfileInput{Name: "plug", Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "v15.0.1", SharedID: id})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("moving the profile to %s = %v; want ErrInvalid", name, err)
+		}
+	}
+	if err := h.svc.DeleteProfile(ctx, sp.ID); !errors.Is(err, store.ErrProfileInUse) {
+		t.Errorf("DeleteProfile(used shared part) = %v; want store.ErrProfileInUse", err)
+	}
+	if users, _ := h.svc.SharedPartUsers(ctx, sp.ID); len(users) != 1 || users[0] != "plug" {
+		t.Errorf("SharedPartUsers = %v", users)
 	}
 }

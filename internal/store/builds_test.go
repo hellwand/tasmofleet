@@ -140,3 +140,61 @@ func TestFirmwareBuildsKeepTheNewestTenPerProfile(t *testing.T) {
 		t.Errorf("updating a missing build: %v, want ErrNotFound", err)
 	}
 }
+
+// Why (#1049): a generated profile builds on its shared part, so deleting a shared part in use must be refused
+// with its own error. Before, the database refusal came back as ErrNotFound, which the page reads as "already
+// deleted": it said the part was gone and audited a delete that never happened. Once nothing uses the part, the
+// delete goes through.
+func TestDeletingAUsedSharedPartIsRefused(t *testing.T) {
+	s, _, _ := newStore(t)
+	shared, err := s.CreateBuildProfile(ctx, model.BuildProfile{Name: "home", Kind: model.BuildKindShared}, map[string][]byte{"fields.json": []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := model.BuildProfile{Name: "plug", Kind: model.BuildKindGenerated, Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "v15.0.1", SharedID: shared}
+	genID, err := s.CreateBuildProfile(ctx, gen, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateBuildProfile(ctx, model.BuildProfile{Name: "bulb", Kind: model.BuildKindGenerated, Family: model.ChipESP32, Env: "tasmota32", TasmotaTag: "v15.0.1", SharedID: shared}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.BuildProfile(ctx, genID); err != nil || p.SharedID != shared || p.Kind != model.BuildKindGenerated {
+		t.Fatalf("BuildProfile = %+v, %v; the generated profile must name its shared part", p, err)
+	}
+	if users, err := s.SharedPartUsers(ctx, shared); err != nil || strings.Join(users, ",") != "bulb,plug" {
+		t.Fatalf("SharedPartUsers = %v, %v; want both users by name", users, err)
+	}
+	if err := s.DeleteBuildProfile(ctx, shared); !errors.Is(err, ErrProfileInUse) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("DeleteBuildProfile(used shared part) = %v; want ErrProfileInUse, never ErrNotFound", err)
+	}
+	if _, err := s.BuildProfile(ctx, shared); err != nil {
+		t.Fatalf("the refused shared part is gone: %v", err)
+	}
+	// Moving one profile off the part and deleting the other frees it.
+	gen.ID, gen.SharedID = genID, 0
+	gen.Kind = model.BuildKindFiles
+	if err := s.UpdateBuildProfile(ctx, gen, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.BuildProfile(ctx, genID); p.SharedID != 0 || p.Kind != model.BuildKindGenerated {
+		t.Fatalf("after the update %+v; the shared part must be written and the kind never", p)
+	}
+	ps, _ := s.ListBuildProfiles(ctx)
+	for _, p := range ps {
+		if p.Name == "bulb" {
+			if err := s.DeleteBuildProfile(ctx, p.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if users, err := s.SharedPartUsers(ctx, shared); err != nil || len(users) != 0 {
+		t.Fatalf("SharedPartUsers = %v, %v; want none", users, err)
+	}
+	if err := s.DeleteBuildProfile(ctx, shared); err != nil {
+		t.Fatalf("deleting the unused shared part: %v", err)
+	}
+	if err := s.DeleteBuildProfile(ctx, shared); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleting it again = %v; want ErrNotFound", err)
+	}
+}

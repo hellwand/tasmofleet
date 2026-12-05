@@ -17021,3 +17021,19 @@ dialog.udlg.udlg-wide {
 .bld-nolog {
   color: var(--color-text-3);
 }
+/* #1049: a build made before its profile or shared part changed; the profiles on a shared part */
+.bld-last {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.bld-outdated {
+  font-size: var(--fs-small);
+  color: var(--color-warn-fg);
+}
+.bld-users {
+  margin: 0 0 var(--sp-12);
+  padding-left: var(--sp-16);
+}

@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +40,7 @@ var (
 	ErrBusy       = errors.New("builder: a build is running")
 	ErrInvalid    = errors.New("builder: invalid profile")
 	ErrNotRunning = errors.New("builder: this build is not running")
+	ErrSharedPart = errors.New("builder: a shared part is not built on its own; build a generated profile that uses it")
 )
 
 // Images is where a finished image goes: the custom firmware path of the firmware cache (firmware.Custom and
@@ -186,11 +188,17 @@ func (s *Service) save(ctx context.Context, b model.FirmwareBuild) {
 }
 
 // ProfileInput is a new profile, or the change of one: Files are added or replaced, Remove names the files to drop.
+// For a shared part and a generated profile (#1049) Files are the two boxes of text (TextFiles). A shared part has
+// Fields and no family, env or tag; a generated profile names its shared part in SharedID.
 type ProfileInput struct {
+	Kind       model.BuildProfileKind // on create: "" is BuildKindFiles; a profile never changes its kind
 	Name       string
 	Family     model.ChipFamily
 	Env        string
 	TasmotaTag string
+	SharedID   model.BuildProfileID // kind generated: the shared part it builds on
+	Fields     SharedFields         // kind shared: an empty password keeps the stored one, unless Clear names it
+	Clear      []string             // kind shared: the password fields to empty (FieldMQTTPassword, FieldWiFiPassword)
 	Files      map[string][]byte
 	Remove     []string
 }
@@ -200,15 +208,22 @@ var familyPattern = regexp.MustCompile(`^esp[0-9a-z]{1,12}$`)
 // check validates the profile with the builder's own rules (builderapi: allow-listed names, sizes, tag and env
 // patterns), so a profile that is stored can be sent.
 func (in ProfileInput) check(files map[string][]byte) error {
-	name := strings.TrimSpace(in.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxNameRunes || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return fmt.Errorf("%w: the name must be 1 to %d printable characters", ErrInvalid, maxNameRunes)
+	if err := checkName(in.Name); err != nil {
+		return err
 	}
 	if !familyPattern.MatchString(string(in.Family)) {
 		return fmt.Errorf("%w: choose the chip family", ErrInvalid)
 	}
 	if _, err := request(in.TasmotaTag, in.Env, files).Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return nil
+}
+
+func checkName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > maxNameRunes || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%w: the name must be 1 to %d printable characters", ErrInvalid, maxNameRunes)
 	}
 	return nil
 }
@@ -231,37 +246,172 @@ func (s *Service) Profile(ctx context.Context, id model.BuildProfileID) (model.B
 	return s.st.BuildProfile(ctx, id)
 }
 
-// CreateProfile stores a profile of kind files. It works while the builder is off.
+// CreateProfile stores a profile of the kind in.Kind (files when empty). It works while the builder is off.
 func (s *Service) CreateProfile(ctx context.Context, actor string, in ProfileInput) (model.BuildProfile, error) {
-	if err := in.check(in.Files); err != nil {
+	if in.Kind == "" {
+		in.Kind = model.BuildKindFiles
+	}
+	p, put, err := s.prepare(ctx, in.Kind, in, map[string][]byte{})
+	if err != nil {
 		return model.BuildProfile{}, err
 	}
-	id, err := s.st.CreateBuildProfile(ctx, model.BuildProfile{Name: strings.TrimSpace(in.Name), Kind: model.BuildKindFiles, Family: in.Family,
-		Env: in.Env, TasmotaTag: in.TasmotaTag, CreatedBy: actor}, in.Files)
+	p.CreatedBy = actor
+	id, err := s.st.CreateBuildProfile(ctx, p, put)
 	if err != nil {
 		return model.BuildProfile{}, err
 	}
 	return s.st.BuildProfile(ctx, id)
 }
 
-// UpdateProfile changes a profile; the files it ends up with are checked as a whole.
+// UpdateProfile changes a profile; the files it ends up with are checked as a whole. Its kind stays.
 func (s *Service) UpdateProfile(ctx context.Context, id model.BuildProfileID, in ProfileInput) (model.BuildProfile, error) {
-	files, err := s.st.BuildProfileFiles(ctx, id)
+	cur, err := s.st.BuildProfile(ctx, id)
 	if err != nil {
 		return model.BuildProfile{}, err
 	}
-	for _, name := range in.Remove {
-		delete(files, name)
-	}
-	maps.Copy(files, in.Files)
-	if err := in.check(files); err != nil {
+	stored, err := s.st.BuildProfileFiles(ctx, id)
+	if err != nil {
 		return model.BuildProfile{}, err
 	}
-	p := model.BuildProfile{ID: id, Name: strings.TrimSpace(in.Name), Family: in.Family, Env: in.Env, TasmotaTag: in.TasmotaTag}
-	if err := s.st.UpdateBuildProfile(ctx, p, in.Files, in.Remove); err != nil {
+	p, put, err := s.prepare(ctx, cur.Kind, in, stored)
+	if err != nil {
+		return model.BuildProfile{}, err
+	}
+	p.ID = id
+	if err := s.st.UpdateBuildProfile(ctx, p, put, in.Remove); err != nil {
 		return model.BuildProfile{}, err
 	}
 	return s.st.BuildProfile(ctx, id)
+}
+
+// prepare checks a new profile or a change of one against the rules of its kind, starting from the stored files
+// (none for a new one), and returns the row to write and the files to put.
+func (s *Service) prepare(ctx context.Context, kind model.BuildProfileKind, in ProfileInput, stored map[string][]byte) (model.BuildProfile, map[string][]byte, error) {
+	p := model.BuildProfile{Name: strings.TrimSpace(in.Name), Kind: kind, Family: in.Family, Env: in.Env, TasmotaTag: in.TasmotaTag}
+	files := maps.Clone(stored)
+	for _, name := range in.Remove {
+		if kind != model.BuildKindFiles && !isTextFile(name) {
+			return p, nil, fmt.Errorf("%w: %s cannot be removed", ErrInvalid, name)
+		}
+		delete(files, name)
+	}
+	maps.Copy(files, in.Files)
+	switch kind {
+	case model.BuildKindFiles:
+		return p, in.Files, in.check(files)
+	case model.BuildKindShared:
+		p.Family, p.Env, p.TasmotaTag = "", "", ""
+		if err := checkName(p.Name); err != nil {
+			return p, nil, err
+		}
+		if err := checkTexts(in.Files); err != nil {
+			return p, nil, err
+		}
+		f, err := readFields(stored[FileFields])
+		if err != nil {
+			return p, nil, store.ErrUnreadable
+		}
+		next := in.Fields
+		if next.MQTTPassword == "" && !slices.Contains(in.Clear, FieldMQTTPassword) {
+			next.MQTTPassword = f.MQTTPassword
+		}
+		if next.WiFiPassword == "" && !slices.Contains(in.Clear, FieldWiFiPassword) {
+			next.WiFiPassword = f.WiFiPassword
+		}
+		if err := next.check(); err != nil {
+			return p, nil, err
+		}
+		b, err := json.Marshal(next)
+		if err != nil {
+			return p, nil, err
+		}
+		put := maps.Clone(in.Files)
+		if put == nil {
+			put = map[string][]byte{}
+		}
+		put[FileFields] = b
+		return p, put, nil
+	case model.BuildKindGenerated:
+		p.SharedID = in.SharedID
+		if err := checkTexts(in.Files); err != nil {
+			return p, nil, err
+		}
+		f, shared, err := s.sharedPart(ctx, in.SharedID)
+		if err != nil {
+			return p, nil, err
+		}
+		// The generated files are checked like uploaded ones, so a profile that is stored can be sent.
+		return p, in.Files, in.check(generate(f, shared, files))
+	}
+	return p, nil, fmt.Errorf("%w: unknown profile kind %q", ErrInvalid, kind)
+}
+
+// sharedPart reads the fields and the text files of the shared part id. Anything other than a shared part is
+// refused: the database only knows that shared_id names some profile.
+func (s *Service) sharedPart(ctx context.Context, id model.BuildProfileID) (SharedFields, map[string][]byte, error) {
+	sp, err := s.st.BuildProfile(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || err == nil && sp.Kind != model.BuildKindShared {
+		return SharedFields{}, nil, fmt.Errorf("%w: choose the shared part", ErrInvalid)
+	}
+	if err != nil {
+		return SharedFields{}, nil, err
+	}
+	files, err := s.st.BuildProfileFiles(ctx, id)
+	if err != nil {
+		return SharedFields{}, nil, err
+	}
+	f, err := readFields(files[FileFields])
+	if err != nil {
+		return SharedFields{}, nil, store.ErrUnreadable
+	}
+	return f, files, nil
+}
+
+// SharedPart returns what a page may show of a shared part's fields: never a password.
+func (s *Service) SharedPart(ctx context.Context, id model.BuildProfileID) (SharedView, error) {
+	f, _, err := s.sharedPart(ctx, id)
+	return f.view(), err
+}
+
+// SharedPartUsers lists the names of the profiles that build on the shared part id.
+func (s *Service) SharedPartUsers(ctx context.Context, id model.BuildProfileID) ([]string, error) {
+	return s.st.SharedPartUsers(ctx, id)
+}
+
+// inputs returns the files a build of p sends and the passwords in them the log must hide as typed. One function
+// for the build (send) and for CurrentInputs, so the outdated check compares exactly what a build would send.
+func (s *Service) inputs(ctx context.Context, p model.BuildProfile) (map[string][]byte, []string, error) {
+	switch p.Kind {
+	case model.BuildKindShared:
+		return nil, nil, ErrSharedPart
+	case model.BuildKindGenerated:
+		f, shared, err := s.sharedPart(ctx, p.SharedID)
+		if err != nil {
+			return nil, nil, err
+		}
+		own, err := s.st.BuildProfileFiles(ctx, p.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return generate(f, shared, own), f.passwords(), nil
+	case model.BuildKindFiles: // the files as uploaded, below
+	}
+	files, err := s.st.BuildProfileFiles(ctx, p.ID)
+	return files, nil, err
+}
+
+// CurrentInputs is the inputs SHA-256 a build of the profile would have now. A build whose InputsSHA256 differs
+// was made from inputs that have changed since (the profile or its shared part): it is outdated (#1049).
+func (s *Service) CurrentInputs(ctx context.Context, id model.BuildProfileID) (string, error) {
+	p, err := s.st.BuildProfile(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	files, _, err := s.inputs(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	return inputsSHA256(p.TasmotaTag, p.Env, files), nil
 }
 
 // DeleteProfile removes a profile and its files; its builds stay as history. A profile whose build runs or is
@@ -362,7 +512,7 @@ func (s *Service) send(ctx context.Context, cl *client, actor string, id model.B
 	if err != nil {
 		return model.FirmwareBuild{}, nil, err
 	}
-	files, err := s.st.BuildProfileFiles(ctx, id)
+	files, passwords, err := s.inputs(ctx, p)
 	if err != nil {
 		return model.FirmwareBuild{}, nil, err
 	}
@@ -371,7 +521,7 @@ func (s *Service) send(ctx context.Context, cl *client, actor string, id model.B
 	if b.ID, err = s.st.CreateFirmwareBuild(ctx, b); err != nil {
 		return model.FirmwareBuild{}, nil, err
 	}
-	red := newRedactor(files, cl.token)
+	red := newRedactor(files, append(passwords, cl.token)...)
 	pctx, cancel := context.WithCancel(ctx)
 	unhook := context.AfterFunc(s.life, cancel)
 	b.RemoteID, err = cl.create(pctx, request(p.TasmotaTag, p.Env, files))

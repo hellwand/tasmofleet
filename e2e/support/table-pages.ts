@@ -224,6 +224,18 @@ async function builderProfile(page: Page): Promise<void> {
   await expect(link).toBeVisible();
 }
 
+/** builderShared makes sure the builder stack has a shared part (#1049), so the Shared parts table has a row. */
+async function builderShared(page: Page): Promise<void> {
+  const link = page.locator("#shared-parts tbody tr a").first();
+  if (await link.isVisible()) return;
+  const form = page.locator("#add-shared form");
+  await form.locator('input[name="name"]').fill("table shared part");
+  await form.locator('input[name="mqtt_host"]').fill("broker.lan");
+  await form.locator('input[name="sta_ssid1"]').fill("home");
+  await form.getByRole("button", { name: "Add shared part" }).click();
+  await expect(link).toBeVisible();
+}
+
 /** builderProfileWithBuild opens the first profile's page and builds it once when it has no build yet, so its builds table has a row. */
 async function builderProfileWithBuild(page: Page): Promise<void> {
   await builderProfile(page);
@@ -354,14 +366,17 @@ export function tablePages(ctx: TableContext): TablePage[] {
       name: "firmware builder: profiles",
       stack: "builder",
       path: () => "/firmware/builder",
-      sites: [site("builder.templ", "bldProfilesCard")],
-      prepare: builderProfile,
+      sites: [site("builder.templ", "bldProfilesCard"), site("builder.templ", "bldSharedCard")],
+      prepare: async (page) => {
+        await builderProfile(page);
+        await builderShared(page);
+      },
     },
     {
       name: "firmware builder: a profile",
       stack: "builder",
       path: () => "/firmware/builder",
-      sites: [site("builder.templ", "builderProfileContent")],
+      sites: [site("builder.templ", "bldProfileCards")],
       prepare: builderProfileWithBuild,
     },
   ];

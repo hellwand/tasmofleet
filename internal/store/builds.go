@@ -5,24 +5,36 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"maps"
 	"slices"
 
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"github.com/hellwand/tasmofleet/internal/model"
 )
+
+// ErrProfileInUse is the refusal to delete a shared part that a generated profile still builds on (#1049). The
+// database refuses it (shared_id ON DELETE RESTRICT), so no count can race the delete.
+var ErrProfileInUse = errors.New("store: the shared part is in use")
 
 // BuildStore keeps the profiles and builds of the optional firmware builder (migration 0055, #895, #896). File
 // contents are sealed with the store's secretbox and leave the store only through BuildProfileFiles, which the
 // builder service calls to send a build (StartBuild) and to check a changed profile (UpdateProfile), never to return
 // them; every other read carries names, sizes and SHA-256 only.
 type BuildStore interface {
-	// CreateBuildProfile stores p (name, kind, family, env, tag, author) with files. A name in use is ErrConflict.
+	// CreateBuildProfile stores p (name, kind, family, env, tag, shared part, author) with files. A name in use is
+	// ErrConflict; a shared part that does not exist is ErrNotFound.
 	CreateBuildProfile(ctx context.Context, p model.BuildProfile, files map[string][]byte) (model.BuildProfileID, error)
-	// UpdateBuildProfile writes name, family, env and tag of p, stores put (replacing files of the same name) and
-	// deletes the files named in remove, in one transaction.
+	// UpdateBuildProfile writes name, family, env, tag and shared part of p (never its kind), stores put (replacing
+	// files of the same name) and deletes the files named in remove, in one transaction.
 	UpdateBuildProfile(ctx context.Context, p model.BuildProfile, put map[string][]byte, remove []string) error
-	// DeleteBuildProfile removes the profile and its files; its builds stay with profile_id NULL.
+	// DeleteBuildProfile removes the profile and its files; its builds stay with profile_id NULL. A shared part that
+	// a profile still builds on is kept: ErrProfileInUse.
 	DeleteBuildProfile(ctx context.Context, id model.BuildProfileID) error
+	// SharedPartUsers lists the names of the profiles that build on the shared part id, by name.
+	SharedPartUsers(ctx context.Context, id model.BuildProfileID) ([]string, error)
 	BuildProfile(ctx context.Context, id model.BuildProfileID) (model.BuildProfile, error)
 	// ListBuildProfiles lists every profile by name.
 	ListBuildProfiles(ctx context.Context) ([]model.BuildProfile, error)
@@ -70,8 +82,8 @@ func (s *SQLite) CreateBuildProfile(ctx context.Context, p model.BuildProfile, f
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	now := toMS(s.now())
-	res, err := tx.ExecContext(ctx, `INSERT INTO build_profiles (name, kind, chip_family, env, tasmota_tag, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, string(p.Kind), string(p.Family), p.Env, p.TasmotaTag, p.CreatedBy, now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO build_profiles (name, kind, chip_family, env, tasmota_tag, shared_id, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, string(p.Kind), string(p.Family), p.Env, p.TasmotaTag, nullID(p.SharedID), p.CreatedBy, now, now)
 	if err != nil {
 		return 0, mapErr(err)
 	}
@@ -92,8 +104,8 @@ func (s *SQLite) UpdateBuildProfile(ctx context.Context, p model.BuildProfile, p
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if err := affected(tx.ExecContext(ctx, `UPDATE build_profiles SET name = ?, chip_family = ?, env = ?, tasmota_tag = ?, updated_at = ? WHERE id = ?`,
-		p.Name, string(p.Family), p.Env, p.TasmotaTag, toMS(s.now()), p.ID)); err != nil {
+	if err := affected(tx.ExecContext(ctx, `UPDATE build_profiles SET name = ?, chip_family = ?, env = ?, tasmota_tag = ?, shared_id = ?, updated_at = ? WHERE id = ?`,
+		p.Name, string(p.Family), p.Env, p.TasmotaTag, nullID(p.SharedID), toMS(s.now()), p.ID)); err != nil {
 		return err
 	}
 	for _, name := range remove {
@@ -107,17 +119,43 @@ func (s *SQLite) UpdateBuildProfile(ctx context.Context, p model.BuildProfile, p
 	return tx.Commit()
 }
 
+// DeleteBuildProfile turns the one constraint a delete can hit, shared_id ON DELETE RESTRICT, into ErrProfileInUse
+// before mapErr sees it. SQLite reports a RESTRICT refusal as SQLITE_CONSTRAINT_TRIGGER (its foreign-key actions run
+// as internal triggers), not as SQLITE_CONSTRAINT_FOREIGNKEY, so mapErr would pass it on as an unknown error, and
+// the FOREIGNKEY code it maps to ErrNotFound would read as "already deleted". Both codes are taken here.
 func (s *SQLite) DeleteBuildProfile(ctx context.Context, id model.BuildProfileID) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM build_profiles WHERE id = ?`, id))
+	res, err := s.db.ExecContext(ctx, `DELETE FROM build_profiles WHERE id = ?`, id)
+	if se := (*sqlite.Error)(nil); errors.As(err, &se) &&
+		(se.Code() == sqlite3.SQLITE_CONSTRAINT_TRIGGER || se.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY) {
+		return ErrProfileInUse
+	}
+	return affected(res, err)
 }
 
-const buildProfileCols = `id, name, kind, chip_family, env, tasmota_tag, created_by, created_at, updated_at`
+func (s *SQLite) SharedPartUsers(ctx context.Context, id model.BuildProfileID) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM build_profiles WHERE shared_id = ? ORDER BY name`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+const buildProfileCols = `id, name, kind, chip_family, env, tasmota_tag, COALESCE(shared_id, 0), created_by, created_at, updated_at`
 
 func scanBuildProfile(sc interface{ Scan(...any) error }) (model.BuildProfile, error) {
 	var p model.BuildProfile
 	var kind, fam string
 	var created, updated int64
-	if err := sc.Scan(&p.ID, &p.Name, &kind, &fam, &p.Env, &p.TasmotaTag, &p.CreatedBy, &created, &updated); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &kind, &fam, &p.Env, &p.TasmotaTag, &p.SharedID, &p.CreatedBy, &created, &updated); err != nil {
 		return p, err
 	}
 	p.Kind, p.Family, p.CreatedAt, p.UpdatedAt = model.BuildProfileKind(kind), model.ChipFamily(fam), fromMS(created), fromMS(updated)

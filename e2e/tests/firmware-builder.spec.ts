@@ -101,6 +101,72 @@ test("add a profile, build it, find the image on the update page", { tag: "@core
   await expect(page.locator("table.audittable").getByText("Add build profile").first()).toBeVisible();
 });
 
+// #1049: an admin keeps the values many devices share in a shared part (broker, Wi-Fi, common defines) and builds a
+// generated profile on it. The passwords are write-only: no page shows them. An image built before the shared part
+// changed is marked outdated, and a shared part that a profile uses cannot be deleted, with a sentence saying why.
+test("a generated profile on a shared part: build, edit the part, outdated, delete refused", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setExtraHTTPHeaders(admin);
+  await page.goto(app.url + "/firmware/builder");
+  const mqttPass = "MQTT-PASSWORD-e2e-MARKER";
+  const wifiPass = "WIFI-PASSWORD-e2e-shared-MARKER";
+
+  const shared = page.locator("#add-shared form");
+  await shared.locator('input[name="name"]').fill("e2e home");
+  await shared.locator('input[name="mqtt_host"]').fill("broker.lan");
+  await shared.locator('input[name="mqtt_port"]').fill("1883");
+  await shared.locator('input[name="mqtt_user"]').fill("fleet");
+  await shared.locator('input[name="mqtt_password"]').fill(mqttPass);
+  await shared.locator('input[name="sta_ssid1"]').fill("Home");
+  await shared.locator('input[name="sta_pass1"]').fill(wifiPass);
+  await shared.locator('textarea[name="user_config_override.h"]').fill("#define USE_RULES_COMPRESSION\n");
+  await shared.getByRole("button", { name: "Add shared part" }).click();
+  const part = page.locator("#shared-parts tbody tr", { hasText: "e2e home" });
+  await expect(part).toContainText("broker.lan");
+
+  const gen = page.locator("#add-generated form");
+  await gen.locator('input[name="name"]').fill("e2e generated");
+  await gen.locator('select[name="shared"]').selectOption({ label: "e2e home" });
+  await gen.locator('select[name="family"]').selectOption("esp32");
+  await gen.locator('input[name="env"]').fill("tasmota32");
+  await gen.locator('input[name="tasmota"]').fill("v15.0.1");
+  await gen.locator('textarea[name="user_config_override.h"]').fill("#define USE_EXPRESSION\n");
+  await gen.getByRole("button", { name: "Add generated profile" }).click();
+  const row = page.locator("#profiles tbody tr", { hasText: "e2e generated" });
+  await expect(row).toContainText("Generated from the shared part e2e home.");
+  await expect(page.locator("body")).not.toContainText(mqttPass);
+
+  await row.getByRole("link", { name: "e2e generated" }).click();
+  await page.getByRole("button", { name: "Build", exact: true }).click();
+  const build = page.locator("#build");
+  await expect(build).toContainText("Built", { timeout: 90_000 });
+  await expect(build).not.toContainText(mqttPass);
+  await expect(build).not.toContainText(wifiPass);
+  await build.getByRole("link", { name: "Back to the profile" }).click();
+  await expect(page.locator("#bld-build")).not.toContainText("Outdated");
+
+  // Edit the shared part: the build of the profile on it is outdated now.
+  await page.goto(app.url + "/firmware/builder");
+  await part.getByRole("link", { name: "e2e home" }).click();
+  await expect(page.locator('input[name="mqtt_password"]')).toHaveValue("");
+  await expect(page.locator('input[name="mqtt_password"]')).toHaveAttribute("placeholder", "Stored. Type a new one to replace it.");
+  const change = page.locator("#change-shared form");
+  await change.locator('input[name="mqtt_host"]').fill("broker2.lan");
+  await change.getByRole("button", { name: "Save changes" }).click();
+  await expect(page).toHaveURL(/ok=profile-saved/);
+  for (const secret of [mqttPass, wifiPass]) await expect(page.locator("body")).not.toContainText(secret);
+  await page.goto(app.url + "/firmware/builder");
+  await expect(row).toContainText("Outdated: the profile or its shared part changed since this build.");
+
+  // The shared part is used, so its delete is refused with the reason and the profile that uses it.
+  await part.getByRole("link", { name: "e2e home" }).click();
+  await page.getByRole("link", { name: "Delete shared part" }).click();
+  await page.getByRole("button", { name: "Delete shared part" }).click();
+  await expect(page.getByRole("alert")).toContainText("The shared part e2e home is not deleted because the profile e2e generated uses it.");
+  await page.goto(app.url + "/firmware/builder");
+  await expect(part).toBeVisible();
+});
+
 // #821: the builder's tables get the table guards too (support/table-pages.ts, stack "builder"); this stack is the
 // one with devenv's fake builder.
 for (const { page: tp, width } of tablePageCases({ lamp: () => "" }, "builder")) {

@@ -576,6 +576,21 @@ log and the image until then) and fails the rows a crash left active at start. A
 fails in `AddCustom` ("already stored"); devenv's fake builder writes the build id into its images for that reason.
 Redact the build log only in whole lines: a poll can end in the middle of a `#define STA_PASS1 "..."` line.
 
+### A RESTRICT refusal is not a foreign-key code, and mapErr says "not found" (#1049)
+
+SQLite reports a delete refused by `ON DELETE RESTRICT` with the extended code `SQLITE_CONSTRAINT_TRIGGER` (1811), not
+`SQLITE_CONSTRAINT_FOREIGNKEY`: its foreign-key actions run as internal triggers. `mapErr` turns
+`SQLITE_CONSTRAINT_FOREIGNKEY` into `ErrNotFound` (right for an insert whose referenced row is gone) and passes the
+trigger code on unmapped, and the builder page reads `ErrNotFound` on a delete as "already deleted". A shared part that
+a profile uses would have been reported deleted (or failed with a 500). `DeleteBuildProfile` maps both codes to
+`ErrProfileInUse` before `mapErr` runs. When you add a RESTRICT reference, map its delete the same way and test it.
+
+### Compiled-in defaults do not reach a running device (#1049)
+
+Generated `#define` lines for `STA_SSID1` or `MQTT_HOST` change the firmware's defaults, not a device's stored
+settings: Tasmota uses them only after a settings reset or a changed `CFG_HOLDER`. Never change `CFG_HOLDER` for the
+admin (the device would reset its settings on the next update); say it in the help text instead.
+
 ## Repository administration
 
 ### Moving the repository to an organization (#690)

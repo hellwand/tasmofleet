@@ -40,16 +40,30 @@ templ builderContent(p bldPage) {
 		@ui.CardStacks(2) {
 			@ui.CardStack(2) {
 				@bldProfilesCard(p)
+				@ui.CardOf(ui.CardData{Title: "Shared parts", Sub: "The values many profiles share: the broker, the Wi-Fi and common defines.", Rank: 2, ID: "shared-parts", LabelledBy: "bld-shared-h"}) {
+					@bldSharedCard(p)
+				}
 			}
 			@ui.CardStack(1) {
 				@ui.CardOf(ui.CardData{Title: "Add a profile", Sub: "A profile is your build files for one chip family and one Tasmota release.", Rank: 2, ID: "add-profile", LabelledBy: "bld-add-h"}) {
 					@bldFormBody(p.Add)
 				}
+				@ui.CardOf(ui.CardData{Title: "Add generated profile", Sub: "TasmoFleet writes the build files from a shared part and this profile's own lines.", Rank: 2, ID: "add-generated", LabelledBy: "bld-addgen-h"}) {
+					if len(p.Shared) == 0 {
+						<p>Add a shared part first. A generated profile builds on one.</p>
+					} else {
+						@bldGenFormBody(p.AddGenerated)
+					}
+				}
 			}
 			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "Add a shared part", Sub: "Fill in only what your devices share. A shared part is not built on its own.", Rank: 2, ID: "add-shared", LabelledBy: "bld-addshared-h"}) {
+					@bldSharedFormBody(p.AddShared)
+				}
 				@ui.CardOf(ui.CardData{Title: "How it works", Rank: 3, ID: "bld-how", LabelledBy: "bld-how-h"}) {
 					<p>TasmoFleet sends the profile to your builder container, which builds the firmware of the Tasmota release you name and returns the image. TasmoFleet checks that the image matches the chip family and keeps it with your custom firmware, ready for an update.</p>
 					<p>Build files can hold Wi-Fi and MQTT passwords. TasmoFleet stores them encrypted, sends them only to the builder you set, and never shows or returns them: this page lists each file by name, size and checksum.</p>
+					<p>A generated profile gets its build files from a shared part and its own lines, so a change of the shared part reaches every profile on it with the next build. Wi-Fi and MQTT values reach a device that already runs only after a reset of its settings, not with an update.</p>
 				}
 			}
 		}
@@ -73,6 +87,9 @@ templ bldProfilesCard(p bldPage) {
 						<td data-label="Tasmota"><span class="mono">{ r.P.TasmotaTag }</span></td>
 						<td data-label="Files">
 							<div class="bld-files">
+								if r.SharedName != "" {
+									<div class="bld-file">{ msgBldOnShared(r.SharedName) }</div>
+								}
 								for _, f := range r.P.Files {
 									<div class="bld-file" title={ f.SHA256 }><span class="mono">{ f.Name }</span> <span class="bld-file-s">{ bldFileLine(f) }</span></div>
 								}
@@ -80,7 +97,12 @@ templ bldProfilesCard(p bldPage) {
 						</td>
 						<td data-label="Last build">
 							if r.HasLast {
-								<a href={ templ.SafeURL(p.Base + BuilderPath + "/builds/" + bldID(int64(r.Last.ID))) }>@bldStateBadge(r.Last.State)</a>
+								<div class="bld-last">
+									<a href={ templ.SafeURL(p.Base + BuilderPath + "/builds/" + bldID(int64(r.Last.ID))) }>@bldStateBadge(r.Last.State)</a>
+									if r.Outdated {
+										<div class="bld-outdated">{ msgBldOutdated }</div>
+									}
+								</div>
 							} else {
 								<span class="pol-none">Not built yet</span>
 							}
@@ -152,7 +174,7 @@ templ bldResult(tone ui.Tone, text string) {
 
 templ builderProfileContent(d bldProfile) {
 	<div class="page-builder">
-		@ui.PageHeader(d.P.Name, msgBldProfileSub(d.P))
+		@ui.PageHeader(d.P.Name, d.Sub())
 		if d.Error != "" {
 			@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.Error, Alert: true})
 		}
@@ -160,10 +182,22 @@ templ builderProfileContent(d bldProfile) {
 			@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Text: bldRunningText(*d.Active),
 				Action: &ui.Btn{Label: "Open the build", Href: d.Base + BuilderPath + "/builds/" + bldID(int64(d.Active.ID))}})
 		}
+		if d.P.Kind == model.BuildKindShared {
+			@bldSharedPartCards(d)
+		} else {
+			@bldProfileCards(d)
+		}
+	</div>
+}
+
+templ bldProfileCards(d bldProfile) {
 		@ui.CardStacks(2) {
 			@ui.CardStack(1) {
 				@ui.CardOf(ui.CardData{Title: "Build", Rank: 1, ID: "bld-build", LabelledBy: "bld-build-h"}) {
 					<p>{ bldBuildText(d.P) }</p>
+					if d.Outdated {
+						<p class="bld-outdated">{ msgBldOutdated }</p>
+					}
 					<form method="post" action={ templ.SafeURL(d.Base + BuilderPath + "/profiles/" + bldID(int64(d.P.ID)) + "/build") }>
 						<input type="hidden" name="csrf" value={ d.CSRF }/>
 						<div class="btn-row">
@@ -193,12 +227,44 @@ templ builderProfileContent(d bldProfile) {
 				}
 			}
 			@ui.CardStack(1) {
-				@ui.CardOf(ui.CardData{Title: "Change the profile", Sub: "Files you choose replace the stored ones. The others stay.", Rank: 2, ID: "change-profile", LabelledBy: "bld-change-h"}) {
-					@bldFormBody(d.Change)
+				if d.P.Kind == model.BuildKindGenerated {
+					@ui.CardOf(ui.CardData{Title: "Change the profile", Sub: "Lines you paste replace the stored ones. The others stay.", Rank: 2, ID: "change-profile", LabelledBy: "bld-change-h"}) {
+						@bldGenFormBody(d.ChangeGen)
+					}
+				} else {
+					@ui.CardOf(ui.CardData{Title: "Change the profile", Sub: "Files you choose replace the stored ones. The others stay.", Rank: 2, ID: "change-profile", LabelledBy: "bld-change-h"}) {
+						@bldFormBody(d.Change)
+					}
 				}
 			}
 		}
-	</div>
+}
+
+// bldSharedPartCards are the cards of a shared part's page: the profiles that use it, and its form.
+templ bldSharedPartCards(d bldProfile) {
+		@ui.CardStacks(2) {
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "Used by", Rank: 1, ID: "bld-users", LabelledBy: "bld-users-h"}) {
+					if len(d.Users) == 0 {
+						<p>No profile uses this shared part yet.</p>
+					} else {
+						<ul class="bld-users">
+							for _, u := range d.Users {
+								<li><a href={ templ.SafeURL(d.Base + BuilderPath + "/profiles/" + bldID(int64(u.ID))) }>{ u.Name }</a></li>
+							}
+						</ul>
+					}
+					<div class="btn-row">
+						@ui.Button(ui.Btn{Label: "Delete shared part", Kind: "danger-link", Href: d.Base + BuilderPath + "/profiles/" + bldID(int64(d.P.ID)) + "/delete"})
+					</div>
+				}
+			}
+			@ui.CardStack(1) {
+				@ui.CardOf(ui.CardData{Title: "Change the shared part", Sub: "Profiles on it get the change with their next build.", Rank: 2, ID: "change-shared", LabelledBy: "bld-chshared-h"}) {
+					@bldSharedFormBody(d.ChangeShared)
+				}
+			}
+		}
 }
 
 templ builderBuildContent(d bldBuild) {
@@ -247,4 +313,140 @@ templ builderBuildLive(d bldBuild) {
 	} else {
 		<pre class="log bld-log" tabindex="0" aria-label="Build log">{ d.B.Log }</pre>
 	}
+}
+
+// bldSharedCard lists the shared parts: the broker and Wi-Fi they set (never a password) and how many profiles use
+// each.
+templ bldSharedCard(p bldPage) {
+	if len(p.Shared) == 0 {
+		@ui.Empty("No shared parts yet.", "Add a shared part with the values your devices share, then generated profiles on it.")
+	} else {
+		@ui.Table(ui.TableData{
+			Class: "dense", Caption: "Shared parts",
+			Cols: []ui.TableCol{{Label: "Shared part"}, {Label: "MQTT host"}, {Label: "Wi-Fi name"}, {Label: "Profiles"}},
+		}) {
+			for _, r := range p.Shared {
+				<tr>
+					<td class="p1" data-label="Shared part"><a href={ templ.SafeURL(p.Base + BuilderPath + "/profiles/" + bldID(int64(r.P.ID))) }>{ r.P.Name }</a></td>
+					<td data-label="MQTT host"><span class="mono">{ r.V.MQTTHost }</span></td>
+					<td data-label="Wi-Fi name">{ r.V.WiFiSSID }</td>
+					<td data-label="Profiles" class="num">{ strconv.Itoa(r.Users) }</td>
+				</tr>
+			}
+		}
+	}
+}
+
+// bldSecretHint is the placeholder of a write-only password field.
+func bldSecretHint(stored bool) string {
+	if stored {
+		return "Stored. Type a new one to replace it."
+	}
+	return "Not set"
+}
+
+func bldPort(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// bldSharedFormBody is the form of a shared part. The passwords are write-only: the inputs stay empty, the
+// placeholder says whether one is stored, an empty input keeps it, and a box removes it (CLAUDE.md safety rule 4).
+templ bldSharedFormBody(f bldSharedForm) {
+	<form class="fw-upload" hx-encoding="multipart/form-data" hx-swap="innerHTML" hx-target={ "#bld-sresult-" + bldID(int64(f.ID)) } hx-post={ f.Base + bldSharedFormPath(f.ID) }>
+		if f.ID != 0 {
+			<input type="hidden" name="profile" value={ bldID(int64(f.ID)) }/>
+		} else {
+			<input type="hidden" name="kind" value="shared"/>
+		}
+		<label class="ufield"><span class="ufield-label">Name</span><input name="name" value={ f.Name } maxlength="40" required placeholder="Home network"/></label>
+		<label class="ufield"><span class="ufield-label">MQTT host</span><input name="mqtt_host" value={ f.V.MQTTHost } maxlength="255" class="mono" autocapitalize="off" spellcheck="false" placeholder="broker.lan"/></label>
+		<label class="ufield"><span class="ufield-label">MQTT port</span><input name="mqtt_port" value={ bldPort(f.V.MQTTPort) } inputmode="numeric" pattern="[0-9]{1,5}" class="mono" placeholder="1883"/></label>
+		<label class="ufield"><span class="ufield-label">MQTT user</span><input name="mqtt_user" value={ f.V.MQTTUser } maxlength="255" autocomplete="off" autocapitalize="off" spellcheck="false"/></label>
+		<label class="ufield"><span class="ufield-label">MQTT password</span><input type="password" name="mqtt_password" maxlength="255" autocomplete="new-password" placeholder={ bldSecretHint(f.V.MQTTPasswordSet) }/></label>
+		if f.V.MQTTPasswordSet {
+			<label class="ucheck"><input type="checkbox" name="clear" value="mqtt_password"/><span>Remove the stored MQTT password</span></label>
+		}
+		<label class="ufield"><span class="ufield-label">Wi-Fi name</span><input name="sta_ssid1" value={ f.V.WiFiSSID } maxlength="255" autocomplete="off" spellcheck="false"/></label>
+		<label class="ufield"><span class="ufield-label">Wi-Fi password</span><input type="password" name="sta_pass1" maxlength="255" autocomplete="new-password" placeholder={ bldSecretHint(f.V.WiFiPasswordSet) }/></label>
+		if f.V.WiFiPasswordSet {
+			<label class="ucheck"><input type="checkbox" name="clear" value="sta_pass1"/><span>Remove the stored Wi-Fi password</span></label>
+		}
+		<p class="ufield-help">Empty fields keep Tasmota's defaults. A device that already runs gets new Wi-Fi and MQTT values only after a reset of its settings.</p>
+		for _, t := range f.Texts {
+			@bldTextField(t)
+		}
+		<div id={ "bld-sresult-" + bldID(int64(f.ID)) } aria-live="polite"></div>
+		<div class="udlg-foot">
+			@ui.Button(ui.Btn{Label: f.SubmitLabel, Kind: "primary", Type: "submit"})
+		</div>
+	</form>
+}
+
+// bldGenFormBody is the form of a generated profile: its shared part, chip family, env, release and its own lines.
+templ bldGenFormBody(f bldGenForm) {
+	<form class="fw-upload" hx-encoding="multipart/form-data" hx-swap="innerHTML" hx-target={ "#bld-gresult-" + bldID(int64(f.ID)) } hx-post={ f.Base + bldSharedFormPath(f.ID) }>
+		if f.ID != 0 {
+			<input type="hidden" name="profile" value={ bldID(int64(f.ID)) }/>
+		} else {
+			<input type="hidden" name="kind" value="generated"/>
+		}
+		<label class="ufield"><span class="ufield-label">Name</span><input name="name" value={ f.Name } maxlength="40" required placeholder="Kitchen plug"/></label>
+		<label class="ufield">
+			<span class="ufield-label">Shared part</span>
+			<select name="shared" required>
+				for _, o := range f.Shared {
+					<option value={ o.Value } selected?={ o.Checked }>{ o.Label }</option>
+				}
+			</select>
+		</label>
+		<label class="ufield">
+			<span class="ufield-label">Chip family</span>
+			<select name="family" required>
+				if f.Family == "" {
+					<option value="" selected disabled>Choose</option>
+				}
+				for _, o := range f.Families {
+					<option value={ o.Value } selected?={ o.Checked }>{ o.Label }</option>
+				}
+			</select>
+			<span class="ufield-help">The image must match it, or TasmoFleet refuses it.</span>
+		</label>
+		<label class="ufield"><span class="ufield-label">Environment</span><input name="env" value={ f.Env } required class="mono" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}" placeholder="tasmota32" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label>
+		<label class="ufield"><span class="ufield-label">Tasmota release</span><input name="tasmota" value={ f.Tag } required class="mono" pattern="v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?" placeholder="v15.0.1" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The release tag to build, for example v15.0.1.</span></label>
+		for _, t := range f.Texts {
+			@bldTextField(t)
+		}
+		<div id={ "bld-gresult-" + bldID(int64(f.ID)) } aria-live="polite"></div>
+		<div class="udlg-foot">
+			@ui.Button(ui.Btn{Label: f.SubmitLabel, Kind: "primary", Type: "submit"})
+		</div>
+	</form>
+}
+
+// bldTextField is one box of lines. Stored lines are never put back into it: the help names what is stored, and a
+// box removes it.
+templ bldTextField(t bldTextInput) {
+	<label class="ufield">
+		<span class="ufield-label mono">{ t.Label }</span>
+		<textarea name={ t.Name } rows="4" class="mono" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+		<span class="ufield-help">
+			{ t.Help }
+			if t.Stored != nil {
+				{ " " }{ msgBldStoredLines(*t.Stored) }
+			}
+		</span>
+	</label>
+	if t.Stored != nil {
+		<label class="ucheck"><input type="checkbox" name="clear" value={ t.Name }/><span>{ msgBldRemoveLines(t.Name) }</span></label>
+	}
+}
+
+func bldSharedFormPath(id model.BuildProfileID) string {
+	if id == 0 {
+		return BuilderCreatePath
+	}
+	return BuilderFilesPath
 }
