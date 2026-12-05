@@ -93,6 +93,9 @@ const (
 	msgBuilderBadPort      = "The MQTT port must be a number from 1 to 65535."
 	msgBuilderPickShared   = "Choose the shared part."
 	msgBldOutdated         = "Outdated: the profile or its shared part changed since this build."
+	msgBldOutdatedLastGood = "Outdated: the profile or its shared part changed since the last successful build."
+	msgBldSharedUnreadable = "The stored fields cannot be opened."
+	msgBldSharedNoFields   = "The stored fields of this shared part cannot be opened, for example because the secret key changed. Add a new shared part, move the profiles on this one to it, then delete this one."
 )
 
 // The sentences with values inside, each written once as a whole (docs/dev/ground-rules.md, "Text shown to people").
@@ -183,7 +186,7 @@ func (h *handler) registerBuilder(route routeFunc, adm func(http.Handler) http.H
 // ---- the list and the add form ----
 
 // bldRow is a profile of the list with its newest build. For a generated profile, SharedName names its shared part
-// and Outdated says that the newest build was made from inputs that have changed since (#1049).
+// and Outdated says that its newest successful build was made from inputs that have changed since (#1049).
 type bldRow struct {
 	P          model.BuildProfile
 	Last       model.FirmwareBuild
@@ -193,10 +196,13 @@ type bldRow struct {
 }
 
 // bldSharedRow is a shared part of the list: its fields (never a password) and how many profiles build on it.
+// Unreadable says its fields cannot be opened (another secret key, a damaged fields.json): the row is still listed,
+// so the admin can open and delete it.
 type bldSharedRow struct {
-	P     model.BuildProfile
-	V     builder.SharedView
-	Users int
+	P          model.BuildProfile
+	V          builder.SharedView
+	Users      int
+	Unreadable bool
 }
 
 // bldSharedForm is the form of a shared part: empty to add one, the stored fields to change one. A password is never
@@ -340,9 +346,9 @@ func (h *handler) builderRows(ctx context.Context) (bldLists, error) {
 		if p.Kind == model.BuildKindShared {
 			v, err := h.d.Builder.SharedPart(ctx, p.ID)
 			if err != nil {
-				return out, err
+				h.log.WarnContext(ctx, "firmware builder: the fields of a shared part cannot be read", "profile", p.ID, "err", err)
 			}
-			out.Shared = append(out.Shared, bldSharedRow{P: p, V: v, Users: users[p.ID]})
+			out.Shared = append(out.Shared, bldSharedRow{P: p, V: v, Users: users[p.ID], Unreadable: err != nil})
 			continue
 		}
 		row := bldRow{P: p, SharedName: names[p.SharedID]}
@@ -352,7 +358,10 @@ func (h *handler) builderRows(ctx context.Context) (bldLists, error) {
 		}
 		if len(bs) > 0 {
 			row.Last, row.HasLast = bs[0], true
-			row.Outdated = h.bldOutdated(ctx, p, bs[0])
+			if i := slices.IndexFunc(bs, bldSucceeded); i >= 0 {
+				now, ok := h.bldInputs(ctx, p)
+				row.Outdated = bldOutdated(now, ok, bs[i])
+			}
 			if bs[0].State.Active() && out.Active == nil {
 				a := bs[0]
 				out.Active = &a
@@ -363,20 +372,29 @@ func (h *handler) builderRows(ctx context.Context) (bldLists, error) {
 	return out, nil
 }
 
-// bldOutdated reports whether build b of the generated profile p was made from inputs that changed since: its
-// profile or its shared part (#1049). Nothing is stored; it is worked out on every page. Uploaded profiles are
-// not marked. A profile whose inputs cannot be read now shows no mark and logs why, without a value.
-func (h *handler) bldOutdated(ctx context.Context, p model.BuildProfile, b model.FirmwareBuild) bool {
+// bldInputs is the inputs hash a build of the generated profile p would have now; ok is false for any other kind.
+// Nothing is stored; it is worked out on every page. A profile whose inputs cannot be read now is not marked and
+// logs why, without a value.
+func (h *handler) bldInputs(ctx context.Context, p model.BuildProfile) (now string, ok bool) {
 	if p.Kind != model.BuildKindGenerated {
-		return false
+		return "", false
 	}
 	now, err := h.d.Builder.CurrentInputs(ctx, p.ID)
 	if err != nil {
 		h.log.WarnContext(ctx, "firmware builder: the inputs of a generated profile cannot be read", "profile", p.ID, "err", err)
-		return false
+		return "", false
 	}
-	return now != b.InputsSHA256
+	return now, true
 }
+
+// bldOutdated reports whether build b was made from inputs that changed since: its profile or its shared part
+// (#1049). Only a successful build is marked: its image is in custom firmware with the old values; a failed or
+// cancelled build left no image.
+func bldOutdated(now string, ok bool, b model.FirmwareBuild) bool {
+	return ok && bldSucceeded(b) && now != b.InputsSHA256
+}
+
+func bldSucceeded(b model.FirmwareBuild) bool { return b.State == model.BuildSucceeded }
 
 func (h *handler) builderPageData(r *http.Request) (bldPage, error) {
 	l, err := h.builderRows(r.Context())
@@ -796,7 +814,7 @@ type bldProfile struct {
 	ChangeGen    bldGenForm
 	ChangeShared bldSharedForm
 	SharedName   string
-	Outdated     bool                 // the newest build of a generated profile is outdated (#1049)
+	Outdated     bool                 // the newest successful build of a generated profile is outdated (#1049)
 	Users        []model.BuildProfile // the profiles that build on this shared part
 	Error        string
 }
@@ -813,10 +831,12 @@ func (d bldProfile) Sub() string {
 	return msgBldProfileSub(d.P)
 }
 
-// bldBuildRow is one build of the history with its words.
+// bldBuildRow is one build of the history with its words. Outdated: a successful build made from inputs that
+// changed since (#1049).
 type bldBuildRow struct {
-	B  model.FirmwareBuild
-	By string
+	B        model.FirmwareBuild
+	By       string
+	Outdated bool
 }
 
 func pathID(r *http.Request) (int64, bool) {
@@ -860,10 +880,11 @@ func (h *handler) builderProfileData(w http.ResponseWriter, r *http.Request) (bl
 	d := bldProfile{Base: base, CSRF: csrf, P: p, Active: l.Active}
 	switch p.Kind {
 	case model.BuildKindShared:
+		// Fields that cannot be opened do not take the page down: Used by and Delete stay, so the admin can move
+		// the profiles and delete the part. builderRows has logged why.
 		v, err := h.d.Builder.SharedPart(r.Context(), p.ID)
 		if err != nil {
-			h.fail(w, r, err)
-			return bldProfile{}, false
+			d.Error = msgBldSharedNoFields
 		}
 		for _, row := range l.Rows {
 			if row.P.SharedID == p.ID {
@@ -877,17 +898,18 @@ func (h *handler) builderProfileData(w http.ResponseWriter, r *http.Request) (bl
 				d.SharedName = row.P.Name
 			}
 		}
-		if len(bs) > 0 {
-			d.Outdated = h.bldOutdated(r.Context(), p, bs[0])
-		}
 		d.ChangeGen = bldGenForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
 			Families: bldFamilies(string(p.Family)), Shared: bldSharedOptions(l.Shared, p.SharedID), Texts: bldTextInputs(p.Files, false), SubmitLabel: "Save changes"}
 	case model.BuildKindFiles:
 		d.Change = bldForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
 			Families: bldFamilies(string(p.Family)), Files: bldFileInputs(p.Files), SubmitLabel: "Save changes"}
 	}
+	now, ok := h.bldInputs(r.Context(), p)
 	for _, b := range bs {
-		d.Builds = append(d.Builds, bldBuildRow{B: b, By: h.pr.Text(b.StartedBy)})
+		d.Builds = append(d.Builds, bldBuildRow{B: b, By: h.pr.Text(b.StartedBy), Outdated: bldOutdated(now, ok, b)})
+	}
+	if i := slices.IndexFunc(bs, bldSucceeded); i >= 0 {
+		d.Outdated = d.Builds[i].Outdated
 	}
 	return d, true
 }

@@ -256,7 +256,10 @@ of an uploaded copy per device:
   it. The boxes of lines are never shown again either: their help names what is stored, lines you paste replace it,
   and a box removes it. Keep your own copy.
 - After you change a profile or its shared part, the list and the profile's page say **Outdated: the profile or its
-  shared part changed since this build.** until it is built again.
+  shared part changed since the last successful build.** until it is built again with success. In the history every
+  successful build from before the change stays marked: its image in custom firmware holds the old values.
+- If the stored fields of a shared part cannot be opened (for example after `secret.key` was replaced), the list says
+  so. Add a new shared part, move the profiles to it, then delete the old one.
 - A shared part that a profile uses is not deleted; the page names the profiles to move or delete first.
 - Wi-Fi and MQTT values compiled into the firmware reach a device that already runs only after a reset of its
   settings, not with the update.

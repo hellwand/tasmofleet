@@ -156,7 +156,7 @@ test("a generated profile on a shared part: build, edit the part, outdated, dele
   await expect(page).toHaveURL(/ok=profile-saved/);
   for (const secret of [mqttPass, wifiPass]) await expect(page.locator("body")).not.toContainText(secret);
   await page.goto(app.url + "/firmware/builder");
-  await expect(row).toContainText("Outdated: the profile or its shared part changed since this build.");
+  await expect(row).toContainText("Outdated: the profile or its shared part changed since the last successful build.");
 
   // The shared part is used, so its delete is refused with the reason and the profile that uses it.
   await part.getByRole("link", { name: "e2e home" }).click();

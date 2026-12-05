@@ -1092,9 +1092,13 @@ The generated file holds no profile name, so a rename changes no input. Each box
 255 bytes, so a generated file always fits the builder's 256 KiB; a box with the include guard
 `_USER_CONFIG_OVERRIDE_H_` is refused (the compiler would skip every line after it), and a generated profile is
 checked with `Validate` on its generated files when it is saved. The kind never changes. One function
-(`Service.inputs`) gives the files for the build and for `CurrentInputs`; a page shows "Outdated: the profile or its
-shared part changed since this build." when the newest build's `inputs_sha256` differs from `CurrentInputs`. Nothing
-is stored for it. Uploaded profiles are not marked. The passwords are write-only: the form says only whether one is
+(`Service.inputs`) gives the files for the build and for `CurrentInputs`; each successful build whose `inputs_sha256`
+differs from `CurrentInputs` is marked "Outdated: the profile or its shared part changed since this build." in the
+history, and the list and the Build card mark the profile when its newest successful build is (a failed or cancelled
+build left no image, so it is never marked). Nothing is stored for it. Uploaded profiles are not marked. A shared part
+whose `fields.json` cannot be opened (`store.ErrUnreadable` after `secret.key` was replaced, or a damaged file) does
+not take the pages down: it is listed with "The stored fields cannot be opened.", its page says how to recover, and
+it can still be deleted once no profile uses it. The passwords are write-only: the form says only whether one is
 stored, an empty input keeps it, a box removes it; they go only into the build request and are handed to the
 redactor as literals as typed (the generated file holds them escaped). The boxes are never filled back in either:
 their help names the stored size and SHA-256, new lines replace them, a box removes them. A shared part that a profile

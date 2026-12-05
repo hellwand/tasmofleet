@@ -100,7 +100,7 @@ templ bldProfilesCard(p bldPage) {
 								<div class="bld-last">
 									<a href={ templ.SafeURL(p.Base + BuilderPath + "/builds/" + bldID(int64(r.Last.ID))) }>@bldStateBadge(r.Last.State)</a>
 									if r.Outdated {
-										<div class="bld-outdated">{ msgBldOutdated }</div>
+										<div class="bld-outdated">{ msgBldOutdatedLastGood }</div>
 									}
 								</div>
 							} else {
@@ -196,7 +196,7 @@ templ bldProfileCards(d bldProfile) {
 				@ui.CardOf(ui.CardData{Title: "Build", Rank: 1, ID: "bld-build", LabelledBy: "bld-build-h"}) {
 					<p>{ bldBuildText(d.P) }</p>
 					if d.Outdated {
-						<p class="bld-outdated">{ msgBldOutdated }</p>
+						<p class="bld-outdated">{ msgBldOutdatedLastGood }</p>
 					}
 					<form method="post" action={ templ.SafeURL(d.Base + BuilderPath + "/profiles/" + bldID(int64(d.P.ID)) + "/build") }>
 						<input type="hidden" name="csrf" value={ d.CSRF }/>
@@ -218,7 +218,12 @@ templ bldProfileCards(d bldProfile) {
 							for _, b := range d.Builds {
 								<tr>
 									<td class="p1" data-label="Build"><a href={ templ.SafeURL(d.Base + BuilderPath + "/builds/" + bldID(int64(b.B.ID))) }>{ "#" + bldID(int64(b.B.ID)) }</a></td>
-									<td data-label="Result">@bldStateBadge(b.B.State)</td>
+									<td data-label="Result">
+										@bldStateBadge(b.B.State)
+										if b.Outdated {
+											<div class="bld-outdated">{ msgBldOutdated }</div>
+										}
+									</td>
 									<td data-label="Started"><time { ui.StampAttrs(b.B.StartedAt, ui.StampDateTime)... }>{ ui.StampText(b.B.StartedAt, ui.StampDateTime) }</time></td>
 								</tr>
 							}
@@ -328,7 +333,11 @@ templ bldSharedCard(p bldPage) {
 			for _, r := range p.Shared {
 				<tr>
 					<td class="p1" data-label="Shared part"><a href={ templ.SafeURL(p.Base + BuilderPath + "/profiles/" + bldID(int64(r.P.ID))) }>{ r.P.Name }</a></td>
-					<td data-label="MQTT host"><span class="mono">{ r.V.MQTTHost }</span></td>
+					if r.Unreadable {
+						<td data-label="MQTT host"><span class="bld-outdated">{ msgBldSharedUnreadable }</span></td>
+					} else {
+						<td data-label="MQTT host"><span class="mono">{ r.V.MQTTHost }</span></td>
+					}
 					<td data-label="Wi-Fi name">{ r.V.WiFiSSID }</td>
 					<td data-label="Profiles" class="num">{ strconv.Itoa(r.Users) }</td>
 				</tr>

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"html"
 	"io"
 	"log/slog"
@@ -852,8 +853,8 @@ func TestBuilderNeverRendersThePasswords(t *testing.T) {
 }
 
 // Why (#1049): a shared part that a profile builds on is kept, and the admin must learn why and which profiles to
-// move first. Before, the database refusal was read as "already deleted": the page said deleted and the audit
-// recorded a delete that never happened.
+// move first. Before, SQLite's RESTRICT refusal (SQLITE_CONSTRAINT_TRIGGER, 1811) passed mapErr unmapped and the
+// delete answered 500: the admin learned neither why nor what to do.
 func TestBuilderSharedPartDeleteSaysWhyAndNamesUsers(t *testing.T) {
 	b := builderEnv(t, true)
 	sp, _ := b.addShared(t, "home", "plug")
@@ -874,12 +875,21 @@ func TestBuilderSharedPartDeleteSaysWhyAndNamesUsers(t *testing.T) {
 }
 
 // Why (#1049): an image built before the shared part changed still holds the old broker or Wi-Fi values; the
-// profile list and the profile's page must say so after the shared part is edited, and not before.
+// profile list and the profile's page must say so after the shared part is edited, and not before. The mark
+// follows the image, so it sits on the successful build: a build after the edit that fails leaves no new image,
+// and the old one, still in custom firmware, stays marked.
 func TestBuilderShowsOutdatedAfterSharedEdit(t *testing.T) {
 	b := builderEnv(t, true)
+	ctx := context.Background()
 	sp, gen := b.addShared(t, "home", "plug")
-	// The builder here is a dead address: the build fails at once, but its inputs are recorded like any build's.
-	if _, err := b.svc.StartBuild(context.Background(), "admin", gen.ID); err != nil {
+	// A successful build with the inputs of now, as the service records them.
+	now, err := b.svc.CurrentInputs(ctx, gen.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := b.st.CreateFirmwareBuild(ctx, model.FirmwareBuild{ProfileID: gen.ID, ProfileName: gen.Name, InputsSHA256: now, TasmotaTag: "v15.0.1",
+		Env: "tasmota32", State: model.BuildSucceeded, StartedBy: "admin", StartedAt: time.Now().Add(-time.Hour)})
+	if err != nil {
 		t.Fatal(err)
 	}
 	gid := strconv.Itoa(int(gen.ID))
@@ -892,9 +902,74 @@ func TestBuilderShowsOutdatedAfterSharedEdit(t *testing.T) {
 	if r, body := b.bldPost(t, "admin", BuilderFilesPath, f, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("edit shared part: %d %s", r.StatusCode, body)
 	}
-	for _, path := range []string{BuilderPath, BuilderPath + "/profiles/" + gid} {
-		if _, page := b.do(t, "GET", path, "admin", nil); !strings.Contains(page, msgBldOutdated) {
-			t.Errorf("%s does not say the build is outdated after the shared part changed", path)
+	// The builder here is a dead address: this build, with the new inputs, fails at once and leaves no image.
+	failed, err := b.svc.StartBuild(ctx, "admin", gen.ID)
+	if err != nil || failed.State != model.BuildFailed {
+		t.Fatalf("build after the edit: %+v %v; want a failed build", failed, err)
+	}
+	if _, page := b.do(t, "GET", BuilderPath, "admin", nil); !strings.Contains(page, msgBldOutdatedLastGood) {
+		t.Errorf("the list does not say the last successful build is outdated after the shared part changed")
+	}
+	_, page := b.do(t, "GET", BuilderPath+"/profiles/"+gid, "admin", nil)
+	if !strings.Contains(page, msgBldOutdatedLastGood) {
+		t.Errorf("the profile's Build card does not say the last successful build is outdated")
+	}
+	// The history marks the successful build #good, and not the failed one made from the new inputs.
+	rows := strings.Split(page, "<tr")
+	for _, row := range rows {
+		switch {
+		case strings.Contains(row, ">#"+bldID(int64(good))+"<"):
+			if !strings.Contains(row, msgBldOutdated) {
+				t.Errorf("the history row of the outdated successful build is not marked:\n%s", row)
+			}
+		case strings.Contains(row, ">#"+bldID(int64(failed.ID))+"<"):
+			if strings.Contains(row, "Outdated:") {
+				t.Errorf("the history row of the failed build is marked outdated:\n%s", row)
+			}
 		}
+	}
+}
+
+// Why (#1049): fields.json of a shared part is sealed with secret.key. After the key was replaced, or with a
+// database from another installation, it cannot be opened (store.ErrUnreadable). Before, that one shared part took
+// the whole builder down: the list, every profile's page (uploaded ones too) and the delete answered 500, and the
+// admin had no way in the UI to move the profiles off it or delete it. Now the pages stay up, say why, and the
+// unused part can be deleted.
+func TestBuilderSurvivesASharedPartItCannotOpen(t *testing.T) {
+	b := builderEnv(t, true)
+	ctx := context.Background()
+	sp, gen := b.addShared(t, "home", "plug")
+	spare, _ := b.addShared(t, "spare", "")
+	up := b.addProfile(t, "uploaded")
+	for _, p := range []model.BuildProfile{sp, spare} {
+		if err := b.st.UpdateBuildProfile(ctx, model.BuildProfile{ID: p.ID, Name: p.Name}, map[string][]byte{"fields.json": []byte("{not json")}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(p model.BuildProfile) string { return strconv.Itoa(int(p.ID)) }
+	for path, want := range map[string]string{
+		BuilderPath:                                        msgBldSharedUnreadable,
+		BuilderPath + "/profiles/" + id(sp):                msgBldSharedNoFields,
+		BuilderPath + "/profiles/" + id(gen):               "plug",
+		BuilderPath + "/profiles/" + id(up):                "uploaded",
+		BuilderPath + "/profiles/" + id(spare) + "/delete": "Delete shared part",
+	} {
+		r, page := b.do(t, "GET", path, "admin", nil)
+		if r.StatusCode != http.StatusOK || !strings.Contains(html.UnescapeString(page), want) {
+			t.Errorf("GET %s: %d, want 200 with %q", path, r.StatusCode, want)
+		}
+	}
+	// The used part's page still names its user, and its delete is refused with the reason, not a 500.
+	if _, page := b.do(t, "GET", BuilderPath+"/profiles/"+id(sp), "admin", nil); !strings.Contains(page, "plug") {
+		t.Errorf("the unreadable shared part's page does not name the profile that uses it")
+	}
+	if r, _ := b.do(t, "POST", BuilderPath+"/profiles/"+id(sp)+"/delete", "admin", url.Values{"confirm": {"yes"}}); r.StatusCode != http.StatusConflict {
+		t.Errorf("delete of the used unreadable shared part: %d, want 409", r.StatusCode)
+	}
+	if r, _ := b.do(t, "POST", BuilderPath+"/profiles/"+id(spare)+"/delete", "admin", url.Values{"confirm": {"yes"}}); r.StatusCode != http.StatusSeeOther {
+		t.Errorf("delete of the unused unreadable shared part: %d, want a redirect", r.StatusCode)
+	}
+	if _, err := b.svc.Profile(ctx, spare.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the unused unreadable shared part is still there: %v", err)
 	}
 }

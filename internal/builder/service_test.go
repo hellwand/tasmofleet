@@ -508,3 +508,90 @@ func TestGeneratedProfileNeedsASharedPart(t *testing.T) {
 		t.Errorf("SharedPartUsers = %v", users)
 	}
 }
+
+// idStore fails BuildProfile or BuildProfileFiles for one profile only, so a step after a first read that worked
+// fails (a generated profile reads itself, then its shared part).
+type idStore struct {
+	store.BuildStore
+	id      model.BuildProfileID
+	profile bool // BuildProfile(id) fails
+	files   bool // BuildProfileFiles(id) fails
+}
+
+func (f idStore) BuildProfile(ctx context.Context, id model.BuildProfileID) (model.BuildProfile, error) {
+	if f.profile && id == f.id {
+		return model.BuildProfile{}, errStore
+	}
+	return f.BuildStore.BuildProfile(ctx, id)
+}
+
+func (f idStore) BuildProfileFiles(ctx context.Context, id model.BuildProfileID) (map[string][]byte, error) {
+	if f.files && id == f.id {
+		return nil, errStore
+	}
+	return f.BuildStore.BuildProfileFiles(ctx, id)
+}
+
+// Why (#1049): every way a shared part or a generated profile can be wrong or unreadable must refuse the save or the
+// build with an error, never generate files from fields that are not there: fields.json is never removed by a form
+// (it holds the passwords), a shared part needs a name and only the two boxes, a box never holds the include guard, a
+// kind TasmoFleet does not know is refused, and a store that fails or a fields.json that cannot be read stops the
+// outdated check and the build.
+func TestSharedPartsRefuseWhatTheyCannotUse(t *testing.T) {
+	h := newHarness(t, false)
+	sp := h.shared("home")
+	gen := h.generated("plug", sp.ID)
+	for name, in := range map[string]ProfileInput{
+		"remove fields.json": {Name: "home", Remove: []string{FileFields}},
+		"no name":            {Name: " "},
+		"a CA file":          {Name: "home", Files: map[string][]byte{"local_ca_data.h": []byte("x")}},
+	} {
+		if _, err := h.svc.UpdateProfile(ctx, sp.ID, in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("shared part, %s: %v; want ErrInvalid", name, err)
+		}
+	}
+	guard := ProfileInput{Name: "plug", Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "v15.0.1", SharedID: sp.ID,
+		Files: map[string][]byte{"user_config_override.h": []byte("#define _USER_CONFIG_OVERRIDE_H_\n")}}
+	if _, err := h.svc.UpdateProfile(ctx, gen.ID, guard); !errors.Is(err, ErrInvalid) {
+		t.Errorf("generated profile with the include guard: %v; want ErrInvalid", err)
+	}
+	if _, err := h.svc.CreateProfile(ctx, "adam", ProfileInput{Kind: "template", Name: "x"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("unknown kind: %v; want ErrInvalid", err)
+	}
+	if _, err := h.svc.CurrentInputs(ctx, 999); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("CurrentInputs(unknown) = %v", err)
+	}
+	if _, err := h.svc.CurrentInputs(ctx, sp.ID); !errors.Is(err, ErrSharedPart) {
+		t.Errorf("CurrentInputs(shared part) = %v; want ErrSharedPart", err)
+	}
+
+	// A failing store, on the shared part's row, its files, or the generated profile's own files.
+	for name, st := range map[string]idStore{
+		"shared row":   {BuildStore: h.st, id: sp.ID, profile: true},
+		"shared files": {BuildStore: h.st, id: sp.ID, files: true},
+		"own files":    {BuildStore: h.st, id: gen.ID, files: true},
+	} {
+		h.svc.st = st
+		if _, err := h.svc.CurrentInputs(ctx, gen.ID); !errors.Is(err, errStore) {
+			t.Errorf("%s: CurrentInputs = %v; want the store error", name, err)
+		}
+	}
+	h.svc.st = h.st
+
+	// A fields.json that cannot be read (here: not JSON) is unreadable everywhere it is needed.
+	if err := h.st.UpdateBuildProfile(ctx, model.BuildProfile{ID: sp.ID, Name: "home"}, map[string][]byte{FileFields: []byte("{not json")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SharedPart(ctx, sp.ID); !errors.Is(err, store.ErrUnreadable) {
+		t.Errorf("SharedPart = %v; want ErrUnreadable", err)
+	}
+	if _, err := h.svc.UpdateProfile(ctx, sp.ID, ProfileInput{Name: "home"}); !errors.Is(err, store.ErrUnreadable) {
+		t.Errorf("UpdateProfile of the shared part = %v; want ErrUnreadable", err)
+	}
+	if _, err := h.svc.CurrentInputs(ctx, gen.ID); !errors.Is(err, store.ErrUnreadable) {
+		t.Errorf("CurrentInputs = %v; want ErrUnreadable", err)
+	}
+	if _, err := h.svc.StartBuild(ctx, "adam", gen.ID); !errors.Is(err, store.ErrUnreadable) {
+		t.Errorf("StartBuild = %v; want ErrUnreadable", err)
+	}
+}

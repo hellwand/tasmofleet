@@ -142,8 +142,8 @@ func TestFirmwareBuildsKeepTheNewestTenPerProfile(t *testing.T) {
 }
 
 // Why (#1049): a generated profile builds on its shared part, so deleting a shared part in use must be refused
-// with its own error. Before, the database refusal came back as ErrNotFound, which the page reads as "already
-// deleted": it said the part was gone and audited a delete that never happened. Once nothing uses the part, the
+// with its own error. Before, SQLite's RESTRICT refusal (SQLITE_CONSTRAINT_TRIGGER, 1811) passed mapErr unmapped
+// and the delete answered 500: the admin learned neither why nor what to do. Once nothing uses the part, the
 // delete goes through.
 func TestDeletingAUsedSharedPartIsRefused(t *testing.T) {
 	s, _, _ := newStore(t)

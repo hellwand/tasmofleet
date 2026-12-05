@@ -321,10 +321,7 @@ func (s *Service) prepare(ctx context.Context, kind model.BuildProfileKind, in P
 		if err := next.check(); err != nil {
 			return p, nil, err
 		}
-		b, err := json.Marshal(next)
-		if err != nil {
-			return p, nil, err
-		}
+		b, _ := json.Marshal(next) // a struct of strings and an int always marshals
 		put := maps.Clone(in.Files)
 		if put == nil {
 			put = map[string][]byte{}
