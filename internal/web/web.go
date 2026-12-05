@@ -165,6 +165,12 @@ type Deps struct {
 	Artifacts ArtifactLister
 	Hub       *events.Hub
 	Clock     clock.Clock
+
+	// FirmwareChecked is optional: it runs after a successful "Check for new releases now" (#1585), where the background
+	// refresh runs the builder's follow-releases check. It must return at once (the app starts the check in its own
+	// goroutine): the answer to the click never waits for the builder.
+	FirmwareChecked func()
+
 	// Transport is optional: the facts the device page and the device list read to show how a
 	// device is reached and which actions are available (#261). Nil hides the card and leaves
 	// every action to the general reason.

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -321,6 +322,31 @@ func TestFirmwareCheckNow(t *testing.T) {
 	r, body = e.do(t, "POST", "/firmware/refresh", "admin", nil)
 	if r.StatusCode != 502 || !strings.Contains(body, "Could not check for new releases.") || strings.Contains(body, "answered 503") || !strings.Contains(body, "Tasmota 16.2.0") {
 		t.Errorf("failed check = %d:\n%s", r.StatusCode, body)
+	}
+}
+
+// Why (#1585): an admin who presses "Check for new releases now" to get the rebuild of a profile that follows
+// releases expects it to start; only the background refresh ran that check, so the click did nothing for up to the
+// refresh interval. The check belongs after a successful refresh only (a failed one learned nothing), and the answer
+// to the click must not wait for it: the check asks the builder over the network.
+func TestFirmwareCheckNowRunsTheFollowCheckAfterASuccessfulRefresh(t *testing.T) {
+	fw := &checkFW{fakeMgrFW: &fakeMgrFW{releases: baseRelease()}, st: firmware.IndexStatus{Loaded: true, LastSuccess: time.Now(), LastAttempt: time.Now()}, refreshed: baseRelease()}
+	var calls atomic.Int32
+	e := setupWith(t, func(d *Deps) {
+		d.Firmware, d.Artifacts = fw, fw
+		d.Inventory = newInv(mixedFleet()...)
+		d.Jobs = &fakeJobs{}
+		d.FirmwareChecked = func() { calls.Add(1) }
+	})
+	if r, _ := e.do(t, "POST", "/firmware/refresh", "operator", nil); r.StatusCode != 403 || calls.Load() != 0 {
+		t.Fatalf("operator check = %d, follow checks %d; a refused click must not start anything", r.StatusCode, calls.Load())
+	}
+	if r, _ := e.do(t, "POST", "/firmware/refresh", "admin", nil); r.StatusCode != 200 || calls.Load() != 1 {
+		t.Fatalf("check = %d, follow checks %d; want one after the successful refresh", r.StatusCode, calls.Load())
+	}
+	fw.err = errors.New("source github: answered 503")
+	if r, _ := e.do(t, "POST", "/firmware/refresh", "admin", nil); r.StatusCode != 502 || calls.Load() != 1 {
+		t.Fatalf("failed check = %d, follow checks %d; a failed refresh must not run the check", r.StatusCode, calls.Load())
 	}
 }
 

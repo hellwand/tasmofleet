@@ -759,6 +759,7 @@ func (a *runtime) webDeps(guard web.Guard, rows []web.KV) web.Deps {
 		deps.RefreshFailure = a.brokerHost.outcomes.Failure // why the last background refresh failed (#818)
 	}
 	deps.MQTTBroker = a.svc.Broker
+	deps.FirmwareChecked = a.followAfterManualCheck
 	// What the device page says of the firmware a device runs now (#1328): the same overlay backups, the policy and the
 	// network read follow, not the stored variant (an identity read from limited firmware is never stored, #558).
 	deps.FirmwareVariant = func(d model.Device) string { return a.fw.effective(d).Identity.Variant }

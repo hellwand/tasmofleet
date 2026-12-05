@@ -334,8 +334,10 @@ removes it with the build.
 **Rebuild for each new Tasmota release** (the profile's follow switch, off by default). Only a release profile can
 follow releases, uploaded or generated; TasmoFleet refuses the switch on a development profile and on a shared part.
 
-- After every successful refresh of the release index (`FIRMWARE_REFRESH_INTERVAL`) and after every build end,
-  TasmoFleet takes the newest release R of its index. A following profile whose tag is a release below R and that has
+- Three things start the check: every successful background refresh of the release index
+  (`FIRMWARE_REFRESH_INTERVAL`), every successful **Check for new releases now** on the Firmware page (the check runs
+  in the background; the page answers at once), and every build end. Saving a profile, switching follow on or the
+  builder on starts nothing. The check takes the newest release R of the cached index. A following profile whose tag is a release below R and that has
   no build at R yet, in any state, gets one build at R, started by `system` (audit: `firmware.builder.build.rebuild`).
   It starts only while the builder is on, no build runs in TasmoFleet and the builder's health says it is not busy;
   otherwise nothing is started or used up, and the next check tries again. Several due profiles are built one after
@@ -351,7 +353,8 @@ follow releases, uploaded or generated; TasmoFleet refuses the switch on a devel
 - The move follows the stored builds: while follow is on, a profile with a successful build at R is moved to R at the
   next check, also after you set its tag back below R by hand. Switch follow off to keep an older tag. A change you
   save while a check runs wins over its move.
-- Switching follow on, or the builder on, starts nothing at once: the next index refresh or build end does.
+- Switching follow on, or the builder on, starts nothing at once: the next check (an index refresh, a click on **Check for
+  new releases now**, or a build end) does.
 - The image of a development build is labelled "Built (development): <profile> (<version>)" on the update page and is
   never preselected, not even from the build page's own link unless you click it.
 - A rebuilt image is offered like every built image: in the custom group of the update page for every device of its

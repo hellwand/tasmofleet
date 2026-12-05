@@ -4,8 +4,10 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -113,5 +115,86 @@ func TestIndexRefreshPrunesAndFollowsReleases(t *testing.T) {
 	}
 	if p, err := st.BuildProfile(context.Background(), pid); err != nil || p.TasmotaTag != "v16.0.0" {
 		t.Errorf("profile = %+v, %v; the refresh must move a following profile to the release its build succeeded at", p, err)
+	}
+}
+
+// buildingCache is a releasedCache that can also keep a built image, which is what the builder needs to start a build.
+type buildingCache struct{ releasedCache }
+
+func (*buildingCache) AddCustom(context.Context, firmware.CustomInput) (firmware.CustomImage, error) {
+	return firmware.CustomImage{}, nil
+}
+
+// Why (#1585): the admin presses "Check for new releases now" to get the rebuild of a profile that follows Tasmota
+// releases; only the background refresh ran that check, so the click did nothing for up to FIRMWARE_REFRESH_INTERVAL.
+// The click's hook must start exactly one system build at the newest release (the builder here refuses it at once, so
+// the build is stored as failed, which is still the one attempt of the release), must return before the builder was
+// asked (the request must not wait for the network), and a second click or a background refresh at the same release
+// must not start another one.
+func TestManualCheckStartsTheFollowRebuildOnce(t *testing.T) {
+	var starts atomic.Int32
+	gate := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/health":
+			<-gate // the health check is the network call the click must not wait for
+			_, _ = w.Write([]byte(`{"version":"1","platformio":"6","busy":false}`))
+		case "POST /v1/builds":
+			starts.Add(1)
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"a build is running"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // runs before srv.Close: a failing test must not leave the handler waiting
+	st := newTestStore(t)
+	files := map[string][]byte{"user_config_override.h": []byte("#define USE_KEYBOARD\n"), "platformio_tasmota_cenv.ini": []byte("[env:tasmota-own]\nbuild_flags = ${env.build_flags}\n")}
+	pid, err := st.CreateBuildProfile(context.Background(), model.BuildProfile{Name: "plugs", Kind: model.BuildKindFiles, Family: model.ChipESP8266,
+		Env: "tasmota", TasmotaTag: "v15.0.1", FollowReleases: true}, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &runtime{svc: &Services{Store: st, Sys: auditKeepSys(t, time.Hour), Audit: audit.New(st, quiet, nil)}, cache: &buildingCache{}, log: quiet, bgContext: context.Background()}
+	a.setupBuilder(context.Background())
+	t.Cleanup(a.builder.Close)
+	a.builder.Configure(srv.URL, "0123456789abcdef0123456789abcdef-token")
+
+	returned := make(chan struct{})
+	go func() { a.followAfterManualCheck(); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hook waited for the builder: the click's answer would wait for the network")
+	}
+	release()
+	a.followAfterManualCheck() // a second click while the first check may still run
+	a.bgWG.Wait()
+	builds, err := st.ListFirmwareBuilds(context.Background(), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(builds) != 1 || builds[0].TasmotaTag != "v16.0.0" || builds[0].StartedBy != "system" || starts.Load() != 1 {
+		t.Fatalf("builds = %+v, builder starts = %d; want one system build at v16.0.0", builds, starts.Load())
+	}
+}
+
+// Without the builder (never set up) the click only refreshes: the hook is a no-op and must not panic.
+func TestManualCheckWithoutABuilderDoesNothing(t *testing.T) {
+	a := &runtime{log: quiet, bgContext: context.Background()}
+	a.followAfterManualCheck()
+	a.bgWG.Wait()
+}
+
+// Why (#1585): the check is worth nothing if the web layer is never given it; the dependency web.Deps gets must be the
+// hook that runs the builder's check (here without a builder, so it is the no-op, but it must be set).
+func TestWebDepsCarryTheManualCheckHook(t *testing.T) {
+	a := &runtime{svc: &Services{}, log: quiet}
+	if a.webDeps(nil, nil).FirmwareChecked == nil {
+		t.Fatal("web.Deps.FirmwareChecked is not wired: \"Check for new releases now\" would not start a rebuild")
 	}
 }

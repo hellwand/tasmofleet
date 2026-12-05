@@ -48,6 +48,21 @@ func (a *runtime) afterIndexRefresh(ctx context.Context) {
 	}
 }
 
+// followAfterManualCheck is the follow-releases check of afterIndexRefresh for the admin's "Check for new releases
+// now" (#1585): a click that found a release must start the rebuild at once, not at the next background refresh. The
+// check asks the builder over the network, so it runs in its own task under the background context (the request that
+// started it ends first), and it returns at once. FollowReleases is serialised, so a background refresh and a click
+// at the same time start one build between them: the second check finds the first one's build.
+func (a *runtime) followAfterManualCheck() {
+	if a.builder == nil {
+		return
+	}
+	a.goBG("firmware-follow", func() error {
+		a.builder.FollowReleases(a.bgContext)
+		return nil
+	})
+}
+
 // superviseFirmwareIndex runs the refresher and keeps the
 // tasmofleet_firmware_index_age_seconds gauge current until ctx ends.
 func superviseFirmwareIndex(ctx context.Context, c firmware.Cache, age *metrics.Vec, o firmwareIndexOptions) {

@@ -583,6 +583,9 @@ func (h *handler) firmwareRefresh(w http.ResponseWriter, r *http.Request) {
 		p.CheckFailed, status = true, http.StatusBadGateway
 	} else {
 		p.Notice = checkNotice(before, p.Latest)
+		if h.d.FirmwareChecked != nil {
+			h.d.FirmwareChecked() // a profile that follows releases is rebuilt now, as after the background refresh (#1585)
+		}
 	}
 	h.showFirmware(w, r, status, p)
 }
