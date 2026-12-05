@@ -54,7 +54,7 @@ volumes:
 
 The container runs as UID 65532. A named volume (as above) works out of the box. For a bind
 mount (`-v /srv/tasmofleet:/data`) make the directory writable for that user first, otherwise
-Docker creates it as root and TasmoFleet refuses to start with `data dir /data is not writable`:
+Docker creates it as root and TasmoFleet refuses to start with `data dir /data is not writable` (or `cannot open lock file /data/tasmofleet.lock`):
 
 ```sh
 mkdir -p /srv/tasmofleet && chown -R 65532:65532 /srv/tasmofleet

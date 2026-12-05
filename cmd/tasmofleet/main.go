@@ -27,6 +27,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/app"
 	"github.com/hellwand/tasmofleet/internal/config"
+	"github.com/hellwand/tasmofleet/internal/datalock"
 )
 
 // version is set by the build (-ldflags "-X main.version=...").
@@ -60,7 +61,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		if err != nil {
 			return err
 		}
-		return app.Run(ctx, cfg)
+		return serve(ctx, cfg)
 	case "healthcheck":
 		return healthcheck(ctx)
 	case "user":
@@ -74,6 +75,28 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
+}
+
+// serve runs the server. It takes the data directory's lock first: a second
+// server on the same directory would take the live one's MQTT client id and
+// start background jobs (#1552). The CLI commands never take it.
+func serve(ctx context.Context, cfg config.Config) error {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return fmt.Errorf("data dir %s: %w", cfg.DataDir, err)
+	}
+	release, unsupported, err := datalock.Acquire(cfg.DataDir)
+	if err != nil {
+		if errors.Is(err, datalock.ErrHeld) {
+			return fmt.Errorf("%w; CLI commands such as `tasmofleet sessions revoke` work beside it", err)
+		}
+		return err
+	}
+	defer release()
+	if unsupported {
+		log, _ := app.NewLogger(cfg)
+		log.Warn("the data dir's file system does not support locking; a second server on it will not be refused", "dir", cfg.DataDir)
+	}
+	return app.Run(ctx, cfg)
 }
 
 // openServices loads the configuration and opens the data directory, like

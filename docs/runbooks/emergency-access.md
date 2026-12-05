@@ -56,6 +56,7 @@ docker exec -i tasmofleet tasmofleet sessions revoke --user <name>
 
 Use at least 12 characters. Add `--must-change` to force a change at the first
 sign-in. Every CLI action is audited with actor `cli`. The CLI is not rate limited.
+These commands run beside the live server. Do not start a second server (`docker exec tasmofleet tasmofleet` with no arguments is `serve`): it is refused with "another TasmoFleet server is already running" because the server holds `tasmofleet.lock` in the data directory.
 
 ## 3. Troubleshooting
 
