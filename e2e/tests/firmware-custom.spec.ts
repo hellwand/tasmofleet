@@ -52,11 +52,11 @@ function image(hdr: string, pad: number): Buffer {
 /** uploads lists the uploaded images among the cached files (an upload's label is its name there). */
 const uploads = (page: import("@playwright/test").Page) => page.locator(".fw-crow", { hasText: "e2e build" });
 
-async function upload(page: import("@playwright/test").Page, v: string, name: string, buffer: Buffer) {
+async function upload(page: import("@playwright/test").Page, v: string, name: string, buffer: Buffer, label = "e2e build") {
   await page.goto(app.url + "/firmware");
   await page.getByRole("link", { name: "choose a file" }).click();
   await expect(page.locator("dialog[open]")).toBeVisible();
-  await page.getByLabel("Label").fill("e2e build");
+  await page.getByLabel("Label").fill(label);
   await page.getByLabel("Version").fill(v);
   await page.locator('input[name="image"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
   await page.getByRole("button", { name: "Upload" }).click();
@@ -164,4 +164,51 @@ test("the menu of the last file row is not cut off by the card without the bulk 
   await uploads(page).getByRole("link", { name: "Delete", exact: true }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Delete image" }).click();
   await expect(uploads(page)).toHaveCount(0);
+});
+
+// Why (#897, C3): an image fits one chip family. Planning refuses it for a device of another chip, but the person should
+// not have to find that out at the review: the card of an image for another chip than a checked device cannot be
+// chosen, and the page says why. The filter of the device list hides devices only, never a firmware card.
+test("an image card for another chip than a checked device cannot be chosen", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await upload(page, version, "plug.bin", image("tasmota.bin.gz", 0), "e2e chip 8266");
+  await expect(page.locator(".fw-crow", { hasText: "e2e chip 8266" })).toHaveCount(1);
+  await upload(page, version, "s3.bin", image("tasmota32.bin", 0), "e2e chip 32");
+  await expect(page.locator(".fw-crow", { hasText: "e2e chip 32" })).toHaveCount(1);
+
+  // the row carries the chip only once the device has been read
+  await expect(async () => {
+    await pickForUpdate(page, app.url, []);
+    await expect(page.locator(".upd-pick-row", { hasText: "lamp-1m" })).toContainText("ESP8266", { timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  const card = (label: string) => page.locator(".upd-rel label.rcard", { hasText: label });
+  const hint = page.locator("[data-image-hint]");
+  await expect(card("e2e chip 32").locator("input")).toBeEnabled(); // nothing checked: every image can be chosen
+  await expect(hint).toBeHidden();
+
+  await card("e2e chip 32").click(); // chosen first, then a device of the other chip is checked
+  await page.getByLabel("Select lamp-1m", { exact: true }).check();
+  await expect(card("e2e chip 32").locator("input")).toBeDisabled();
+  await expect(card("e2e chip 32").locator("input")).not.toBeChecked();
+  await expect(card("e2e chip 8266").locator("input")).toBeEnabled();
+  await expect(card("e2e chip 8266").locator("input")).not.toBeChecked(); // nothing is checked in its place (C11)
+  await expect(hint).toBeVisible();
+  await expect(hint).toHaveText("Custom firmware that does not fit the chip of every selected device cannot be chosen. A device whose chip is unknown fits none.");
+
+  await page.locator("[data-select-filter]").fill("no-such-device");
+  await expect(card("e2e chip 8266")).toBeVisible();
+
+  await page.locator("[data-select-filter]").fill("");
+  await page.getByLabel("Select lamp-1m", { exact: true }).uncheck();
+  await expect(card("e2e chip 32").locator("input")).toBeEnabled();
+  await expect(hint).toBeHidden();
+
+  for (const label of ["e2e chip 8266", "e2e chip 32"]) {
+    await page.goto(app.url + "/firmware");
+    const row = page.locator(".fw-crow", { hasText: label });
+    await row.locator("summary").click();
+    await row.getByRole("link", { name: "Delete", exact: true }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Delete image" }).click();
+    await expect(row).toHaveCount(0);
+  }
 });

@@ -124,6 +124,9 @@ type Deps struct {
 	Prober      Prober
 	DeviceNames DeviceNames // optional: "Keep" on the device-name notice (#125)
 	BuildMemory BuildMemory // optional: the update preview preselects the chip build chosen last time (#186)
+	// BuildLinks is optional: the build profile each device runs (#897). The device page names it, and the update page
+	// lists the newest build of a selected device's profile first. Without it neither happens.
+	BuildLinks BuildLinks
 	// MQTTOnly, if set, says tasmofleet reaches the device over MQTT only (HTTP is not known to work). A console or
 	// bulk command that can cut such a device off then names that consequence on its confirmation.
 	MQTTOnly func(ctx context.Context, ids ...model.DeviceID) bool

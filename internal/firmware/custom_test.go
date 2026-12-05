@@ -493,3 +493,22 @@ func TestCustomDeleteAndRetention(t *testing.T) {
 		t.Error("upload directory left behind")
 	}
 }
+
+// Why (#897): the update page labels a built image with its profile and lists the newest build of a device's profile
+// first; that provenance comes from the store and must reach the list of images unchanged.
+func TestCustomImagesCarryTheBuildThatMadeThem(t *testing.T) {
+	c, st, _ := newCustomCache(t, newUpstream(t))
+	ctx := context.Background()
+	img, err := customOf(t, c).AddCustom(ctx, upload(rawImage(t, "tasmota.bin.gz", 3000), "x.bin", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.metas[0].BuildID, st.metas[0].ProfileID, st.metas[0].ProfileName = 7, 3, "plugs" // what the store's join returns
+	got, err := customOf(t, c).CustomImages(ctx)
+	if err != nil || len(got) != 1 || got[0].Artifact.ID != img.Artifact.ID {
+		t.Fatalf("CustomImages = %+v, %v", got, err)
+	}
+	if got[0].BuildID != 7 || got[0].ProfileID != 3 || got[0].ProfileName != "plugs" {
+		t.Fatalf("the image lost its build: %+v", got[0])
+	}
+}

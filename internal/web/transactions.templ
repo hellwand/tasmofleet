@@ -595,6 +595,10 @@ templ updateNewPage(f updateForm, csrf string) {
 					if len(f.RelOpts) > 0 {
 						@ui.RadioCards("Release", "release", f.RelOpts)
 					}
+					if len(f.Customs) > 0 {
+						// select.js switches off an image card for another chip than a checked device and says why here (#897, C3).
+						<p class="upd-hint" id="img-hint" role="status" data-image-hint hidden></p>
+					}
 					if len(f.OlderRels) > 0 {
 						<details class="upd-older">
 							<summary class="btn btn-link btn-sm">Older releases ({ strconv.Itoa(len(f.OlderRels)) })</summary>

@@ -640,7 +640,7 @@ func (h *handler) overviewOf(r *http.Request, v view, d model.Device, just *rela
 		c := stabCardOf(in.Now, res, boots, stabState{NoData: never, Stale: off})
 		p.Stab = &c
 	}
-	p.Ident = h.identityWithHint(v, d, p.Updating != nil, off, facts, pf.Conflicts)
+	p.Ident = h.identityOf(r.Context(), v, d, p.Updating != nil, off, facts, pf.Conflicts)
 	p.Ident.Why = p.Tabs.readsAPIOff()
 	p.Conn = connOf(in)
 	p.Addr = addressRows(d, facts, off)

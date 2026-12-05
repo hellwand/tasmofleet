@@ -28,6 +28,8 @@
     notOnlineAll: "none of them is online",
     unreachableOne: "1 of them is not reachable now and will be skipped",
     unreachableMany: "{n} of them are not reachable now and will be skipped",
+    imageChip:
+      "Custom firmware that does not fit the chip of every selected device cannot be chosen. A device whose chip is unknown fits none.",
   };
   function say(sentence, values) {
     return sentence.replace(/\{(\w+)\}/g, function (_, k) {
@@ -320,6 +322,42 @@
       }
       el.hidden = bad === 0;
       el.textContent = msg.pushHint(bad);
+    });
+    // An image fits one chip family (#897, C3): the card of an image for another chip than a checked device, or for any
+    // chip while a checked device's chip is unknown, cannot be chosen. A card switched off here is unchecked, and no other
+    // card is checked in its place (C11). Plain equality with the row's family; the server's refusal stays the rule.
+    var fams = {};
+    list.forEach(function (b) {
+      var r = b.checked ? rowOf(b) : null;
+      if (r) {
+        fams[r.getAttribute("data-family") || ""] = true;
+      }
+    });
+    var imgOff = 0;
+    form.querySelectorAll("[data-image-family]").forEach(function (card) {
+      var input = card.querySelector('input[type="radio"]');
+      if (!input) {
+        return;
+      }
+      var fam = card.getAttribute("data-image-family");
+      var bad = Object.keys(fams).some(function (f) {
+        return f !== fam;
+      });
+      input.disabled = bad;
+      if (bad) {
+        input.checked = false;
+        input.setAttribute("aria-describedby", "img-hint");
+        imgOff++;
+      } else {
+        input.removeAttribute("aria-describedby");
+      }
+    });
+    form.querySelectorAll("[data-image-hint]").forEach(function (el) {
+      el.hidden = imgOff === 0;
+      var said = imgOff === 0 ? "" : MSG.imageChip;
+      if (el.textContent !== said) {
+        el.textContent = said; // a status region: an equal text is not written again
+      }
     });
     // buttons that act on the selection stay off until something is selected
     form.querySelectorAll("[data-needs-selection]").forEach(function (b) {

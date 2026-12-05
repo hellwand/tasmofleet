@@ -92,7 +92,7 @@ test("add a profile, build it, find the image on the update page", { tag: "@core
 
   await expect(page).toHaveURL(/\/updates\/new\?release=custom:/);
   const custom = page.locator(".upd-rel label.rcard", { hasText: "e2e profile" });
-  await expect(custom).toContainText("Custom firmware 15.0.1");
+  await expect(custom).toContainText("Built: e2e profile (15.0.1)"); // a built image is named by its profile (#897)
   await expect(custom.locator("input")).toBeChecked();
 
   // The start and the profile are in the audit log.

@@ -451,10 +451,16 @@ func (s *SQLite) PutCustomMeta(ctx context.Context, m CustomMeta) error {
 	return mapErr(err)
 }
 
-// ListCustomMeta returns the provenance of every uploaded image, newest first.
+// ListCustomMeta returns the provenance of every uploaded or built image, newest first.
 func (s *SQLite) ListCustomMeta(ctx context.Context) ([]CustomMeta, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT artifact_id, label, original_name, uploaded_by, uploaded_at
-		FROM firmware_custom ORDER BY uploaded_at DESC, artifact_id DESC`)
+	// A built image names its build (firmware_builds.artifact_id, set only when the build succeeded); the profile's
+	// current name wins over the build's snapshot while the profile exists.
+	rows, err := s.db.QueryContext(ctx, `SELECT c.artifact_id, c.label, c.original_name, c.uploaded_by, c.uploaded_at,
+			COALESCE(b.id, 0), COALESCE(b.profile_id, 0), COALESCE(p.name, b.profile_name, '')
+		FROM firmware_custom c
+		LEFT JOIN firmware_builds b ON b.id = (SELECT MAX(id) FROM firmware_builds WHERE artifact_id = c.artifact_id AND state = 'succeeded')
+		LEFT JOIN build_profiles p ON p.id = b.profile_id
+		ORDER BY c.uploaded_at DESC, c.artifact_id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +469,7 @@ func (s *SQLite) ListCustomMeta(ctx context.Context) ([]CustomMeta, error) {
 	for rows.Next() {
 		var m CustomMeta
 		var at int64
-		if err := rows.Scan(&m.ArtifactID, &m.Label, &m.OriginalName, &m.UploadedBy, &at); err != nil {
+		if err := rows.Scan(&m.ArtifactID, &m.Label, &m.OriginalName, &m.UploadedBy, &at, &m.BuildID, &m.ProfileID, &m.ProfileName); err != nil {
 			return nil, err
 		}
 		m.UploadedAt = fromMS(at)

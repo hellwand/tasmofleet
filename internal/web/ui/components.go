@@ -623,7 +623,12 @@ type Option struct {
 	// (a release card's date). A control that cannot hold an element (a select's option) uses Text.
 	TextStamp         Stamped
 	Checked, Disabled bool
+	// Attrs are data the page's script needs on a radio card (its <label>), such as the chip family of a firmware image;
+	// see pageAttrs for what is refused. Controls that cannot carry them (Segmented, a select's option) ignore them.
+	Attrs templ.Attributes
 }
+
+func (o Option) attrs() templ.Attributes { return pageAttrs(o.Attrs) }
 
 // AttProposal is a "Needs attention" proposal with two inline actions (POST forms). Version is
 // the proposal content the admin saw; both forms send it, so an action never applies content that

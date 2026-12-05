@@ -281,12 +281,37 @@ func (h *handler) updateFormData(r *http.Request, selected []model.DeviceID, mod
 			whyNot[blockedGroup(blocked)]++
 		}
 	}
+	f.RelOpts = linkedFirst(f.RelOpts, uploaded, h.linkedProfiles(r.Context(), f.Options))
 	f.CannotUpdate = cannotUpdateSummary(whyNot)
 	for fam, n := range fams {
 		f.Families = append(f.Families, familyGroup{Family: fam, Count: n})
 	}
 	sort.Slice(f.Families, func(i, j int) bool { return f.Families[i].Family < f.Families[j].Family })
 	return f, nil
+}
+
+// linkedProfiles are the build profiles the devices the server selected run (#897): the update page lists the newest
+// build of each first. A selection changed in the browser does not reorder the cards. Nil without a link store, or
+// when the links cannot be read (then only the order is lost; the offer is the same).
+func (h *handler) linkedProfiles(ctx context.Context, opts []updateOption) map[model.BuildProfileID]bool {
+	if h.d.BuildLinks == nil {
+		return nil
+	}
+	links, err := h.d.BuildLinks.DeviceBuildLinks(ctx)
+	if err != nil {
+		h.log.WarnContext(ctx, "new update: build profiles of the devices", "err", err)
+		return nil
+	}
+	var out map[model.BuildProfileID]bool
+	for _, o := range opts {
+		if l, ok := links[o.Device.ID]; ok && o.Selected {
+			if out == nil {
+				out = map[model.BuildProfileID]bool{}
+			}
+			out[l.ProfileID] = true
+		}
+	}
+	return out
 }
 
 // updateBlocks says per device why it cannot be updated right now, "" when it can. It is the one block rule of the

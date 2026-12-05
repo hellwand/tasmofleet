@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -424,6 +425,50 @@ func (h *handler) identityWithHint(v view, d model.Device, updating, off bool, f
 	return c
 }
 
+// identityOf is the Identity card every page and answer draws: identityWithHint plus the build profile the device runs
+// (#897), so the live refresh compares the same card it drew (identSig).
+func (h *handler) identityOf(ctx context.Context, v view, d model.Device, updating, off bool, f snapFacts, conflicts []transport.TopicConflict) identCard {
+	c := h.identityWithHint(v, d, updating, off, f, conflicts)
+	if l := h.buildLinkOf(ctx, d.ID); l != nil {
+		c.Rows = withBuildRow(c.Rows, v, *l)
+		c.Sig = identSig(c)
+	}
+	return c
+}
+
+// withBuildRow puts the row "Firmware: Built with profile <name>" before the OTA URL (or the MAC) row, below the rows
+// a topic hint sits under. Admins get the way to the profile while the builder is on; everyone else reads the name.
+func withBuildRow(rows []ui.KVRow, v view, l store.BuildLink) []ui.KVRow {
+	row := ui.KVRow{Key: "Firmware", Value: fmt.Sprintf("Built with profile %s", l.ProfileName), Wide: true}
+	if v.IsAdmin && v.Features.Builder {
+		row.Action = &ui.Btn{Label: "Open profile", Kind: "link", Small: true, Href: v.Base + BuilderPath + "/profiles/" + strconv.FormatInt(int64(l.ProfileID), 10)}
+	}
+	at := len(rows)
+	for i, r := range rows {
+		if r.Key == "OTA URL" || r.Key == "MAC" {
+			at = i
+			break
+		}
+	}
+	return slices.Insert(rows, at, row)
+}
+
+// buildLinkOf is the build profile the device runs (#897), nil when it runs no built image TasmoFleet installed, or
+// when the link cannot be read (logged; the row is left out).
+func (h *handler) buildLinkOf(ctx context.Context, id model.DeviceID) *store.BuildLink {
+	if h.d.BuildLinks == nil {
+		return nil
+	}
+	l, err := h.d.BuildLinks.DeviceBuildLink(ctx, id)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			h.log.WarnContext(ctx, "device overview: build profile", "err", err)
+		}
+		return nil
+	}
+	return &l
+}
+
 // topicHintFor is the Identity card's hint for d (#1047) and the row it sits under: the Group topics row, else the MQTT
 // topic row. When the check could not be read, conflicts is empty and the card shows no hint (the Paths card still says
 // how writes go).
@@ -605,7 +650,7 @@ func (h *handler) deviceProbe(w http.ResponseWriter, r *http.Request) {
 	hl, running := h.deviceState(r, d)
 	pf := h.pageFactsOf(r.Context(), d)
 	tabs := h.headWith(v, d, hl, running, "overview", pf.Facts, pf.Paths, pf.PathsOK)
-	c := h.identityWithHint(v, d, running != nil, tabs.offline(), h.factsOf(r.Context(), d), pf.Conflicts)
+	c := h.identityOf(r.Context(), v, d, running != nil, tabs.offline(), h.factsOf(r.Context(), d), pf.Conflicts)
 	c.Why = tabs.readsAPIOff()
 	c.Notice, c.Error = notice, failure
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

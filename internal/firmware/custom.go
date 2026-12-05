@@ -69,13 +69,18 @@ type CustomInput struct {
 	Actor      string
 }
 
-// CustomImage is an uploaded image with its provenance.
+// CustomImage is an uploaded or built image with its provenance.
 type CustomImage struct {
 	Artifact     model.Artifact
 	Label        string
 	OriginalName string
 	UploadedBy   string
 	UploadedAt   time.Time
+	// BuildID, ProfileID and ProfileName name the succeeded firmware build that made the image (#897); zero for a
+	// plain upload. ProfileID is 0 once the profile is deleted (ProfileName is then the build's snapshot).
+	BuildID     model.BuildID
+	ProfileID   model.BuildProfileID
+	ProfileName string
 }
 
 // Custom is implemented by the cache returned by New when its store keeps
@@ -399,7 +404,8 @@ func (c *cache) CustomImages(ctx context.Context) ([]CustomImage, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, CustomImage{Artifact: a, Label: m.Label, OriginalName: m.OriginalName, UploadedBy: m.UploadedBy, UploadedAt: m.UploadedAt})
+		out = append(out, CustomImage{Artifact: a, Label: m.Label, OriginalName: m.OriginalName, UploadedBy: m.UploadedBy, UploadedAt: m.UploadedAt,
+			BuildID: m.BuildID, ProfileID: m.ProfileID, ProfileName: m.ProfileName})
 	}
 	return out, nil
 }

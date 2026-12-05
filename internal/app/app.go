@@ -145,6 +145,7 @@ type runtime struct {
 	builder         *builder.Service // the optional firmware builder (#896); off without BUILDER_URL
 	restore         *restore.Manager
 	fwReach         *FWReachLearner // what devices reach (D11); nil in tests that do not need it
+	buildLinks      buildLinker     // which build profile a device runs (#897); nil in tests that do not need it
 	devLocks        *devlock.Locks
 	decoder         string // decode-config version, "" if unavailable
 	dec             backup.Decoder
@@ -235,6 +236,7 @@ func (a *runtime) run(ctx context.Context) error {
 	}
 	a.setupBuilder(bg)                                                           // after the firmware cache: built images go into its custom path
 	a.fwReach = newFWReachLearner(a.svc.Store, a.svc.Audit, clock.Real{}, a.log) // before OTA and restore: both report to it
+	a.buildLinks = a.svc.Store                                                   // before OTA: a succeeded install writes the device's build profile
 	a.setupDeviceCmd()                                                           // before the OTA engine: its "Send command" jobs run through it
 	a.startFWRecheck(bg)                                                         // needs a.fwHolds, set by setupDeviceCmd
 	if err := a.setupSettings(); err != nil {                                    // before the OTA engine: it runs the policy jobs through the applier built here
@@ -749,7 +751,7 @@ func (a *runtime) webDeps(guard web.Guard, rows []web.KV) web.Deps {
 	}
 	deps := web.Deps{
 		Guard: guard, Inventory: a.svc.Inventory, Health: a.tracker, ProbeHTTP: a.probeHTTP, Stability: a.svc.Store, Backups: a.backups,
-		Prober: a.svc.Prober, DeviceNames: a.svc.Store, BuildMemory: a.svc.Store, FWReach: a.fwReach, MQTTPasswords: a.svc.Store, History: a.svc.Store, Audit: a.svc.Store, Recorder: a.svc.Audit,
+		Prober: a.svc.Prober, DeviceNames: a.svc.Store, BuildMemory: a.svc.Store, BuildLinks: a.svc.Store, FWReach: a.fwReach, MQTTPasswords: a.svc.Store, History: a.svc.Store, Audit: a.svc.Store, Recorder: a.svc.Audit,
 		Jobs: a.svc.Store, Batches: a.svc.Store, Artifacts: a.svc.Store, Prefs: a.svc.Store, Principals: a.svc.Store, Database: a.svc.Store, Hub: a.svc.Hub, Version: DisplayVersion(), DecoderVersion: a.decoder, MQTT: mqttState,
 		Config: rows, Pages: a.pages, FirmwareSource: a.fwSource, FirmwareFeed: a.fwFeed,
 	}

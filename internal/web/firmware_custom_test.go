@@ -23,7 +23,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/store"
 )
 
-func customEnv(t *testing.T) (*env, *fakeOTA, *store.SQLite) {
+func customEnv(t *testing.T, mutate ...func(*Deps)) (*env, *fakeOTA, *store.SQLite) {
 	t.Helper()
 	dir := t.TempDir()
 	box, err := secretbox.LoadOrCreate(dir)
@@ -47,6 +47,9 @@ func customEnv(t *testing.T) (*env, *fakeOTA, *store.SQLite) {
 	o := &fakeOTA{items: map[model.DeviceID]ota.PreviewItem{}}
 	e := setupWith(t, func(d *Deps) {
 		d.Firmware, d.Artifacts, d.OTA, d.Jobs, d.Batches = cache, st, o, &fakeJobs{}, fakeBatches{}
+		for _, m := range mutate {
+			m(d)
+		}
 	})
 	return e, o, st
 }

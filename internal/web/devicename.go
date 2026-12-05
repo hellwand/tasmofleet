@@ -30,6 +30,13 @@ type BuildMemory interface {
 	SetBuildMemory(ctx context.Context, id model.DeviceID, build string) error
 }
 
+// BuildLinks reads which build profile each device runs (store.SQLite, #897). TasmoFleet writes a link only when an
+// update job that installed a built image succeeded; the web layer only reads it.
+type BuildLinks interface {
+	DeviceBuildLink(ctx context.Context, id model.DeviceID) (store.BuildLink, error) // store.ErrNotFound: none
+	DeviceBuildLinks(ctx context.Context) (map[model.DeviceID]store.BuildLink, error)
+}
+
 // tasmotaDefaultName is the DeviceName of a Tasmota nobody named; offering it would nag on every
 // such device (the prober treats it the same way).
 const tasmotaDefaultName = "Tasmota"
@@ -143,7 +150,7 @@ func (h *handler) nameAnswer(w http.ResponseWriter, r *http.Request, answer func
 	hl, running := h.deviceState(r, d)
 	pf := h.pageFactsOf(r.Context(), d)
 	tabs := h.headWith(v, d, hl, running, "overview", pf.Facts, pf.Paths, pf.PathsOK)
-	c := h.identityWithHint(v, d, running != nil, tabs.offline(), h.factsOf(r.Context(), d), pf.Conflicts)
+	c := h.identityOf(r.Context(), v, d, running != nil, tabs.offline(), h.factsOf(r.Context(), d), pf.Conflicts)
 	c.Why = tabs.readsAPIOff()
 	c.Error = failure
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

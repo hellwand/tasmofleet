@@ -23,6 +23,7 @@ func (n jobNotifier) JobChanged(j model.Job, ev model.JobEvent) {
 	n.rt.svc.Hub.Publish(events.Event{Topic: events.TopicJob, Payload: j})
 	n.rt.learnFWReachFromJob(j)
 	n.rt.learnFWReachNoFromJob(j, ev)
+	n.rt.linkBuildFromJob(j)
 	if j.State.Terminal() {
 		n.rt.svc.Std.OTAJobsTotal.With(string(j.State)).Inc()
 		if n.rt.notifier != nil {
@@ -41,6 +42,35 @@ func (a *runtime) learnFWReachFromJob(j model.Job) {
 	id := j.DeviceID
 	a.learnFWReach(func(ctx context.Context, l *FWReachLearner) error {
 		return l.NoteYes(ctx, id, FWReachSourceOTADownload)
+	})
+}
+
+// buildLinker is the part of the store that records which build profile a device runs (#897).
+type buildLinker interface {
+	SetDeviceBuildFromInstall(ctx context.Context, dev model.DeviceID, customKey string, at time.Time) error
+}
+
+// buildLinkTimeout bounds the one database write of linkBuildFromJob.
+const buildLinkTimeout = 5 * time.Second
+
+// linkBuildFromJob: an update job that installed firmware and succeeded records what the device runs now (#897). The
+// image of a succeeded build links the device to that build's profile; anything else (an upstream release, a plain
+// upload) ends the link the device had. A skipped job (already on the target, no plan) installed nothing, and a failed or
+// cancelled job leaves the device on what it ran, so neither writes. Push and MQTT upload installs count like a
+// download. The write is a database write: it runs on bgWG, never on the engine's thread, and shutdown waits for it.
+// The job's end time orders the writes, so a late one cannot undo a newer one. A failed write only costs the label and
+// the order on the update page (never safety: Guard and planning do not read it); it is logged, not retried.
+func (a *runtime) linkBuildFromJob(j model.Job) {
+	if a.buildLinks == nil || j.State != model.JobSucceeded || j.Kind != "" || j.Plan == "" {
+		return
+	}
+	links, id, key, at := a.buildLinks, j.DeviceID, j.TargetCustom, j.UpdatedAt
+	a.bgWG.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.bgContext), buildLinkTimeout)
+		defer cancel()
+		if err := links.SetDeviceBuildFromInstall(ctx, id, key, at); err != nil {
+			a.log.Warn("build profile of the device not recorded", "component", "builder", "device", id, "custom", key, "err", err)
+		}
 	})
 }
 

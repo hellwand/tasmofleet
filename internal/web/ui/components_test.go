@@ -769,6 +769,7 @@ func TestPageAttrsRefuseWhatTheComponentOwns(t *testing.T) {
 		"button": Button(Btn{Label: "x", Type: "submit", Attrs: bad}),
 		"badge":  BadgeOf(BadgeData{Tone: ToneOK, Label: "x", Attrs: bad}),
 		"card":   CardOf(CardData{Title: "x", Attrs: bad}),
+		"rcard":  RadioCards("l", "n", []Option{{Value: "v", Label: "x", Attrs: bad}}),
 	} {
 		got := comp(t, c)
 		for _, banned := range []string{"evil", "style=", "onclick", "onmouseover", "ONMOUSEOVER"} {
@@ -779,6 +780,18 @@ func TestPageAttrsRefuseWhatTheComponentOwns(t *testing.T) {
 		if !strings.Contains(got, `hx-get="/ok"`) {
 			t.Errorf("%s: an allowed key is dropped too: %s", name, got)
 		}
+	}
+}
+
+// Why (#897): the update page's script disables a firmware card for the wrong chip; it finds the image's family on the
+// card's label, which the page could only write there by copying the component.
+func TestRadioCardCarriesItsAttrs(t *testing.T) {
+	got := comp(t, RadioCards("Release", "release", []Option{{Value: "custom:ab", Label: "Built", Attrs: templ.Attributes{"data-image-family": "esp32"}}, {Value: "16.0.0", Label: "Tasmota"}}))
+	if !strings.Contains(got, `<label class="rcard" data-image-family="esp32"><input type="radio" name="release" value="custom:ab">`) {
+		t.Errorf("the card lost its attribute: %s", got)
+	}
+	if strings.Count(got, "data-image-family") != 1 {
+		t.Errorf("a card without Attrs got one: %s", got)
 	}
 }
 

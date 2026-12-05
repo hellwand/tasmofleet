@@ -220,7 +220,9 @@ func upstreamFile(id model.Identity, release string) string {
 }
 
 // releaseOptions are the release cards of the new update: the newest two upstream releases ("Latest"
-// on the first, with the release date), every upload, and the older releases apart (folded).
+// on the first, with the release date), every upload, and the older releases apart (folded). A built image is labelled
+// with its profile (#897). Every image card carries its chip family (data-image-family), which select.js compares with
+// the checked devices (C3).
 func releaseOptions(rels []firmware.Release, uploads []firmware.CustomImage, chosen string) (cards, older []ui.Option) {
 	for i, rel := range rels {
 		o := ui.Option{Value: rel.Version, Label: "Tasmota " + rel.Version, Checked: rel.Version == chosen}
@@ -244,10 +246,45 @@ func releaseOptions(rels []firmware.Release, uploads []firmware.CustomImage, cho
 	}
 	for _, img := range uploads {
 		v := customReleasePrefix + img.Artifact.Custom
-		cards = append(cards, ui.Option{Value: v, Label: "Custom firmware " + img.Artifact.Release, Checked: v == chosen,
-			TextStamp: ui.Stamped{Lead: img.Label + " · uploaded ", At: img.UploadedAt, Stamp: ui.StampDate}})
+		o := ui.Option{Value: v, Label: "Custom firmware " + img.Artifact.Release, Checked: v == chosen,
+			TextStamp: ui.Stamped{Lead: img.Label + " · uploaded ", At: img.UploadedAt, Stamp: ui.StampDate},
+			Attrs:     templ.Attributes{"data-image-family": string(img.Artifact.Family)}}
+		if img.BuildID != 0 {
+			o.Label = fmt.Sprintf("Built: %s (%s)", img.ProfileName, img.Artifact.Release)
+			o.TextStamp.Lead = img.Label + " · built "
+		}
+		cards = append(cards, o)
 	}
 	return cards, older
+}
+
+// linkedFirst moves the card of the newest build of each profile in linked (the profiles the preselected devices run,
+// #897) to the front of the image cards; the rest keep their newest-first order. It only orders the cards, it never
+// checks one (C11).
+func linkedFirst(cards []ui.Option, uploads []firmware.CustomImage, linked map[model.BuildProfileID]bool) []ui.Option {
+	lead := map[string]bool{}
+	seen := map[model.BuildProfileID]bool{}
+	for _, img := range uploads { // newest first, so the first image of a profile is its newest build
+		if img.ProfileID != 0 && linked[img.ProfileID] && !seen[img.ProfileID] {
+			seen[img.ProfileID] = true
+			lead[customReleasePrefix+img.Artifact.Custom] = true
+		}
+	}
+	if len(lead) == 0 {
+		return cards
+	}
+	var plain, first, rest []ui.Option
+	for _, c := range cards {
+		switch {
+		case !strings.HasPrefix(c.Value, customReleasePrefix):
+			plain = append(plain, c)
+		case lead[c.Value]:
+			first = append(first, c)
+		default:
+			rest = append(rest, c)
+		}
+	}
+	return append(append(plain, first...), rest...)
 }
 
 // otaParallel is how many devices update at a time: the system setting OTA_PARALLEL, else the

@@ -156,6 +156,11 @@ type CustomMeta struct {
 	OriginalName string // display only, never used as a path
 	UploadedBy   string
 	UploadedAt   time.Time
+	// BuildID, ProfileID and ProfileName name the succeeded firmware build that made the image (#897); all zero for a
+	// plain upload. ProfileID is 0 once the profile is deleted, and ProfileName is then the build's snapshot of it.
+	BuildID     model.BuildID
+	ProfileID   model.BuildProfileID
+	ProfileName string
 }
 
 // CustomFirmwareStore is implemented by *SQLite next to ArtifactStore.
@@ -386,6 +391,7 @@ type Store interface {
 	SystemSettingsStore
 	PrefsStore
 	BuildStore
+	BuildLinkStore
 	Ping(ctx context.Context) error
 	Close() error
 }

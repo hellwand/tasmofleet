@@ -5306,6 +5306,12 @@ button.btn[aria-disabled="true"]:focus-visible {
   border-color: var(--color-accent);
   background: var(--color-accent-bg);
 }
+/* a choice that cannot be taken now (an image for another chip, #897): faded like a control that cannot act, and the
+   reason is said in words beside the cards */
+.rcard:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
 .rcard input {
   width: 16px;
   height: 16px;

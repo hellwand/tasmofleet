@@ -718,7 +718,7 @@ templ RadioCards(legend, name string, opts []Option) {
 	<fieldset class="rcards">
 		<legend>{ legend }</legend>
 		for _, o := range opts {
-			<label class="rcard">
+			<label class="rcard" { o.attrs()... }>
 				<input type="radio" name={ name } value={ o.Value } checked?={ o.Checked } disabled?={ o.Disabled }/>
 				<span class="rcard-body"><b>{ o.Label }</b>
 					if !o.TextStamp.IsZero() {
