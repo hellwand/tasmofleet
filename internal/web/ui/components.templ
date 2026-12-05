@@ -485,6 +485,13 @@ templ StampedText(s Stamped) {
 templ kvValue(r KVRow) {
 	if !r.At.IsZero() {
 		@StampedText(Stamped{Lead: r.Lead, At: r.At, Stamp: r.stampOf(), Text: r.Value, Tail: r.Tail})
+	} else if r.Href != "" {
+		<a
+			href={ templ.URL(r.Href) }
+			if r.Title != "" {
+				title={ r.Title }
+			}
+		>{ r.Value }</a>
 	} else if r.Soft {
 		@Soft(r.Value)
 	} else {

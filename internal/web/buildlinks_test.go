@@ -79,6 +79,33 @@ func TestReleaseOptionsPutTheLinkedProfilesNewestBuildFirstUnchecked(t *testing.
 	}
 }
 
+// Why (#898): a build of the newest development commit is a test image. Its card says so in its label (the person
+// must not take it for a release build), the label carries the version the builder reported, and no card of the
+// custom group is ever checked unless the person came from its build page (C11). The labels of release builds do not
+// change.
+func TestReleaseOptionsLabelADevelopmentBuildAndNeverCheckIt(t *testing.T) {
+	mk := func(key, ver string, dev bool) firmware.CustomImage {
+		return firmware.CustomImage{Artifact: model.Artifact{Custom: key, Release: ver, Family: model.ChipESP32}, Label: key,
+			BuildID: 9, ProfileID: 4, ProfileName: "dev plugs", Development: dev}
+	}
+	uploads := []firmware.CustomImage{mk("dev", "16.1.0.2", true), mk("rel", "16.1.0", false)}
+	rels := []firmware.Release{{Version: "16.1.0"}}
+	for _, chosen := range []string{"", "16.1.0", "custom:rel"} {
+		cards, _ := releaseOptions(rels, uploads, chosen)
+		if got := cards[1]; got.Label != "Built (development): dev plugs (16.1.0.2)" || got.Checked {
+			t.Errorf("chosen %q: development card %q checked %v, want the development label and unchecked", chosen, got.Label, got.Checked)
+		}
+		if got := cards[2]; got.Label != "Built: dev plugs (16.1.0)" {
+			t.Errorf("chosen %q: a release build is labelled %q, want it unchanged", chosen, got.Label)
+		}
+	}
+	// The build page's link names the image: that is the person's own click, so only then it is checked.
+	cards, _ := releaseOptions(rels, uploads, "custom:dev")
+	if !cards[1].Checked || cards[2].Checked {
+		t.Errorf("chosen custom:dev: checked %v/%v, want the development card only", cards[1].Checked, cards[2].Checked)
+	}
+}
+
 // Why (#897): only the devices the server selected order the images; a linked device that is not selected must not
 // move its profile's build up.
 func TestLinkedProfilesAreThoseOfTheSelectedDevices(t *testing.T) {

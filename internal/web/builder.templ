@@ -45,7 +45,7 @@ templ builderContent(p bldPage) {
 				}
 			}
 			@ui.CardStack(1) {
-				@ui.CardOf(ui.CardData{Title: "Add a profile", Sub: "A profile is your build files for one chip family and one Tasmota release.", Rank: 2, ID: "add-profile", LabelledBy: "bld-add-h"}) {
+				@ui.CardOf(ui.CardData{Title: "Add a profile", Sub: "A profile is your build files for one chip family and one Tasmota release or the development branch.", Rank: 2, ID: "add-profile", LabelledBy: "bld-add-h"}) {
 					@bldFormBody(p.Add)
 				}
 				@ui.CardOf(ui.CardData{Title: "Add generated profile", Sub: "TasmoFleet writes the build files from a shared part and this profile's own lines.", Rank: 2, ID: "add-generated", LabelledBy: "bld-addgen-h"}) {
@@ -62,6 +62,7 @@ templ builderContent(p bldPage) {
 				}
 				@ui.CardOf(ui.CardData{Title: "How it works", Rank: 3, ID: "bld-how", LabelledBy: "bld-how-h"}) {
 					<p>TasmoFleet sends the profile to your builder container, which builds the firmware of the Tasmota release you name and returns the image. TasmoFleet checks that the image matches the chip family and keeps it with your custom firmware, ready for an update.</p>
+					<p>A profile builds a Tasmota release or the newest commit of the development branch. With Rebuild for each new Tasmota release on, TasmoFleet builds a release profile again whenever Tasmota publishes a release. A development profile is built only when you press Build. TasmoFleet never installs a build by itself and never preselects one for an update.</p>
 					<p>Build files can hold Wi-Fi and MQTT passwords. TasmoFleet stores them encrypted, sends them only to the builder you set, and never shows or returns them: this page lists each file by name, size and checksum.</p>
 					<p>A generated profile gets its build files from a shared part and its own lines, so a change of the shared part reaches every profile on it with the next build. Wi-Fi and MQTT values reach a device that already runs only after a reset of its settings, not with an update.</p>
 				}
@@ -84,7 +85,7 @@ templ bldProfilesCard(p bldPage) {
 						<td class="p1" data-label="Profile"><a href={ templ.SafeURL(p.Base + BuilderPath + "/profiles/" + bldID(int64(r.P.ID))) }>{ r.P.Name }</a></td>
 						<td data-label="Chip family"><span class="mono">{ string(r.P.Family) }</span></td>
 						<td data-label="Environment"><span class="mono">{ r.P.Env }</span></td>
-						<td data-label="Tasmota"><span class="mono">{ r.P.TasmotaTag }</span></td>
+						<td data-label="Tasmota">@bldChan(r.P)</td>
 						<td data-label="Files">
 							<div class="bld-files">
 								if r.SharedName != "" {
@@ -140,7 +141,7 @@ templ bldFormBody(f bldForm) {
 			<span class="ufield-help">The image must match it, or TasmoFleet refuses it.</span>
 		</label>
 		<label class="ufield"><span class="ufield-label">Environment</span><input name="env" value={ f.Env } required class="mono" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}" placeholder="tasmota32" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label>
-		<label class="ufield"><span class="ufield-label">Tasmota release</span><input name="tasmota" value={ f.Tag } required class="mono" pattern="v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?" placeholder="v15.0.1" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The release tag to build, for example v15.0.1.</span></label>
+		@bldTasmotaField(f.Tag, f.Releases, f.Follow, bldFieldUID(f.ID, "bld-tas"))
 		for _, in := range f.Files {
 			<label class="ufield">
 				<span class="ufield-label mono">{ in.Name }</span>
@@ -158,6 +159,64 @@ templ bldFormBody(f bldForm) {
 			@ui.Button(ui.Btn{Label: f.SubmitLabel, Kind: "primary", Type: "submit"})
 		</div>
 	</form>
+}
+
+// bldFieldUID makes the id of a field's help line unique on a page that holds several forms: the add forms (ID 0)
+// and a profile's change form.
+func bldFieldUID(id model.BuildProfileID, prefix string) string {
+	return prefix + "-" + bldID(int64(id))
+}
+
+// bldTasmotaField is the Tasmota field and the switch under it (#898): a select of the release tags the index knows
+// and the development branch, or the text input of old when there is no index yet. The switch is for release profiles;
+// the stylesheet hides it while Development is chosen and the switch is off (when it is still on, it stays, so the
+// person can turn it off; the service refuses the combination either way).
+templ bldTasmotaField(tag string, releases []string, follow bool, uid string) {
+	<label class="ufield">
+		<span class="ufield-label">Tasmota</span>
+		if len(releases) > 0 {
+			<select name="tasmota" required class="bld-tasmota" aria-describedby={ uid }>
+				if tag == "" {
+					<option value="" selected disabled>Choose</option>
+				}
+				<optgroup label="Releases">
+					for _, t := range releases {
+						<option value={ t } selected?={ t == tag }>{ t }</option>
+					}
+				</optgroup>
+				<optgroup label="Development branch">
+					<option value="development" selected?={ tag == "development" }>Development (newest commit)</option>
+				</optgroup>
+			</select>
+		} else {
+			<input name="tasmota" value={ tag } required class="mono bld-tasmota" pattern="v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?|development" placeholder="v15.0.1" autocapitalize="off" spellcheck="false" aria-describedby={ uid }/>
+		}
+		<span class="ufield-help" id={ uid }>A release, or the newest commit of Tasmota's development branch for testing.</span>
+	</label>
+	<div class="bld-follow">
+		@ui.Toggle(ui.ToggleData{Name: "follow_releases", Label: "Rebuild for each new Tasmota release",
+			Text: "When Tasmota publishes a release, TasmoFleet builds this profile for it and moves the profile to that release once the build succeeds. No device is updated by it.", On: follow})
+	</div>
+	<p class="ufield-help bld-follow-dev">Rebuilding for each new release is for release profiles. Press Build for the newest commit.</p>
+}
+
+// bldChan is the Tasmota cell of the profiles table: the tag, or the Development tag, and a line when the profile is
+// rebuilt for each new release.
+templ bldChan(p model.BuildProfile) {
+	if p.TasmotaTag == "development" || p.FollowReleases {
+		<div class="bld-chan">
+			if p.TasmotaTag == "development" {
+				@ui.Tag("Development")
+			} else {
+				<span class="mono">{ p.TasmotaTag }</span>
+			}
+			if p.FollowReleases {
+				<span class="bld-chan-s">Rebuilt for each new release</span>
+			}
+		</div>
+	} else {
+		<span class="mono">{ p.TasmotaTag }</span>
+	}
 }
 
 func bldFormPath(f bldForm) string {
@@ -194,7 +253,12 @@ templ bldProfileCards(d bldProfile) {
 		@ui.CardStacks(2) {
 			@ui.CardStack(1) {
 				@ui.CardOf(ui.CardData{Title: "Build", Rank: 1, ID: "bld-build", LabelledBy: "bld-build-h"}) {
-					<p>{ bldBuildText(d.P) }</p>
+					<p>
+						{ bldBuildText(d.P) }
+						if d.P.FollowReleases {
+							{ " " + msgBldFollows }
+						}
+					</p>
 					if d.Outdated {
 						<p class="bld-outdated">{ msgBldOutdatedLastGood }</p>
 					}
@@ -214,7 +278,7 @@ templ bldProfileCards(d bldProfile) {
 					if len(d.Builds) == 0 {
 						<p>This profile has not been built yet.</p>
 					} else {
-						@ui.Table(ui.TableData{Class: "dense", Caption: "Builds of this profile", Cols: []ui.TableCol{{Label: "Build"}, {Label: "Result"}, {Label: "Started"}}}) {
+						@ui.Table(ui.TableData{Class: "dense", Caption: "Builds of this profile", Cols: []ui.TableCol{{Label: "Build"}, {Label: "Result"}, {Label: "Version"}, {Label: "Started"}}}) {
 							for _, b := range d.Builds {
 								<tr>
 									<td class="p1" data-label="Build"><a href={ templ.SafeURL(d.Base + BuilderPath + "/builds/" + bldID(int64(b.B.ID))) }>{ "#" + bldID(int64(b.B.ID)) }</a></td>
@@ -222,6 +286,16 @@ templ bldProfileCards(d bldProfile) {
 										@bldStateBadge(b.B.State)
 										if b.Outdated {
 											<div class="bld-outdated">{ msgBldOutdated }</div>
+										}
+									</td>
+									<td data-label="Version">
+										if b.B.SourceVersion == "" {
+											-
+										} else {
+											<span class="mono">{ b.B.SourceVersion }</span>
+											if b.B.SourceCommit != "" {
+												{ " " }<span class="bld-file-s">{ "· " + bldShortCommit(b.B.SourceCommit) }</span>
+											}
 										}
 									</td>
 									<td data-label="Started"><time { ui.StampAttrs(b.B.StartedAt, ui.StampDateTime)... }>{ ui.StampText(b.B.StartedAt, ui.StampDateTime) }</time></td>
@@ -424,7 +498,7 @@ templ bldGenFormBody(f bldGenForm) {
 			<span class="ufield-help">The image must match it, or TasmoFleet refuses it.</span>
 		</label>
 		<label class="ufield"><span class="ufield-label">Environment</span><input name="env" value={ f.Env } required class="mono" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}" placeholder="tasmota32" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The PlatformIO environment to build, for example tasmota32 or tasmota32c3.</span></label>
-		<label class="ufield"><span class="ufield-label">Tasmota release</span><input name="tasmota" value={ f.Tag } required class="mono" pattern="v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?" placeholder="v15.0.1" autocapitalize="off" spellcheck="false"/><span class="ufield-help">The release tag to build, for example v15.0.1.</span></label>
+		@bldTasmotaField(f.Tag, f.Releases, f.Follow, bldFieldUID(f.ID, "bld-tasgen"))
 		for _, t := range f.Texts {
 			@bldTextField(t)
 		}

@@ -235,18 +235,27 @@ Once the builder is on (Address and Token set, and the firmware cache on), admin
 address answers with the page of a switched-off feature that names the setting (`BUILDER_URL`, or `FIRMWARE_BASE_URL`
 when the cache is missing). Simple mode only hides the menu entry; the address still opens the page.
 
-- **Profiles** lists every profile with its chip family, PlatformIO environment, Tasmota release, its files (name,
+- **Profiles** lists every profile with its chip family, PlatformIO environment, Tasmota release (the tag, or the tag
+  **Development**; a line "Rebuilt for each new release" under it while the profile's switch is on), its files (name,
   size and the short SHA-256 of each) and the state of its last build.
 - **Add a profile**: a name (unique, at most 40 characters), the chip family, the environment (for example `tasmota32`),
-  the Tasmota release tag (for example `v15.0.1`) and up to four files: `user_config_override.h`,
+  Tasmota (a select of the release tags TasmoFleet's release index knows, newest first, and **Development (newest
+  commit)**; before the first index fetch it is a text input that takes a tag such as `v15.0.1` or `development`), the
+  switch **Rebuild for each new Tasmota release** (release profiles only, see below) and up to four files: `user_config_override.h`,
   `platformio_tasmota_cenv.ini`, `local_ca_descriptor.h` and `local_ca_data.h`, each at most 256 KiB. At least one file is
   needed. The files are uploaded as they are; there is no editor.
 - A profile's page has **Change the profile** (name, family, environment and release; a file you choose replaces the
   stored one, the others stay), **Build** and **Delete profile** (after a confirmation page; a profile whose build runs is
-  kept). The builds of the profile are listed there too.
+  kept). The builds of the profile are listed there too, each with the version it was built as and the short commit
+  (`-` while there is none). A release stored on a profile that the index no longer lists stays one of the choices. The
+  form hides the switch while Development is chosen and the switch is off; while it is on it stays, so you can turn
+  it off (TasmoFleet refuses the combination on save). An edit form opened before a rebuild moved the profile's tag
+  still offers the old tag, and saving it moves the tag back.
 - **Build** starts the build and opens its page: the redacted log, followed live (the page keeps an event stream open
   while the build is active and closes it when the build ends), the result, **Cancel build** while it runs, and, after
-  a success, **Update devices with it**, which opens the update page with the image chosen. The image is delivered to
+  a success, **Update devices with it**, which opens the update page with the image chosen. A finished build shows the
+  **Version** and the **Commit** it was built from (the commit links to Tasmota's repository). A build TasmoFleet started
+  for a new release says "Started by TasmoFleet for release vX". The image is delivered to
   devices by the normal update, so it goes the usual way (MQTT first where the device is set up for it).
 
 **Shared parts and generated profiles** (#1049). Many devices share the broker, the Wi-Fi and a few defines. Instead
@@ -335,6 +344,8 @@ follow releases, uploaded or generated; TasmoFleet refuses the switch on a devel
   next check, also after you set its tag back below R by hand. Switch follow off to keep an older tag. A change you
   save while a check runs wins over its move.
 - Switching follow on, or the builder on, starts nothing at once: the next index refresh or build end does.
+- The image of a development build is labelled "Built (development): <profile> (<version>)" on the update page and is
+  never preselected, not even from the build page's own link unless you click it.
 - A rebuilt image is offered like every built image: in the custom group of the update page for every device of its
   chip family, never preselected or recommended ([custom firmware](security/custom-firmware.md), C11). Nothing is
   pruned.

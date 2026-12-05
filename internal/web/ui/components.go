@@ -502,9 +502,11 @@ type KVRow struct {
 	Action *Btn
 	Mono   bool
 	IsName bool
-	Mask   bool      // a value the pixel comparison cannot reproduce (address, MAC, readings): data-visual-mask
-	Wide   bool      // a long value: on a phone it takes the whole row of a compact card (Identity)
-	Soft   bool      // a host:port, URL or file name: break opportunities at its natural points (Soft)
+	Mask   bool   // a value the pixel comparison cannot reproduce (address, MAC, readings): data-visual-mask
+	Wide   bool   // a long value: on a phone it takes the whole row of a compact card (Identity)
+	Soft   bool   // a host:port, URL or file name: break opportunities at its natural points (Soft)
+	Href   string // the value is a link to this address (Title is its hover text, such as the full commit hash)
+	Title  string
 	At     time.Time // when set, Value is the fallback text of that instant and time.js shows it in the browser's zone
 	Stamp  StampFmt  // how time.js shows At; the zero value is StampDateTime
 	// Lead and Tail are the words around the instant ("Valid until " At ", by ann"); empty Value then takes the

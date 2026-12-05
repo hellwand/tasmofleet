@@ -5313,6 +5313,7 @@ button.btn[aria-disabled="true"]:focus-visible {
   cursor: default;
 }
 .rcard input {
+  flex: none; /* a title that wraps (the longer development label) must not squeeze the radio below 16 px (#898) */
   width: 16px;
   height: 16px;
   margin-top: var(--sp-2);
@@ -17038,6 +17039,32 @@ dialog.udlg.udlg-wide {
 .bld-outdated {
   font-size: var(--fs-small);
   color: var(--color-warn-fg);
+}
+/* the Tasmota cell of the profiles table: the tag or the Development tag, and the switch's line under it (#898) */
+.bld-chan {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.bld-chan-s {
+  font-size: var(--fs-small);
+  color: var(--color-text-2);
+}
+
+/* the profile form: the rebuild switch is for release profiles. With Development chosen in the Tasmota field and the
+   switch off it is hidden and one line says how a development profile is built (no script: :has on the selected
+   option). While the switch is still on it stays, so it can be turned off; the service refuses the combination. */
+.bld-follow-dev {
+  display: none;
+  margin: 0;
+}
+.fw-upload:has(.bld-tasmota option[value="development"]:checked):not(:has(.bld-follow input:checked)) .bld-follow {
+  display: none;
+}
+.fw-upload:has(.bld-tasmota option[value="development"]:checked):not(:has(.bld-follow input:checked)) .bld-follow-dev {
+  display: block;
 }
 .bld-users {
   margin: 0 0 var(--sp-12);

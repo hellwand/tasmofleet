@@ -1,5 +1,6 @@
 import { test, expect } from "../support/fixtures";
 import { App, Devenv, freePort, startApp, startDevenv } from "../support/stack";
+import { RELEASE, chooseTasmota } from "../support/builder";
 import { checkTablePage, tablePageCases } from "../support/table-pages";
 
 // #895, #896: an admin adds a build profile from existing Tasmota build files, builds it on the builder and finds the
@@ -62,7 +63,7 @@ test("add a profile, build it, find the image on the update page", { tag: "@core
   await form.locator('input[name="name"]').fill("e2e profile");
   await form.locator('select[name="family"]').selectOption("esp32");
   await form.locator('input[name="env"]').fill("tasmota32");
-  await form.locator('input[name="tasmota"]').fill("v15.0.1");
+  await chooseTasmota(form, RELEASE);
   await form.locator('input[name="user_config_override.h"]').setInputFiles({
     name: "user_config_override.h",
     mimeType: "text/plain",
@@ -92,13 +93,66 @@ test("add a profile, build it, find the image on the update page", { tag: "@core
 
   await expect(page).toHaveURL(/\/updates\/new\?release=custom:/);
   const custom = page.locator(".upd-rel label.rcard", { hasText: "e2e profile" });
-  await expect(custom).toContainText("Built: e2e profile (15.0.1)"); // a built image is named by its profile (#897)
+  await expect(custom).toContainText("Built: e2e profile (16.1.0)"); // a built image is named by its profile (#897)
   await expect(custom.locator("input")).toBeChecked();
 
   // The start and the profile are in the audit log.
   await page.goto(app.url + "/audit");
   await expect(page.locator("table.audittable").getByText("Start firmware build").first()).toBeVisible();
   await expect(page.locator("table.audittable").getByText("Add build profile").first()).toBeVisible();
+});
+
+// #898: a profile can build the newest commit of Tasmota's development branch. The Tasmota field is a select of the
+// releases and Development; the rebuild switch is for release profiles, so choosing Development hides it (but not
+// while it is still on, so the person can turn it off). The image of a development build is named as one on the update
+// page and is never preselected.
+test("a development profile: build it, its source is shown, its image is labelled and not preselected", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setExtraHTTPHeaders(admin);
+  await page.goto(app.url + "/firmware/builder");
+  const form = page.locator("#add-profile form");
+  await form.locator('input[name="name"]').fill("dev profile");
+  await form.locator('select[name="family"]').selectOption("esp32");
+  await form.locator('input[name="env"]').fill("tasmota32");
+  const field = form.locator('select[name="tasmota"]');
+  await expect(field).toBeVisible(); // the release index is loaded, so the field is the select
+  const follow = form.locator('input[name="follow_releases"]');
+  const switchBox = form.locator(".bld-follow");
+  await field.selectOption(RELEASE);
+  await expect(switchBox).toBeVisible();
+  await expect(follow).not.toBeChecked(); // off by default
+  const toggle = () => switchBox.getByText("Rebuild for each new Tasmota release").click(); // the input sits under its switch
+  await toggle();
+  await expect(follow).toBeChecked();
+  await field.selectOption("development");
+  await expect(switchBox).toBeVisible(); // still on: it stays, so it can be turned off
+  await toggle();
+  await expect(follow).not.toBeChecked();
+  await expect(switchBox).toBeHidden();
+  await expect(form.locator(".bld-follow-dev")).toBeVisible();
+  await form.locator('input[name="user_config_override.h"]').setInputFiles({ name: "user_config_override.h", mimeType: "text/plain", buffer: Buffer.from("// dev\n") });
+  await form.getByRole("button", { name: "Add profile" }).click();
+
+  const row = page.locator("#profiles tbody tr", { hasText: "dev profile" });
+  await expect(row.locator("td[data-label=Tasmota] .tag")).toHaveText("Development");
+  await row.getByRole("link", { name: "dev profile" }).click();
+  await expect(page.getByText("Tasmota development branch, environment tasmota32.")).toHaveCount(0); // that is the build page's line
+  await page.getByRole("button", { name: "Build", exact: true }).click();
+
+  await expect(page).toHaveURL(/\/firmware\/builder\/builds\/\d+$/);
+  const build = page.locator("#build");
+  await expect(build).toContainText("Built", { timeout: 90_000 });
+  await expect(page.getByText("Tasmota development branch, environment tasmota32.")).toBeVisible();
+  await expect(build.locator("dt", { hasText: "Version" })).toBeVisible();
+  await expect(build).toContainText("16.0.0.1");
+  const commit = build.getByRole("link", { name: "0000000" });
+  await expect(commit).toHaveAttribute("href", /^https:\/\/github\.com\/arendst\/Tasmota\/commit\/[0-9a-f]{40}$/);
+
+  // Without the link of the build page nothing of the custom group is checked.
+  await page.goto(app.url + "/updates/new");
+  const card = page.locator(".upd-rel label.rcard", { hasText: "dev profile" });
+  await expect(card).toContainText("Built (development): dev profile (16.0.0.1)");
+  await expect(card.locator("input")).not.toBeChecked();
 });
 
 // #1049: an admin keeps the values many devices share in a shared part (broker, Wi-Fi, common defines) and builds a
@@ -129,7 +183,7 @@ test("a generated profile on a shared part: build, edit the part, outdated, dele
   await gen.locator('select[name="shared"]').selectOption({ label: "e2e home" });
   await gen.locator('select[name="family"]').selectOption("esp32");
   await gen.locator('input[name="env"]').fill("tasmota32");
-  await gen.locator('input[name="tasmota"]').fill("v15.0.1");
+  await chooseTasmota(gen, RELEASE);
   await gen.locator('textarea[name="user_config_override.h"]').fill("#define USE_EXPRESSION\n");
   await gen.getByRole("button", { name: "Add generated profile" }).click();
   const row = page.locator("#profiles tbody tr", { hasText: "e2e generated" });

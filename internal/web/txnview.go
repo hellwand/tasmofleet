@@ -251,6 +251,11 @@ func releaseOptions(rels []firmware.Release, uploads []firmware.CustomImage, cho
 			Attrs:     templ.Attributes{"data-image-family": string(img.Artifact.Family)}}
 		if img.BuildID != 0 {
 			o.Label = fmt.Sprintf("Built: %s (%s)", img.ProfileName, img.Artifact.Release)
+			if img.Development {
+				// A build of the newest commit: its own label, and never checked unless the person came from its
+				// build page (chosen), like every other image (C11).
+				o.Label = fmt.Sprintf("Built (development): %s (%s)", img.ProfileName, img.Artifact.Release)
+			}
 			o.TextStamp.Lead = img.Label + " · built "
 		}
 		cards = append(cards, o)

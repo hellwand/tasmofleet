@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { RELEASE, chooseTasmota } from "./builder";
 import { expectLayout, expectTableGuards } from "./layout";
 import { settled } from "./page-list";
 import { putScanResult } from "./scan-fixture";
@@ -218,7 +219,7 @@ async function builderProfile(page: Page): Promise<void> {
   await form.locator('input[name="name"]').fill("table profile");
   await form.locator('select[name="family"]').selectOption("esp32");
   await form.locator('input[name="env"]').fill("tasmota32");
-  await form.locator('input[name="tasmota"]').fill("v15.0.1");
+  await chooseTasmota(form, RELEASE);
   await form.locator('input[name="user_config_override.h"]').setInputFiles({ name: "user_config_override.h", mimeType: "text/plain", buffer: Buffer.from('#define STA_SSID1 "home"\n') });
   await form.getByRole("button", { name: "Add profile" }).click();
   await expect(link).toBeVisible();

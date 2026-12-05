@@ -83,6 +83,7 @@ const (
 	msgBuilderManyParts    = "Too many form parts."
 	msgBuilderBadField     = "Unexpected file field."
 	msgBuilderBadText      = "A form field is unreadable or too long."
+	msgBuilderBadFollow    = "The switch for new Tasmota releases is on or off, nothing else."
 	msgBuilderNameTaken    = "A profile with that name exists. Choose another name."
 	msgBuilderNoProfile    = "That profile no longer exists."
 	msgBuilderNotStored    = "The profile could not be stored."
@@ -103,12 +104,20 @@ func msgBldStored(f model.BuildFile) string {
 	return fmt.Sprintf("Stored: %s. Choose a file to replace it.", bldFileLine(f))
 }
 
+// bldSource names what a profile or build is made from: a release tag, or the head of Tasmota's development branch.
+func bldSource(tag string) string {
+	if tag == builderapi.Development {
+		return "Tasmota development branch"
+	}
+	return "Tasmota " + tag
+}
+
 func msgBldProfileSub(p model.BuildProfile) string {
-	return fmt.Sprintf("Chip family %s, environment %s, Tasmota %s.", p.Family, p.Env, p.TasmotaTag)
+	return fmt.Sprintf("Chip family %s, environment %s, %s.", p.Family, p.Env, bldSource(p.TasmotaTag))
 }
 
 func msgBldBuildSub(b model.FirmwareBuild) string {
-	return fmt.Sprintf("Tasmota %s, environment %s.", b.TasmotaTag, b.Env)
+	return fmt.Sprintf("%s, environment %s.", bldSource(b.TasmotaTag), b.Env)
 }
 
 func msgBldImageReady(label string) string {
@@ -122,7 +131,7 @@ func msgBldSharedDeleteTitle(name string) string {
 }
 
 func msgBldGeneratedSub(p model.BuildProfile, shared string) string {
-	return fmt.Sprintf("Chip family %s, environment %s, Tasmota %s, shared part %s.", p.Family, p.Env, p.TasmotaTag, shared)
+	return fmt.Sprintf("Chip family %s, environment %s, %s, shared part %s.", p.Family, p.Env, bldSource(p.TasmotaTag), shared)
 }
 
 func msgBldOnShared(name string) string {
@@ -219,6 +228,8 @@ type bldSharedForm struct {
 type bldGenForm struct {
 	ID                      model.BuildProfileID // 0: a new generated profile
 	Name, Family, Env, Tag  string
+	Releases                []string // the choices of the Tasmota field (bldTagChoices); none: a text input
+	Follow                  bool     // the stored switch for new releases
 	Families, Shared        []ui.Option
 	Texts                   []bldTextInput
 	Base, CSRF, SubmitLabel string
@@ -268,6 +279,8 @@ func bldSharedOptions(shared []bldSharedRow, current model.BuildProfileID) []ui.
 type bldForm struct {
 	ID                      model.BuildProfileID // 0: a new profile
 	Name, Family, Env, Tag  string
+	Releases                []string // the choices of the Tasmota field (bldTagChoices); none: a text input
+	Follow                  bool     // the stored switch for new releases
 	Families                []ui.Option
 	Files                   []bldFileInput
 	Base, CSRF, SubmitLabel string
@@ -296,6 +309,40 @@ func bldFileInputs(stored []model.BuildFile) []bldFileInput {
 			in.Stored = &stored[i]
 		}
 		out = append(out, in)
+	}
+	return out
+}
+
+// bldReleaseTags are the release tags of the cached index, newest first, as the builder takes them. It reads the index
+// already in memory and never fetches: a page view must not reach out. Nil before the first fetch (and when the
+// firmware cache is not the real one).
+func (h *handler) bldReleaseTags() []string {
+	cl, ok := h.d.Firmware.(firmware.CachedLister)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, r := range cl.CachedReleases() {
+		if tag := "v" + r.Version; builderapi.ValidRef(tag) {
+			out = append(out, tag)
+		}
+	}
+	return out
+}
+
+// bldTagChoices are the release tags the Tasmota field offers: the index's, plus the stored tag when the index does
+// not list it (an older release dropped from the feed), so a profile never loses its value. Nil when the index has
+// none: the field is then a text input.
+func bldTagChoices(index []string, current string) []string {
+	if len(index) == 0 {
+		return nil
+	}
+	out := slices.Clone(index)
+	if current != "" && current != builderapi.Development && builderapi.ValidRef(current) && !slices.Contains(out, current) {
+		out = append(out, current)
+		slices.SortStableFunc(out, func(a, b string) int {
+			return firmware.CompareVersions(strings.TrimPrefix(b, "v"), strings.TrimPrefix(a, "v"))
+		})
 	}
 	return out
 }
@@ -403,9 +450,9 @@ func (h *handler) builderPageData(r *http.Request) (bldPage, error) {
 	}
 	base, csrf := httpBase(r), h.d.Guard.CSRFToken(r)
 	return bldPage{Base: base, CSRF: csrf, Rows: l.Rows, Shared: l.Shared, Active: l.Active,
-		Add:       bldForm{Base: base, CSRF: csrf, Families: bldFamilies(""), Files: bldFileInputs(nil), SubmitLabel: "Add profile"},
+		Add:       bldForm{Base: base, CSRF: csrf, Releases: bldTagChoices(h.bldReleaseTags(), ""), Families: bldFamilies(""), Files: bldFileInputs(nil), SubmitLabel: "Add profile"},
 		AddShared: bldSharedForm{Base: base, CSRF: csrf, Texts: bldTextInputs(nil, true), SubmitLabel: "Add shared part"},
-		AddGenerated: bldGenForm{Base: base, CSRF: csrf, Families: bldFamilies(""), Shared: bldSharedOptions(l.Shared, 0),
+		AddGenerated: bldGenForm{Base: base, CSRF: csrf, Releases: bldTagChoices(h.bldReleaseTags(), ""), Families: bldFamilies(""), Shared: bldSharedOptions(l.Shared, 0),
 			Texts: bldTextInputs(nil, false), SubmitLabel: "Add generated profile"}}, nil
 }
 
@@ -428,13 +475,14 @@ func (h *handler) builderPage(w http.ResponseWriter, r *http.Request) {
 type builderUpload struct {
 	Profile, Name, Family, Env, Tag string
 	Kind, Shared, Port              string
+	Follow                          bool // follow_releases: the switch is on; a missing part is off (#898)
 	Fields                          builder.SharedFields
 	Clear                           []string
 	Files                           map[string][]byte
 }
 
 // maxBuilderParts bounds the parts of one upload. The largest form, a shared part's, has thirteen (profile, name,
-// six fields, two boxes, up to four Clear boxes, or kind instead of profile); the upload form has nine.
+// six fields, two boxes, up to four Clear boxes, or kind instead of profile); the upload form has ten.
 const maxBuilderParts = 16
 
 // readBuilderUpload reads the multipart body as a stream (no form parsing, so no file spills to disk). Only the
@@ -511,6 +559,14 @@ func (h *handler) readBuilderUpload(w http.ResponseWriter, r *http.Request, even
 			up.Kind = string(b)
 		case "shared":
 			up.Shared = string(b)
+		case "follow_releases":
+			// A checkbox posts its value when on and nothing when off, so a missing part is off and the one
+			// value is "true". Whether this profile may follow is the service's rule, not this page's.
+			if string(b) != "true" {
+				h.builderRefused(w, r, event, "", up.Name, http.StatusBadRequest, msgBuilderBadFollow)
+				return up, false
+			}
+			up.Follow = true
 		case builder.FieldMQTTHost:
 			up.Fields.MQTTHost = strings.TrimSpace(string(b))
 		case builder.FieldMQTTPort:
@@ -604,7 +660,7 @@ func fileNames(files map[string][]byte) []string {
 }
 
 func profileDetail(p model.BuildProfile, files []string) map[string]any {
-	return map[string]any{"name": p.Name, "family": string(p.Family), "env": p.Env, "tasmota": p.TasmotaTag, "files": files}
+	return map[string]any{"name": p.Name, "family": string(p.Family), "env": p.Env, "tasmota": p.TasmotaTag, "follow": p.FollowReleases, "files": files}
 }
 
 func profileTarget(id model.BuildProfileID) string {
@@ -630,7 +686,7 @@ func (h *handler) builderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.d.Builder.CreateProfile(r.Context(), actor(r), builder.ProfileInput{Name: up.Name, Family: model.ChipFamily(up.Family),
-		Env: up.Env, TasmotaTag: up.Tag, Files: up.Files})
+		Env: up.Env, TasmotaTag: up.Tag, FollowReleases: up.Follow, Files: up.Files})
 	if err != nil {
 		h.builderInvalid(w, r, "firmware.builder.profile.create", "", up.Name, err)
 		return
@@ -661,7 +717,8 @@ func (h *handler) builderUpdate(w http.ResponseWriter, r *http.Request) {
 		h.builderSave(w, r, cur, up)
 		return
 	}
-	in := builder.ProfileInput{Name: cur.Name, Family: cur.Family, Env: cur.Env, TasmotaTag: cur.TasmotaTag, Files: up.Files}
+	// The switch is posted whole like a shared part's fields: a missing part is off, which a checkbox needs to say off.
+	in := builder.ProfileInput{Name: cur.Name, Family: cur.Family, Env: cur.Env, TasmotaTag: cur.TasmotaTag, FollowReleases: up.Follow, Files: up.Files}
 	if up.Name != "" {
 		in.Name = up.Name
 	}
@@ -692,7 +749,8 @@ func (h *handler) builderSave(w http.ResponseWriter, r *http.Request, cur model.
 	if cur.ID == 0 && up.Kind == string(model.BuildKindShared) {
 		kind = model.BuildKindShared
 	}
-	in := builder.ProfileInput{Kind: kind, Name: cur.Name, Family: cur.Family, Env: cur.Env, TasmotaTag: cur.TasmotaTag, SharedID: cur.SharedID, Files: up.Files}
+	in := builder.ProfileInput{Kind: kind, Name: cur.Name, Family: cur.Family, Env: cur.Env, TasmotaTag: cur.TasmotaTag, SharedID: cur.SharedID,
+		FollowReleases: up.Follow, Files: up.Files}
 	for _, c := range up.Clear {
 		if slices.Contains(builder.TextFiles, c) {
 			in.Remove = append(in.Remove, c)
@@ -803,7 +861,18 @@ func changedFields(before builder.SharedView, in builder.ProfileInput) []string 
 
 // bldBuildText says what Build does, as one sentence with its values inside.
 func bldBuildText(p model.BuildProfile) string {
+	if p.TasmotaTag == builderapi.Development {
+		return fmt.Sprintf("Build the newest commit of Tasmota's development branch for %s from this profile. It takes a few minutes, and only one build runs at a time.", p.Family)
+	}
 	return fmt.Sprintf("Build the firmware of Tasmota %s for %s from this profile. It takes a few minutes, and only one build runs at a time.", p.TasmotaTag, p.Family)
+}
+
+// msgBldFollows is the sentence a release profile with the switch on adds to its Build card.
+const msgBldFollows = "TasmoFleet also builds it for each new Tasmota release."
+
+// msgBldStartedBySystem says who started a build the service started itself when a new release came out (#898).
+func msgBldStartedBySystem(tag string) string {
+	return "TasmoFleet for release " + tag
 }
 
 // bldRunningText is the line of the banner that points at the build that runs now.
@@ -813,12 +882,39 @@ func bldRunningText(b model.FirmwareBuild) string {
 
 // bldFacts are the facts of a build as rows; an instant is a <time> element the browser repaints.
 func bldFacts(d bldBuild) []ui.KVRow {
-	rows := []ui.KVRow{{Key: "Started by", Value: d.By}, {Key: "Started", At: d.B.StartedAt}}
+	by := d.By
+	if d.B.StartedBy == bldSystemActor {
+		by = msgBldStartedBySystem(d.B.TasmotaTag)
+	}
+	rows := []ui.KVRow{{Key: "Started by", Value: by}, {Key: "Started", At: d.B.StartedAt}}
 	if !d.B.FinishedAt.IsZero() {
 		rows = append(rows, ui.KVRow{Key: "Ended", At: d.B.FinishedAt})
 	}
+	// What the build was made from, as the builder reported it: left out while it is empty (a running, failed or
+	// pre-0.55 build). The commit links to Tasmota's repository; the core stored it only as a full commit hash.
+	if v := d.B.SourceVersion; v != "" {
+		rows = append(rows, ui.KVRow{Key: "Version", Value: v, Mono: true})
+	}
+	if c := d.B.SourceCommit; c != "" {
+		rows = append(rows, ui.KVRow{Key: "Commit", Value: bldShortCommit(c), Mono: true, Href: bldCommitURL(c), Title: c})
+	}
 	return append(rows, ui.KVRow{Key: "Inputs", Value: shortHash(d.B.InputsSHA256), Mono: true})
 }
+
+// bldSystemActor is the actor key of the builds the service starts itself: the "system" of package builder, the key
+// of systemActors that principals.go turns into "System".
+const bldSystemActor = "system"
+
+// bldShortCommit is the first seven characters of a commit hash.
+func bldShortCommit(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+// bldCommitURL is the page of a commit in Tasmota's repository.
+func bldCommitURL(sha string) string { return "https://github.com/arendst/Tasmota/commit/" + sha }
 
 // ---- a profile ----
 
@@ -917,10 +1013,10 @@ func (h *handler) builderProfileData(w http.ResponseWriter, r *http.Request) (bl
 				d.SharedName = row.P.Name
 			}
 		}
-		d.ChangeGen = bldGenForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
+		d.ChangeGen = bldGenForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Releases: bldTagChoices(h.bldReleaseTags(), p.TasmotaTag), Follow: p.FollowReleases, Base: base, CSRF: csrf,
 			Families: bldFamilies(string(p.Family)), Shared: bldSharedOptions(l.Shared, p.SharedID), Texts: bldTextInputs(p.Files, false), SubmitLabel: "Save changes"}
 	case model.BuildKindFiles:
-		d.Change = bldForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Base: base, CSRF: csrf,
+		d.Change = bldForm{ID: p.ID, Name: p.Name, Family: string(p.Family), Env: p.Env, Tag: p.TasmotaTag, Releases: bldTagChoices(h.bldReleaseTags(), p.TasmotaTag), Follow: p.FollowReleases, Base: base, CSRF: csrf,
 			Families: bldFamilies(string(p.Family)), Files: bldFileInputs(p.Files), SubmitLabel: "Save changes"}
 	}
 	now, ok := h.bldInputs(r.Context(), p)

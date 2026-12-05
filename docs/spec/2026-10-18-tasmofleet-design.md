@@ -1161,6 +1161,16 @@ from the stored builds, so it heals after a restart; while follow is on it also 
 is kept in memory, checks are serialised by their own mutex (taken before the service's lock, never under it), and
 nothing is pruned for it.
 
+The pages (#898). The Tasmota field of both profile forms is a select of the tags of the cached release index
+(`firmware.CachedLister`, read without a fetch, filtered by `builderapi.ValidRef`, newest first; a stored tag the index
+lacks is added in its place), then Development; with no index it is the text input, whose pattern also accepts
+`development`. The switch (`follow_releases`, value `true`; a missing part is off, any other value is a 400) is passed
+to the service as `ProfileInput.FollowReleases` on every save of a profile: the pages decide nothing about it, the
+service's refusal for a development profile and a shared part shows as 422 and is audited. The stylesheet alone hides
+the switch while Development is chosen and the switch is off. A build page shows the build's `source_version` and
+`source_commit` (linked to the commit in Tasmota's repository), and "TasmoFleet for release vX" for a build started by
+`system`; the update page labels a development image "Built (development): profile (version)".
+
 ---
 
 ## 9. OTA state machine (package `ota`)
