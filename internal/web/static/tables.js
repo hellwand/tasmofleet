@@ -1297,8 +1297,11 @@
   }
 
   // A swap replaces the table and its resize handles: keep the layout the user just set
-  // (unless the server already had it when the update was requested) and the handle focus.
-  var heldHandle = null;
+  // (unless the server already had it when the update was requested) and the keyboard focus.
+  // held: the control that had the focus when a swap of its box began, by that box (the list, a
+  // cell): {handle} for a resize handle, {ctl} for any other control of a table or phone card (see
+  // holdFocus). It lives from the start of the swap until the box has settled.
+  var held = new Map();
   // the column drag in progress ({key, apply(table)}): a swap mid-drag lays the new table out with it
   var resizing = null;
   // beforeSend cannot be cancelled (beforeRequest can, and then no afterRequest follows); the
@@ -1332,21 +1335,23 @@
         },
       );
     }
-    var table =
-      a &&
-      a.classList &&
-      a.classList.contains("colhandle") &&
-      t &&
-      t.contains(a)
-        ? a.closest("table[data-table]")
-        : null;
-    heldHandle = table
-      ? { table: table.getAttribute("data-table"), n: a.getAttribute("data-n") }
-      : null;
+    // a swap that is cancelled (select.js defers a reload while a menu is open, an error response) has
+    // nothing to restore: the focus never left
+    hold(t, e.detail && e.detail.shouldSwap === false ? null : holdFocus(a, t));
+  });
+  // A live cell swaps by itself (a power switch after a toggle, a status that changed) and fires no
+  // htmx:beforeSwap: the extension swaps in its own task after htmx:sseBeforeMessage. A cell that
+  // live.js found unchanged has been cancelled by then and is not touched.
+  document.addEventListener("htmx:sseBeforeMessage", function (e) {
+    var a = document.activeElement;
+    if (!e.defaultPrevented && a && e.target.contains(a)) {
+      hold(e.target, holdFocus(a, e.target));
+    }
   });
   document.addEventListener("htmx:afterSwap", function (e) {
     var t = e.detail && e.detail.target;
     if (!t) {
+      restoreHeldFocus(e.target);
       return;
     }
     var requested = (e.detail.xhr && started.get(e.detail.xhr)) || 0;
@@ -1395,7 +1400,7 @@
       },
     );
     restoreScroll(t);
-    restoreHandleFocus();
+    restoreHeldFocus(t);
   });
   // after the fit: the frame's scroll range is the table's width, which the fit sets
   function restoreScroll(t) {
@@ -1420,28 +1425,206 @@
     refreshHandles(table);
     refreshDrag(table);
   }
-  // The new table has no handles until refreshHandles runs, and until then the focus sits on
-  // the page: arrow keys in that gap would go nowhere. So the handles are made and the focus
-  // is put back as soon as the content is in (afterSwap), and again once it has settled.
-  function restoreHandleFocus() {
-    if (!heldHandle) {
-      return;
-    }
-    var table = document.querySelector(
-      'table[data-table="' + heldHandle.table + '"]',
+  // A list reload (#devtable, after every device event) throws the focused control away, and htmx
+  // gives the focus back only to an element with an id (the name link has one, nothing else does): a
+  // person on the keyboard or a screen reader lost their place in the list every few seconds, and a
+  // Tab pressed after a reload started again at the top of the page (#1568, #1522). So the control
+  // that has the focus when a swap begins is noted by what it is, not by an id: the table, the
+  // device of its row (data-id; the header for a header cell), the column (its id: the order may have
+  // changed) and its place among the controls of the cell; a phone card by its device and its place
+  // among the controls of the card. The new content gets the focus back in the swap's own task,
+  // before anything can be typed, and again once it has settled.
+  var CTL =
+    'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]';
+  // the controls of a cell or card that take the focus, in document order (the resize handle has its
+  // own record: it exists only once refreshHandles has made it)
+  function ctls(root) {
+    return Array.prototype.filter.call(
+      root.querySelectorAll(CTL),
+      function (c) {
+        return !c.disabled && !c.classList.contains("colhandle");
+      },
     );
-    if (!table) {
-      return;
-    }
-    refreshHandles(table);
-    var h = table.querySelector('.colhandle[data-n="' + heldHandle.n + '"]');
-    if (h) {
-      h.focus();
+  }
+  // note (or, with null, forget) the focus of the box t; the boxes that have left the page are dropped
+  function hold(t, rec) {
+    held.forEach(function (_, box) {
+      if (!box.isConnected) {
+        held.delete(box);
+      }
+    });
+    if (rec) {
+      held.set(t, rec);
+    } else {
+      held.delete(t);
     }
   }
-  document.addEventListener("htmx:afterSettle", function () {
-    restoreHandleFocus();
-    heldHandle = null;
+  function holdFocus(a, t) {
+    if (
+      !(t instanceof Element) ||
+      !a ||
+      a === document.body ||
+      !t.contains(a)
+    ) {
+      return null;
+    }
+    var table = a.closest("table[data-table]");
+    if (a.classList.contains("colhandle")) {
+      return table
+        ? {
+            target: t,
+            handle: {
+              table: table.getAttribute("data-table"),
+              n: a.getAttribute("data-n"),
+            },
+          }
+        : null;
+    }
+    var cell = table ? a.closest("td, th") : null;
+    var box = table ? cell : a.closest("li.dcard");
+    if (!box || !t.contains(box)) {
+      // a control of the list box that is in no cell or card (the Columns button, the "Clear filters"
+      // link of a list that matches nothing): kept by its place among the controls of the box
+      return { target: t, ctl: { box: true, pos: ctls(t).indexOf(a) } };
+    }
+    var unit = table ? cell.parentElement : box;
+    var col = table ? cols(table)[cell.cellIndex] : null;
+    return {
+      target: t,
+      ctl: {
+        table: table ? table.getAttribute("data-table") : null,
+        head: !!(table && a.closest("thead")),
+        id: unit.getAttribute("data-id"),
+        index: Array.prototype.indexOf.call(unit.parentElement.children, unit),
+        col: col ? col.id : null,
+        cell: cell ? cell.cellIndex : 0,
+        pos: ctls(box).indexOf(a),
+      },
+    };
+  }
+  // the controls of one cell or card, the one at place pos first, then the nearest
+  function byPlace(list, pos) {
+    return list.slice().sort(function (x, y) {
+      return Math.abs(list.indexOf(x) - pos) - Math.abs(list.indexOf(y) - pos);
+    });
+  }
+  // Where the focus can go, best first: the same control, the other controls of its cell, the row
+  // (or card) that now stands at the old place, the controls of the box. In a header: the same cell,
+  // then the columns on either side.
+  function focusCandidates(t, k) {
+    var out = [];
+    if (k.box) {
+      return byPlace(ctls(t), k.pos);
+    }
+    var table =
+      k.table && t.querySelector('table[data-table="' + k.table + '"]');
+    if (table) {
+      var colIndex = cols(table).findIndex(function (c) {
+        return c.id === k.col;
+      });
+      if (colIndex < 0) {
+        colIndex = k.cell;
+      }
+      if (k.head) {
+        var heads = table.tHead
+          ? Array.prototype.slice.call(table.tHead.rows[0].cells)
+          : [];
+        heads.sort(function (x, y) {
+          return (
+            Math.abs(x.cellIndex - colIndex) - Math.abs(y.cellIndex - colIndex)
+          );
+        });
+        heads.forEach(function (c, i) {
+          out = out.concat(i === 0 ? byPlace(ctls(c), k.pos) : ctls(c));
+        });
+      } else {
+        var rows = table.tBodies.length
+          ? Array.prototype.slice.call(table.tBodies[0].rows)
+          : [];
+        var same = rows.filter(function (r) {
+          return r.getAttribute("data-id") === k.id;
+        })[0];
+        var near = rows[Math.min(k.index, rows.length - 1)];
+        [same, near].forEach(function (r) {
+          if (r) {
+            out = out.concat(
+              byPlace(ctls(r.cells[colIndex] || r), k.pos),
+              ctls(r),
+            );
+          }
+        });
+      }
+    } else if (!k.table) {
+      var cards = Array.prototype.slice.call(t.querySelectorAll("li.dcard"));
+      var sameCard = cards.filter(function (c) {
+        return c.getAttribute("data-id") === k.id;
+      })[0];
+      var nearCard = cards[Math.min(k.index, cards.length - 1)];
+      [sameCard, nearCard].forEach(function (c) {
+        if (c) {
+          out = out.concat(byPlace(ctls(c), k.pos));
+        }
+      });
+    }
+    return out.concat(byPlace(ctls(t), k.pos));
+  }
+  function takeFocus(el) {
+    el.focus({ preventScroll: true });
+    return document.activeElement === el;
+  }
+  // The new table has no handles until refreshHandles runs, and until then the focus sits on
+  // the page: arrow keys in that gap would go nowhere. So the handles are made and the focus
+  // is put back as soon as the content is in (afterSwap), and again once it has settled. It acts
+  // only when the focus is lost: htmx has already given it back to an element with an id, and a
+  // person who moved on (or was never in the list) keeps theirs. The frame's scroll was put back
+  // just before (restoreScroll), so the focus does not scroll.
+  function restoreHeldFocus(t) {
+    var h = held.get(t);
+    var a = document.activeElement;
+    if (!h || !t.isConnected || (a && a !== document.body && a.isConnected)) {
+      return;
+    }
+    var k = h.ctl;
+    if (h.handle) {
+      var table = t.querySelector('table[data-table="' + h.handle.table + '"]');
+      if (table) {
+        refreshHandles(table);
+        var hd = table.querySelector('.colhandle[data-n="' + h.handle.n + '"]');
+        if (hd && takeFocus(hd)) {
+          return;
+        }
+      }
+      // no such handle any more (a column was hidden, the window is a phone's): the header's controls
+      k = { table: h.handle.table, head: true, col: null, cell: 0, pos: 0 };
+    }
+    var list = focusCandidates(t, k);
+    for (var i = 0; i < list.length; i++) {
+      if (takeFocus(list[i])) {
+        return;
+      }
+    }
+    // nothing in the box takes the focus (a filter that matches nothing): the box itself, never the page
+    var box = t;
+    if (!box.hasAttribute("tabindex")) {
+      box.setAttribute("tabindex", "-1");
+      box.addEventListener(
+        "blur",
+        function () {
+          box.removeAttribute("tabindex");
+        },
+        { once: true },
+      );
+    }
+    takeFocus(box);
+  }
+  document.addEventListener("htmx:afterSettle", function (e) {
+    var t = (e.detail && e.detail.target) || e.target;
+    restoreHeldFocus(t);
+    held.delete(t);
+  });
+  // a swap that failed half way has no settle: nothing is restored later
+  document.addEventListener("htmx:swapError", function () {
+    held.clear();
   });
 
   // ---- autofit: double-click (or Enter on) a handle fits the column to its content ----

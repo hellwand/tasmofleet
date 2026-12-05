@@ -6,8 +6,10 @@ import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from
 // WCAG 2.2 AA failures of the layout that #1170 measured: the 24 px target of a sort link (2.5.8, #1272), the full
 // name of a device under the text-spacing override (1.4.12, #1273) and focus that ends under a fixed bar or a pinned
 // table column (2.4.11, #1274, #1275). Each check reads what the page does with the keyboard, so a
-// stylesheet that stops doing it fails here whatever rule it moved. No timing of a live swap is waited for: the poll
-// interval is an hour, so nothing replaces a row while a walk is under way.
+// stylesheet that stops doing it fails here whatever rule it moved. The poll interval is an hour, but the list still
+// reloads under a walk: every device event (a probe, an inventory publish of the simulated fleet coming online) reloads
+// #devtable 0.5 s later. The reload keeps the keyboard focus on the control it replaced (#1568), so a walk needs
+// no quiet moment before it starts, and no timer to wait one out.
 let app: App;
 let env: Devenv;
 const adm = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
@@ -319,8 +321,176 @@ test("keyboard focus in a scrolled table is never under a pinned column and does
   // start at the first control of the header and walk the header and the rows: a header cell's sort link and resize
   // handle are the controls that lie between the pinned groups
   await page.locator("#devtable thead").locator("a, button, input, [tabindex]").first().focus();
+  // The first Tab must start from here: the frame still scrolled and the focus in the header. A list reload between
+  // the focus and the first Tab used to drop the focus to the page (#1522, #1568) and the Tab left the table.
+  expect(await frame.evaluate((f: HTMLElement) => f.scrollLeft), "the table is still scrolled sideways before the first Tab").toBeGreaterThan(100);
+  expect(await page.evaluate(() => !!document.activeElement?.closest("#devtable thead")), "the focus sits in the header before the first Tab").toBe(true);
   const { problems, pinnedStops, scrolledStops } = await walkTable(page, 120);
   expect(scrolledStops, "stops of the walk in a table that is scrolled sideways").toBeGreaterThan(5);
   expect(pinnedStops, "stops of the walk in a pinned cell").toBeGreaterThan(0);
   expect(problems, "focused controls under a pinned column, or a table moved by a pinned cell").toEqual([]);
+});
+
+/**
+ * #1568: a device event reloads #devtable (innerHTML) 0.5 s after the last one of a burst, which throws away the
+ * element that has the keyboard focus. A person who walks the list with the keyboard, or hears it through a screen
+ * reader, then starts again from the top of the page every few seconds (WCAG 2.4.3, focus order). The reload must
+ * put the focus back on the same control, found by what it is (its table, row, column and place in the cell), not by
+ * an id that only the name link has. These helpers fire the reload the way a device event does (sse:resync on
+ * #devtable) and wait for the settle of the request they saw swap.
+ */
+async function describeFocus(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body) return "BODY";
+    const row = a.closest("tr, li.dcard") as HTMLElement | null;
+    const cell = a.closest("td, th") as HTMLTableCellElement | null;
+    const where = row ? (row.closest("thead") ? "header" : `row ${row.dataset.id}`) : a.closest("#devtable") ? "in the list" : "outside the list";
+    const name = a.getAttribute("aria-label") ?? a.getAttribute("aria-labelledby") ?? a.textContent?.trim().slice(0, 30) ?? "";
+    return `${a.tagName.toLowerCase()} ${a.getAttribute("type") ?? a.getAttribute("role") ?? ""} "${name}" in ${where}, column ${cell?.cellIndex ?? "-"}`;
+  });
+}
+
+/** reloadList fires the list's own reload trigger and resolves once the table of that request is swapped and settled */
+async function reloadList(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let request: unknown = null;
+        const onSwap = (e: Event) => {
+          if ((e.target as Element).id === "devtable") request = (e as CustomEvent<{ xhr: XMLHttpRequest }>).detail.xhr;
+        };
+        const onSettle = (e: Event) => {
+          if ((e.target as Element).id !== "devtable" || request === null) return;
+          if ((e as CustomEvent<{ xhr: XMLHttpRequest }>).detail.xhr !== request) return;
+          document.removeEventListener("htmx:afterSwap", onSwap);
+          document.removeEventListener("htmx:afterSettle", onSettle);
+          done();
+        };
+        document.addEventListener("htmx:afterSwap", onSwap);
+        document.addEventListener("htmx:afterSettle", onSettle);
+        (window as unknown as { htmx: { trigger(s: string, n: string): void } }).htmx.trigger("#devtable", "sse:resync");
+      }),
+  );
+}
+
+// Kinds that fail today are the proof of the fix; "guard" kinds already worked (the name link has an id that htmx
+// restores, the resize handle is restored by tables.js) and stay here so a change cannot take them away again.
+const deskKinds: { kind: string; guard?: true; locator: string }[] = [
+  { kind: "Columns button (in the list box, in no cell)", locator: "#devtable details.colmenu > summary" },
+  { kind: "select-all box in the header", locator: "#devtable thead input[data-select-all]" },
+  { kind: "sort link in the header", locator: "#devtable thead th a >> nth=3" },
+  { kind: "resize handle (guard)", guard: true, locator: "#devtable thead .colhandle >> nth=2" },
+  { kind: "row checkbox", locator: "#devtable tbody tr >> nth=2 >> td.sel input" },
+  { kind: "name link of a row (guard)", guard: true, locator: "#devtable tbody tr >> nth=2 >> td.dv-name a" },
+  { kind: "address link of a row", locator: "#devtable tbody tr >> nth=2 >> td a.ext" },
+  { kind: "power switch of a row", locator: "#devtable tbody tr >> nth=2 >> td.pcell button" },
+];
+
+test("a list reload keeps the keyboard focus on the control it was on, in the header and in the rows (WCAG 2.4.3, #1568)", async ({ page }) => {
+  test.setTimeout(180_000);
+  await openSavedLayoutList(page, app.url, { width: ownerWindow });
+  const frame = page.locator("#devtable .tablescroll");
+  const max = await frame.evaluate((f: HTMLElement) => f.scrollWidth - f.clientWidth);
+  await frame.evaluate((f: HTMLElement, m) => (f.scrollLeft = Math.round(m / 2)), max);
+  const results: { kind: string; before: string; after: string; scrollKept: boolean }[] = [];
+  const expected: typeof results = [];
+  for (const k of deskKinds) {
+    const el = page.locator(k.locator);
+    if ((await el.count()) === 0 || !(await el.isEnabled())) throw new Error(`${k.kind}: no enabled control at ${k.locator}`);
+    await el.focus();
+    const before = await describeFocus(page);
+    const left = await frame.evaluate((f: HTMLElement) => f.scrollLeft);
+    await reloadList(page);
+    results.push({ kind: k.kind, before, after: await describeFocus(page), scrollKept: Math.abs((await frame.evaluate((f: HTMLElement) => f.scrollLeft)) - left) < 1 });
+    expected.push({ kind: k.kind, before, after: before, scrollKept: true });
+  }
+  expect(results, "the control that had the focus still has it after the list reloaded, and the table did not move").toEqual(expected);
+});
+
+test("a list reload keeps the keyboard focus on a phone card (WCAG 2.4.3, #1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setExtraHTTPHeaders(adm);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(app.url + "/devices");
+  await expect(page.locator("#devtable li.dcard").first()).toBeVisible({ timeout: 40_000 });
+  const results: { kind: string; before: string; after: string }[] = [];
+  const expected: typeof results = [];
+  for (const [kind, locator] of [
+    ["card checkbox", "#devtable li.dcard >> nth=2 >> .dcard-sel input"],
+    ["card title link", "#devtable li.dcard >> nth=2 >> a.dcard-title"],
+    ["card power switch", "#devtable li.dcard >> nth=2 >> .pcell button"],
+  ]) {
+    const el = page.locator(locator);
+    if ((await el.count()) === 0 || !(await el.isEnabled())) throw new Error(`${kind}: no enabled control at ${locator}`);
+    await el.focus();
+    const before = await describeFocus(page);
+    await reloadList(page);
+    results.push({ kind, before, after: await describeFocus(page) });
+    expected.push({ kind, before, after: before });
+  }
+  expect(results, "the card control that had the focus still has it after the list reloaded").toEqual(expected);
+});
+
+test("a list reload puts the focus on a neighbour when its control is gone, and never takes it from outside the list (WCAG 2.4.3, #1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSavedLayoutList(page, app.url, { width: ownerWindow });
+  const row = (n: number) => page.locator(`#devtable tbody tr >> nth=${n}`);
+  const idOf = (n: number) => row(n).getAttribute("data-id");
+  const gone = await idOf(2);
+  const next = await idOf(3);
+  expect(gone && next && gone !== next, "two rows to work with").toBeTruthy();
+  // the device of the focused row leaves the list (deleted, or filtered out by a change of its state): the response
+  // of the next reload is the real one without that row
+  await page.route("**/devices/table?*", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text()).replace(new RegExp(`<tr data-id="${gone}">[\\s\\S]*?</tr>`), "");
+    await route.fulfill({ response: res, body });
+  });
+  await row(2).locator("td.sel input").focus();
+  await reloadList(page);
+  expect(await describeFocus(page), "the focus moved on to the checkbox of the row that took its place").toContain(`row ${next}, column 0`);
+  expect(await describeFocus(page)).toContain("input checkbox");
+  await page.unroute("**/devices/table?*");
+
+  // every row gone (a filter that matches nothing): the focus must stay in the list box, not on the page
+  await page.route("**/devices/table?*", async (route) => {
+    await route.fulfill({ response: await route.fetch({ url: route.request().url() + "&q=no-such-device-anywhere" }) });
+  });
+  await row(0).locator("td.sel input").focus();
+  await reloadList(page);
+  expect(await page.evaluate(() => document.querySelector("#devtable table") === null), "the response has no table").toBe(true);
+  expect(await page.evaluate(() => !!document.activeElement?.closest("#devtable")), "the focus stays inside the list box").toBe(true);
+  // the "Clear filters" link of that answer is in no cell: a reload to the same answer keeps the focus on it
+  const clear = page.locator("#devtable a", { hasText: "Clear filters" });
+  await clear.focus();
+  const clearBefore = await describeFocus(page);
+  expect(clearBefore, "the focus is on the Clear filters link").toContain("Clear filters");
+  await reloadList(page);
+  expect(await describeFocus(page), "the Clear filters link still has the focus after the reload").toBe(clearBefore);
+  await page.unroute("**/devices/table?*");
+
+  // focus outside the list is never taken: the person is typing in the search field while the list reloads
+  await page.goto(app.url + "/devices");
+  await expect(page.locator("#devtable tbody tr").first()).toBeAttached({ timeout: 40_000 });
+  await page.locator("input.dv-q").focus();
+  await reloadList(page);
+  expect(await describeFocus(page), "the search field keeps the focus").toContain("Filter devices");
+});
+
+// The Power cell is also swapped by itself: a toggle is answered by the POST (the cell is its target) and by the
+// device's own state event (a live cell, which fires no htmx:beforeSwap). A person who flips a switch with the
+// keyboard keeps working on it: Space again must flip it back, which needs the focus to be where it was.
+test("a power switch keeps the keyboard focus after it was toggled with the keyboard (WCAG 2.4.3, #1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSavedLayoutList(page, app.url, { width: ownerWindow });
+  const sw = page.locator("#devtable tbody tr >> nth=2 >> td.pcell button");
+  await expect(sw).toBeEnabled();
+  const state = await sw.getAttribute("aria-checked");
+  await sw.focus();
+  const before = await describeFocus(page);
+  await page.keyboard.press("Space");
+  await expect(sw, "the device switched").not.toHaveAttribute("aria-checked", state!, { timeout: 20_000 });
+  await expect(sw, "the switch can be used again").toBeEnabled();
+  expect(await describeFocus(page), "the focus is still on the switch that was toggled").toBe(before);
 });
