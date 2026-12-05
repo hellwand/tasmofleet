@@ -20,7 +20,16 @@ func TestValidateRefusesWhatCouldEscapeTheBuild(t *testing.T) {
 		{"tag without patch", func(r *BuildRequest) { r.Tasmota = "v16.0" }},
 		{"pre-release tag", func(r *BuildRequest) { r.Tasmota = "v16.0.0-rc1" }},
 		{"option-like tag", func(r *BuildRequest) { r.Tasmota = "--upload-pack=touch" }},
-		{"branch name", func(r *BuildRequest) { r.Tasmota = "development" }},
+		// Besides release tags only the exact word "development" names a source (the head of Tasmota's development
+		// branch, #898): any other branch, a near miss or a partial tag would reach git's --branch as something
+		// the builder never meant to build.
+		{"other branch name", func(r *BuildRequest) { r.Tasmota = "develop" }},
+		{"capitalised development", func(r *BuildRequest) { r.Tasmota = "Development" }},
+		{"development with newline", func(r *BuildRequest) { r.Tasmota = "development\n" }},
+		{"development with space", func(r *BuildRequest) { r.Tasmota = "development " }},
+		{"major only", func(r *BuildRequest) { r.Tasmota = "v16" }},
+		{"dash", func(r *BuildRequest) { r.Tasmota = "-x" }},
+		{"empty tag", func(r *BuildRequest) { r.Tasmota = "" }},
 		{"tag with newline", func(r *BuildRequest) { r.Tasmota = "v1.2.3\n" }},
 		{"empty env", func(r *BuildRequest) { r.Env = "" }},
 		{"env with slash", func(r *BuildRequest) { r.Env = "../tasmota" }},
@@ -58,7 +67,7 @@ func TestValidateRefusesWhatCouldEscapeTheBuild(t *testing.T) {
 
 // A valid request must pass with its files decoded: tags with four parts (v8.5.1.1 style), the env names
 // Tasmota really uses, all four files at their full size (4 x 256 KiB is exactly the 1 MiB total), and no
-// files at all (a stock build of the env).
+// files at all (a stock build of the env), and the word "development" for the head of Tasmota's development branch.
 func TestValidateAcceptsRealRequests(t *testing.T) {
 	full := map[string]string{
 		FileUserConfigOverride: b64(MaxFileSize), FileCenv: b64(MaxFileSize),
@@ -69,6 +78,7 @@ func TestValidateAcceptsRealRequests(t *testing.T) {
 		{Tasmota: "v8.5.1.1", Env: "tasmota-sensors"},
 		{Tasmota: "v14.3.0", Env: "tasmota32c3_mine.v2", Files: full},
 		{Tasmota: "v16.0.0", Env: strings.Repeat("a", 64)},
+		{Tasmota: Development, Env: "tasmota", Files: map[string]string{FileCenv: b64(5)}}, // the development channel (#898)
 	}
 	for _, r := range cases {
 		files, err := r.Validate()

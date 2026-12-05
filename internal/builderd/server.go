@@ -137,7 +137,8 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	busy := s.cur != nil && s.cur.active()
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, builderapi.Health{Version: s.cfg.Version, PlatformIO: s.cfg.PlatformIO, Busy: busy})
+	writeJSON(w, http.StatusOK, builderapi.Health{Version: s.cfg.Version, PlatformIO: s.cfg.PlatformIO, Busy: busy,
+		Features: []string{builderapi.Development}})
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +199,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such build")
 		return
 	}
-	out := builderapi.Build{State: b.state, Error: b.errText, Started: timeOrNil(b.started), Finished: timeOrNil(b.finished)}
+	out := builderapi.Build{State: b.state, Error: b.errText, Started: timeOrNil(b.started), Finished: timeOrNil(b.finished),
+		Commit: b.commit, Version: b.version}
 	if b.image != nil {
 		img := *b.image
 		out.Image = &img

@@ -27,14 +27,24 @@ import (
 const testToken = "0123456789abcdef0123456789abcdef"
 
 // fakeSource writes a small Tasmota tree with the sample files where Tasmota keeps them (checked upstream at
-// v12.0.0, v13.0.0 and v16.0.0) and counts the fetches per tag.
+// v12.0.0, v13.0.0 and v16.0.0) and the version header, counts the fetches per tag and records where each
+// fetch and each commit read went.
 type fakeSource struct {
-	mu       sync.Mutex
-	fetches  map[string]int
-	noCA     bool  // a tag from before the local CA samples
-	err      error // fail the fetch after writing part of the tree
-	fetchLog string
+	mu        sync.Mutex
+	fetches   map[string]int
+	fetchDirs []string
+	noCA      bool  // a tag from before the local CA samples
+	err       error // fail the fetch after writing part of the tree
+	fetchLog  string
+	header    string // tasmota/include/tasmota_version.h; "" = 16.0.0.1 as upstream writes it
+	commitErr error
+	// commitSawProfile is set when Commit found a placed profile file in the tree: the commit and the version
+	// must be read before profile files or build code can change the tree.
+	commitSawProfile bool
 }
+
+// fakeCommit is the commit fakeSource reports for every tree.
+const fakeCommit = "0123456789abcdef0123456789abcdef01234567"
 
 func (f *fakeSource) Fetch(_ context.Context, tag, dir string, log io.Writer) error {
 	f.mu.Lock()
@@ -42,12 +52,18 @@ func (f *fakeSource) Fetch(_ context.Context, tag, dir string, log io.Writer) er
 		f.fetches = map[string]int{}
 	}
 	f.fetches[tag]++
+	f.fetchDirs = append(f.fetchDirs, dir)
+	header := f.header
 	f.mu.Unlock()
+	if header == "" {
+		header = "#define TASMOTA_SHA_SHORT\n\nconst uint32_t TASMOTA_VERSION = 0x10000001;   // 16.0.0.1\n"
+	}
 	files := map[string]string{
 		"tasmota/user_config_override_sample.h": "// sample",
 		"platformio_tasmota_cenv_sample.ini":    "; sample",
 		"platformio.ini":                        "[platformio]",
 		".git/HEAD":                             "ref",
+		versionHeader:                           header,
 	}
 	if !f.noCA {
 		files["tasmota/include/local_ca_data_sample.h"] = "// sample"
@@ -67,10 +83,31 @@ func (f *fakeSource) Fetch(_ context.Context, tag, dir string, log io.Writer) er
 	return f.err
 }
 
+func (f *fakeSource) Commit(_ context.Context, dir string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(dir, "tasmota", builderapi.FileUserConfigOverride)); err == nil {
+		f.commitSawProfile = true
+	}
+	if f.commitErr != nil {
+		return "", f.commitErr
+	}
+	return fakeCommit, nil
+}
+
 func (f *fakeSource) count(tag string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.fetches[tag]
+}
+
+func (f *fakeSource) lastFetchDir() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.fetchDirs) == 0 {
+		return ""
+	}
+	return f.fetchDirs[len(f.fetchDirs)-1]
 }
 
 type runCall struct {
@@ -296,8 +333,22 @@ func TestEveryRouteNeedsTheBearerToken(t *testing.T) {
 	if err := json.Unmarshal(resp.Body, &hl); err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("health = %d %v", resp.StatusCode, err)
 	}
-	if hl != (builderapi.Health{Version: "1.2.3", PlatformIO: "6.1.18", Busy: false}) {
+	if hl.Version != "1.2.3" || hl.PlatformIO != "6.1.18" || hl.Busy {
 		t.Fatalf("health = %+v", hl)
+	}
+}
+
+// Why (#898): TasmoFleet offers the development channel only when the builder says it can build it. A builder
+// from before this change answers health without the feature, so the word in the list is the only way a
+// TasmoFleet can tell the two apart before it sends a request the older builder would refuse.
+func TestHealthListsTheDevelopmentFeature(t *testing.T) {
+	h := newHarness(t, nil)
+	var hl builderapi.Health
+	if err := json.Unmarshal(h.call(http.MethodGet, "/v1/health", nil).Body, &hl); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(hl.Features, []string{builderapi.Development}) {
+		t.Fatalf("features = %v, want [development]", hl.Features)
 	}
 }
 
@@ -815,5 +866,141 @@ func TestBuildWritesStayOutOfTheCache(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tree, "build_output")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("build output reached the cache: %v", err)
+	}
+}
+
+// Why (#898): the development channel builds the head of Tasmota's development branch. That head moves, so a
+// development build never comes from or lands in the tag cache (a cached tree would be stale, and the cache is
+// named by release tags): each one clones afresh into its own work tree, which goes with the build because the
+// profile files are placed in it. TasmoFleet must learn what it got: the commit and the version the firmware
+// will report (16.0.0.1, as tasmota.ino prints it), read before profile files or build code touch the tree.
+func TestDevelopmentBuildClonesTheBranchHeadOutsideTheCache(t *testing.T) {
+	h := newHarness(t, nil)
+	for i := range 2 {
+		id := h.start(builderapi.Development, "tasmota", map[string]string{builderapi.FileUserConfigOverride: "profile"})
+		st := h.wait(id)
+		if st.State != builderapi.StateSucceeded || st.Commit != fakeCommit || st.Version != "16.0.0.1" {
+			t.Fatalf("development build %d = %+v, want succeeded with commit %s and version 16.0.0.1", i, st, fakeCommit)
+		}
+		src := filepath.Join(h.work, id, "src")
+		if got := h.src.lastFetchDir(); got != src {
+			t.Fatalf("development clone went to %s, want the build's own work tree %s", got, src)
+		}
+		if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("work tree after the build: %v, want gone", err)
+		}
+	}
+	if n := h.src.count(builderapi.Development); n != 2 {
+		t.Fatalf("development fetches = %d, want a fresh clone per build", n)
+	}
+	if entries, err := os.ReadDir(filepath.Join(h.cache, "src")); err != nil || len(entries) != 0 {
+		t.Fatalf("tag cache holds %d entries (err %v), want none from a development build", len(entries), err)
+	}
+	if h.src.commitSawProfile {
+		t.Fatal("the commit was read after the profile files were placed")
+	}
+	if tree, err := h.s.cache.get(context.Background(), builderapi.Development, io.Discard); err == nil || tree != "" {
+		t.Fatalf("cache.get(development) = %q, %v; development must never name a cache directory", tree, err)
+	}
+}
+
+// Why (#898, decided for 0.55.0): a release build's version is its validated tag. It does not read the header,
+// so a tag whose header differs (older tags keep it elsewhere or in another form) cannot fail a release build
+// that worked before. The commit is reported for every build.
+func TestReleaseBuildReportsTheTagVersionWithoutReadingTheHeader(t *testing.T) {
+	h := newHarness(t, nil)
+	h.src.header = "// no version in this tree"
+	st := h.wait(h.start("v15.0.1", "tasmota32", nil))
+	if st.State != builderapi.StateSucceeded || st.Version != "15.0.1" || st.Commit != fakeCommit {
+		t.Fatalf("release build = %+v, want succeeded with version 15.0.1 and commit %s", st, fakeCommit)
+	}
+}
+
+// Why (#898): TasmoFleet files a development image under the version the device will report. A development tree
+// whose version cannot be read must fail the build with a fixed text (never the header content, which build code
+// may have written), not succeed with an empty or guessed version.
+func TestDevelopmentBuildWithoutAReadableVersionFails(t *testing.T) {
+	const marker = "header-content-marker"
+	h := newHarness(t, nil)
+	h.src.header = "const uint32_t TASMOTA_VERSION = 0x1000001; // " + marker + "\n"
+	st := h.wait(h.start(builderapi.Development, "tasmota", nil))
+	if st.State != builderapi.StateFailed || st.Error != errTextVersion || st.Commit != "" || st.Version != "" {
+		t.Fatalf("build = %+v, want failed with %q and no commit or version", st, errTextVersion)
+	}
+	if h.run.n() != 0 {
+		t.Fatal("pio ran although the version could not be read")
+	}
+	if strings.Contains(h.logBuf.String(), marker) {
+		t.Fatalf("the builder's own log carries header content:\n%s", h.logBuf.String())
+	}
+}
+
+// Why (#898): the commit tells TasmoFleet which source an image was built from. A tree whose commit cannot be read
+// fails the build with a fixed text before pio runs, and a failed build reports neither commit nor version, so
+// TasmoFleet never files an image under a source it did not get.
+func TestBuildWithoutACommitFailsAndFailedBuildsReportNoSource(t *testing.T) {
+	h := newHarness(t, nil)
+	h.src.commitErr = errors.New("git said: secret-ish output")
+	st := h.wait(h.start("v15.0.1", "tasmota32", nil))
+	if st.State != builderapi.StateFailed || st.Error != errTextCommit || st.Commit != "" || st.Version != "" {
+		t.Fatalf("build = %+v, want failed with %q and no commit or version", st, errTextCommit)
+	}
+	if h.run.n() != 0 {
+		t.Fatal("pio ran although the commit could not be read")
+	}
+	h.src.commitErr = nil
+	h.run.fn = func(context.Context, string, []string, io.Writer) error { return errors.New("exit status 1") }
+	st = h.wait(h.start(builderapi.Development, "tasmota", nil))
+	if st.State != builderapi.StateFailed || st.Commit != "" || st.Version != "" {
+		t.Fatalf("failed build = %+v, want no commit or version", st)
+	}
+}
+
+// The default source reads the commit with git's own rev-parse in the build's tree, through the same runner and
+// child environment as the clone (process group, no token). Only exactly 40 hex digits count; anything else is a
+// fixed error that does not carry git's output (it comes from the tree's side of the build).
+func TestGitSourceReadsTheCommit(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	for _, tc := range []struct {
+		name   string
+		output string
+		err    error
+		ok     bool
+	}{
+		{"hash", hash + "\n", nil, true},
+		{"short hash", hash[:39] + "\n", nil, false},
+		{"upper case", strings.ToUpper(hash) + "\n", nil, false},
+		{"extra line", hash + "\nwarning: leak-marker\n", nil, false},
+		{"empty", "", nil, false},
+		{"git failed", "fatal: leak-marker\n", errors.New("exit status 128"), false},
+		{"huge output", strings.Repeat("a", 8<<10), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &fakeRunner{fn: func(_ context.Context, _ string, _ []string, out io.Writer) error {
+				_, _ = io.WriteString(out, tc.output) // a test buffer
+				return tc.err
+			}}
+			g := gitSource{url: TasmotaRepo, runner: r, env: []string{"HOME=/h"}}
+			got, err := g.Commit(context.Background(), "/work/id/src")
+			if r.n() != 1 {
+				t.Fatalf("runner calls = %d, want one git rev-parse", r.n())
+			}
+			if want := []string{"git", "rev-parse", "--verify", "HEAD"}; !slices.Equal(r.calls[0].argv, want) ||
+				r.calls[0].dir != "/work/id/src" || !slices.Equal(r.calls[0].env, []string{"HOME=/h"}) {
+				t.Fatalf("call = %+v", r.calls[0])
+			}
+			if tc.ok {
+				if err != nil || got != hash {
+					t.Fatalf("Commit = %q, %v; want %s", got, err, hash)
+				}
+				return
+			}
+			if err == nil || got != "" {
+				t.Fatalf("Commit = %q, %v; want an error", got, err)
+			}
+			if strings.Contains(err.Error(), "leak-marker") || strings.Contains(err.Error(), hash[:39]) {
+				t.Fatalf("error carries git output: %v", err)
+			}
+		})
 	}
 }

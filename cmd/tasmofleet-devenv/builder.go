@@ -71,22 +71,31 @@ func startBuilder(goos, fixtures, bind string) (vars string, stop func(), err er
 	return fmt.Sprintf("DEVENV_BUILDER_URL=http://%s\nDEVENV_BUILDER_TOKEN=%s\n", addr, BuilderToken), stop, nil
 }
 
-// fakeTree is a Tasmota tree with only the sample files the builder places the profile files next to.
+// fakeTree is a Tasmota tree with only the sample files the builder places the profile files next to and the
+// version header, which a development build reads: every development build is 16.0.0.1 at fakeCommit.
 type fakeTree struct{}
 
+// fakeCommit is the commit every fake tree reports.
+const fakeCommit = "0000000000000000000000000000000000c0ffee"
+
 func (fakeTree) Fetch(_ context.Context, tag, dir string, log io.Writer) error {
-	for _, p := range []string{"tasmota/user_config_override_sample.h", "platformio_tasmota_cenv_sample.ini",
-		"tasmota/include/local_ca_descriptor_sample.h", "tasmota/include/local_ca_data_sample.h"} {
+	for p, content := range map[string]string{
+		"tasmota/user_config_override_sample.h": "", "platformio_tasmota_cenv_sample.ini": "",
+		"tasmota/include/local_ca_descriptor_sample.h": "", "tasmota/include/local_ca_data_sample.h": "",
+		"tasmota/include/tasmota_version.h": "const uint32_t TASMOTA_VERSION = 0x10000001;   // 16.0.0.1\n",
+	} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, p), nil, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o600); err != nil {
 			return err
 		}
 	}
 	_, err := fmt.Fprintf(log, "devenv: fake clone of Tasmota %s\n", tag)
 	return err
 }
+
+func (fakeTree) Commit(context.Context, string) (string, error) { return fakeCommit, nil }
 
 // fakePIO stands in for "pio run -e <env>".
 type fakePIO struct{ fixtures string }
