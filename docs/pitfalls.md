@@ -388,13 +388,20 @@ means nothing stops you: you have to know it. The full working rules are in
   unprivileged process can bind.
 - **Enforced:** convention.
 
-### E2E waits on a short window instead of a state (#20, #12, #273)
+### E2E waits on a short window instead of a state (#20, #12, #273, #1566, #1567)
 
 - **Happened:** specs asserted a transient state ("Updating") inside 5 s, or a menu
   that races with a column refit. They failed on loaded runners without a code
-  cause.
+  cause. #1567: the import's Apply is synchronous and takes 4.8 to 4.9 s for 12 devices
+  (server-side pacing, the browser's CPU throttle does not slow it), so
+  "Import finished." within the 5 s window of an expect failed on a clock. #1566:
+  `locator.evaluate` is two calls (resolve the element, then run on it); the live
+  list swapped the rows between them and the detached link measured NaN.
 - **Rule:** wait on the state the code reaches (job state, a settled layout), not on
-  a window. A test that fails without a code cause gets a `flaky` issue and is
+  a window. A synchronous request is awaited by its answer (`applyPlan` in
+  `e2e/support/import.ts`), never by a longer timeout. A measurement of an element
+  that a live refresh can replace is made in one `page.evaluate` that finds the
+  element itself. A test that fails without a code cause gets a `flaky` issue and is
   quarantined (`@quarantine`, or `quarantine.Test(t, "<issue URL>")`), then fixed
   or deleted within about two weeks.
 - **Enforced:** `internal/testutil/quarantine`; the `quarantine` job of `nightly.yml`.

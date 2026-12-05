@@ -1,6 +1,7 @@
 import { test, expect } from "../support/fixtures";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { applyPlan } from "../support/import";
 import { escapesSection } from "../support/layout";
 import { App, Devenv, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
@@ -70,8 +71,7 @@ test("upload devices.csv, review the plan, apply", async ({ page }) => {
   });
   await expect(page.getByRole("heading", { name: "Import plan" })).toBeVisible();
   await expect(page.locator(".add-improw-name", { hasText: names[0] }).first()).toBeVisible();
-  await page.getByRole("button", { name: /^Apply plan/ }).click();
-  await expect(page.getByText("Import finished.")).toBeVisible();
+  await applyPlan(page);
   await page.goto(app.url + "/devices");
   await expect(page.getByRole("link", { name: names[0], exact: true })).toBeVisible();
 });
@@ -99,8 +99,7 @@ test("a long name stays inside the plan and the result", async ({ page }) => {
   };
   await page.setExtraHTTPHeaders({ "X-authentik-username": "alice", "X-authentik-groups": "adm" });
   await upload([long]);
-  await page.getByRole("button", { name: /^Apply plan/ }).click();
-  await expect(page.getByText("Import finished.")).toBeVisible();
+  await applyPlan(page);
 
   // the same address again: a match (by topic or address) with the long name in its reason, and a repeat of it inside the file
   await upload([long, "Second"]);
@@ -112,8 +111,7 @@ test("a long name stays inside the plan and the result", async ({ page }) => {
     await page.setViewportSize({ width: w, height: 900 });
     expect(await escapesSection(page, "#import-res .add-plan"), `plan at ${w}px`).toEqual([]);
   }
-  await page.getByRole("button", { name: /^Apply plan/ }).click();
-  await expect(page.getByText("Import finished.")).toBeVisible();
+  await applyPlan(page);
   await expect(page.getByRole("heading", { name: "Import plan" })).toHaveCount(0);
   await expect(page.locator(".add-result .add-improw", { hasText: "Second" })).toContainText("Not imported");
   for (const w of [375, 1280]) {

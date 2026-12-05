@@ -5,6 +5,7 @@ import type { Cookie, Page } from "@playwright/test";
 import type { Step } from "./visual-entries";
 import { putScanResult } from "./scan-fixture";
 import { localPassword } from "./visual-stack";
+import { applyPlan } from "./import";
 
 // Steps reach a state the way the prototype's renderer did (ref/HOWTO.md, tools/render.mjs):
 // text and aria-label lookups, a pause after each action. A step the app cannot do yet (a
@@ -482,8 +483,7 @@ const customSteps: Record<string, (page: Page, vars: StepVars) => Promise<void>>
   "import-plan": importPlan,
   "import-result": async (page) => {
     await importPlan(page);
-    await page.getByRole("button", { name: /^Apply plan/ }).click();
-    await page.getByText("Import finished.").waitFor({ timeout: 60_000 });
+    await applyPlan(page);
   },
   "bulk-scope-cmd": async (page) => {
     await bulkScope(page, "/devices/bulk/command");

@@ -1,6 +1,7 @@
 import { test, expect } from "../support/fixtures";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { applyPlan } from "../support/import";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
 // M2-7: in OIDC mode the import asks the admin to sign in at the IdP again
@@ -47,6 +48,14 @@ test("OIDC admin imports without a second authentication (step-up dropped 2026-1
     buffer: readFileSync(join(dir, "devices.csv")),
   });
   await expect(page.locator(".add-improw-name", { hasText: names[0] }).first()).toBeVisible();
-  await page.getByRole("button", { name: /^Apply plan/ }).click();
-  await expect(page.getByText("Import finished.")).toBeVisible();
+  // Why the answer is held back by one second (#1567): the apply takes about 4.9 s by itself (the server probes the 12
+  // devices with a pause per command), 0.1 s short of the 5 s window of an expect. With the extra second a test that
+  // waits for "Import finished." within that window fails every time, so this fails if applyPlan waits on a clock again
+  // instead of on the answer of the apply request.
+  await page.route("**/import/tasmoadmin/apply", async (route) => {
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.fulfill({ response });
+  });
+  await applyPlan(page);
 });

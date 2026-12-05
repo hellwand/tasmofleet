@@ -289,10 +289,31 @@ test("the name of a device is shown in full under the text-spacing override (WCA
     sheet.replaceSync("* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }");
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   });
-  // one evaluate: the live table refresh can replace the row between two calls, and a detached link measures nothing
-  // (nightly 46327367114: lineHeight "" gave NaN lines). scrollHeight is the height of all the text, also of what a
-  // clamp or overflow hides.
-  const box = await link.evaluate((a) => {
+  // The live refresh replaces #devtable's rows by itself (every device event, 0.5 s after the last of a burst), and a
+  // detached link has an empty computed line-height: lines = NaN (nightlies 46327367114 and 47512010939). A
+  // locator.evaluate is two calls (resolve the element, then run on it), so a refresh between them detaches the row. The
+  // row is found and measured in ONE page.evaluate, whose body runs without a task switch, so nothing can swap it in
+  // between. The guard below replaces the row on EVERY task (a MessageChannel loop, not the htmx refresh, whose swap
+  // only lands between two protocol calls by chance), so a swap always falls between two calls: with the two-call read
+  // it gives NaN every time, so this fails if the read is made in two calls again. The loop only runs between
+  // evaluates, so it is started in its own evaluate and stopped at the start of the measuring one. scrollHeight is the
+  // height of all the text, also of what a clamp or overflow hides.
+  await page.evaluate(() => {
+    const w = window as unknown as { __storm?: boolean };
+    w.__storm = true;
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      if (!w.__storm) return;
+      const row = document.querySelector("table.devtable td.dv-name > a")?.closest("tr");
+      row?.replaceWith(row.cloneNode(true));
+      ch.port2.postMessage(0);
+    };
+    ch.port2.postMessage(0);
+  });
+  const box = await page.evaluate(() => {
+    (window as unknown as { __storm?: boolean }).__storm = false;
+    const a = document.querySelector<HTMLElement>("table.devtable td.dv-name > a");
+    if (!a) throw new Error("no device name link in the list");
     a.textContent = "Workshop ceiling lights north east corner relays, west wall spotlight controller and the long cable run to the garage";
     return { text: a.textContent.length, scroll: a.scrollHeight, client: a.clientHeight, lines: Math.round(a.scrollHeight / parseFloat(getComputedStyle(a).lineHeight)) };
   });
