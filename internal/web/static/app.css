@@ -331,6 +331,13 @@ html {
      scroll-margin adds to this, so none repeats the bars. */
   scroll-padding-block: var(--header-h) calc(var(--sb-h) + var(--sp-8));
 }
+/* A list that reloads itself (#devtable, the Backups page's Devices card) throws its content away while the page is
+   scrolled into it, and tables.js gives the focus back to the same control. With a focused control in the list, the
+   browser's scroll anchoring then scrolled a phone's page by about 440 px at the reload and the focused control ended
+   off screen (#1568). The list is no anchor while it swaps; the rest of the page still is. */
+[data-live-region].htmx-swapping {
+  overflow-anchor: none;
+}
 body {
   min-height: 100dvh;
   padding-bottom: calc(var(--sb-h) + var(--sp-16));

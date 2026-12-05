@@ -1307,12 +1307,29 @@
   // beforeSend cannot be cancelled (beforeRequest can, and then no afterRequest follows); the
   // xhr's own loadend fires after the swap for load, error, abort and timeout alike, even when
   // the requesting element has left the page (afterRequest would not reach document then)
+  // The focus is noted here too, by the request's target: a control that sends a request may be disabled
+  // for it (a power switch, hx-disabled-elt), and the browser takes the focus off a disabled control a
+  // frame later, before the answer swaps (#1568). A note that went into a swap ends when its box has
+  // settled; the request's end drops only a note whose request brought no swap.
   document.addEventListener("htmx:beforeSend", function (e) {
     var xhr = e.detail && e.detail.xhr;
     if (xhr) {
       started.set(xhr, Date.now());
+      var t = e.detail.target,
+        a = document.activeElement;
+      if (t instanceof Element && !lost(a) && t.contains(a)) {
+        var rec = holdFocus(a, t);
+        if (rec) {
+          rec.xhr = xhr;
+          hold(t, rec);
+        }
+      }
       xhr.addEventListener("loadend", function () {
         started.delete(xhr);
+        var h = held.get(t);
+        if (h && h.xhr === xhr) {
+          held.delete(t);
+        }
       });
     }
   });
@@ -1337,15 +1354,25 @@
     }
     // a swap that is cancelled (select.js defers a reload while a menu is open, an error response) has
     // nothing to restore: the focus never left
-    hold(t, e.detail && e.detail.shouldSwap === false ? null : holdFocus(a, t));
+    if (e.detail && e.detail.shouldSwap === false) {
+      hold(t, null);
+    } else {
+      holdSwap(t, a);
+    }
   });
   // A live cell swaps by itself (a power switch after a toggle, a status that changed) and fires no
   // htmx:beforeSwap: the extension swaps in its own task after htmx:sseBeforeMessage. A cell that
-  // live.js found unchanged has been cancelled by then and is not touched.
+  // live.js found unchanged has been cancelled by then and is not touched. Cells swap many times a
+  // second: only a cell that holds the focus or a note is looked at.
   document.addEventListener("htmx:sseBeforeMessage", function (e) {
-    var a = document.activeElement;
-    if (!e.defaultPrevented && a && e.target.contains(a)) {
-      hold(e.target, holdFocus(a, e.target));
+    var a = document.activeElement,
+      t = e.target;
+    if (
+      !e.defaultPrevented &&
+      t instanceof Element &&
+      (held.has(t) || (!lost(a) && t.contains(a)))
+    ) {
+      holdSwap(t, a);
     }
   });
   document.addEventListener("htmx:afterSwap", function (e) {
@@ -1437,12 +1464,17 @@
   var CTL =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]';
   // the controls of a cell or card that take the focus, in document order (the resize handle has its
-  // own record: it exists only once refreshHandles has made it)
-  function ctls(root) {
+  // own record: it exists only once refreshHandles has made it). keep is the control being noted: it
+  // counts even while it is disabled (a toggled power switch is, from the start of its request), or
+  // its place would be lost and the focus would come back to the first switch of the cell, where Space
+  // flips another relay of the device.
+  function ctls(root, keep) {
     return Array.prototype.filter.call(
       root.querySelectorAll(CTL),
       function (c) {
-        return !c.disabled && !c.classList.contains("colhandle");
+        return (
+          (c === keep || !c.disabled) && !c.classList.contains("colhandle")
+        );
       },
     );
   }
@@ -1459,6 +1491,41 @@
       held.delete(t);
     }
   }
+  // the focus is on no control: on the page (a disabled control loses it there), or on one that left it
+  function lost(a) {
+    return !a || a === document.body || !a.isConnected;
+  }
+  // A swap of t begins: a focused control in t is noted afresh, a focus elsewhere drops the note (the
+  // person moved on). A focus that is lost keeps the note its request took (the toggled switch was
+  // disabled, #1568). So a click on empty page space during a request is undone by the swap of its
+  // answer: the note lives one request long.
+  function holdSwap(t, a) {
+    if (!lost(a)) {
+      hold(t, holdFocus(a, t));
+      return;
+    }
+    var h = held.get(t);
+    if (h) {
+      // the swap carries it now: it ends when t has settled, not with the request that noted it
+      h.xhr = null;
+      // the person may have scrolled on since the request noted the control (a clicked switch): where
+      // it is now, while it is still in the page, decides whether the restore may scroll to it
+      if (h.el && h.el.isConnected) {
+        h.inView = onScreen(h.el);
+      }
+    }
+  }
+  // Is the control on screen, clear of the sticky header and the status bar? The bars' room is the root's
+  // scroll-padding, the same one a Tab scrolls by (app.css), read here and never written again.
+  function onScreen(a) {
+    var r = a.getBoundingClientRect(),
+      cs = getComputedStyle(document.documentElement);
+    var top = parseFloat(cs.scrollPaddingBlockStart) || 0,
+      bottom = window.innerHeight - (parseFloat(cs.scrollPaddingBlockEnd) || 0);
+    return (
+      r.bottom > top && r.top < bottom && r.right > 0 && r.left < window.innerWidth
+    );
+  }
   function holdFocus(a, t) {
     if (
       !(t instanceof Element) ||
@@ -1468,11 +1535,14 @@
     ) {
       return null;
     }
+    var inView = onScreen(a);
     var table = a.closest("table[data-table]");
     if (a.classList.contains("colhandle")) {
       return table
         ? {
             target: t,
+            el: a,
+            inView: inView,
             handle: {
               table: table.getAttribute("data-table"),
               n: a.getAttribute("data-n"),
@@ -1485,12 +1555,19 @@
     if (!box || !t.contains(box)) {
       // a control of the list box that is in no cell or card (the Columns button, the "Clear filters"
       // link of a list that matches nothing): kept by its place among the controls of the box
-      return { target: t, ctl: { box: true, pos: ctls(t).indexOf(a) } };
+      return {
+        target: t,
+        el: a,
+        inView: inView,
+        ctl: { box: true, pos: ctls(t, a).indexOf(a) },
+      };
     }
     var unit = table ? cell.parentElement : box;
     var col = table ? cols(table)[cell.cellIndex] : null;
     return {
       target: t,
+      el: a,
+      inView: inView,
       ctl: {
         table: table ? table.getAttribute("data-table") : null,
         head: !!(table && a.closest("thead")),
@@ -1498,7 +1575,7 @@
         index: Array.prototype.indexOf.call(unit.parentElement.children, unit),
         col: col ? col.id : null,
         cell: cell ? cell.cellIndex : 0,
-        pos: ctls(box).indexOf(a),
+        pos: ctls(box, a).indexOf(a),
       },
     };
   }
@@ -1568,8 +1645,12 @@
     }
     return out.concat(byPlace(ctls(t), k.pos));
   }
-  function takeFocus(el) {
-    el.focus({ preventScroll: true });
+  // A control that was on screen when the swap began is where the person is looking: if the new content
+  // put it elsewhere (its row moved), the focus brings it into view the way a Tab would. One that was off
+  // screen (a mouse user scrolled away from what they clicked) gets the focus without a scroll, so their
+  // own scroll position stays.
+  function takeFocus(el, scroll) {
+    el.focus({ preventScroll: !scroll });
     return document.activeElement === el;
   }
   // The new table has no handles until refreshHandles runs, and until then the focus sits on
@@ -1577,11 +1658,11 @@
   // is put back as soon as the content is in (afterSwap), and again once it has settled. It acts
   // only when the focus is lost: htmx has already given it back to an element with an id, and a
   // person who moved on (or was never in the list) keeps theirs. The frame's scroll was put back
-  // just before (restoreScroll), so the focus does not scroll.
+  // just before (restoreScroll), so a control that stayed where it was does not scroll.
   function restoreHeldFocus(t) {
     var h = held.get(t);
     var a = document.activeElement;
-    if (!h || !t.isConnected || (a && a !== document.body && a.isConnected)) {
+    if (!h || !t.isConnected || !lost(a)) {
       return;
     }
     var k = h.ctl;
@@ -1590,7 +1671,7 @@
       if (table) {
         refreshHandles(table);
         var hd = table.querySelector('.colhandle[data-n="' + h.handle.n + '"]');
-        if (hd && takeFocus(hd)) {
+        if (hd && takeFocus(hd, h.inView)) {
           return;
         }
       }
@@ -1599,7 +1680,7 @@
     }
     var list = focusCandidates(t, k);
     for (var i = 0; i < list.length; i++) {
-      if (takeFocus(list[i])) {
+      if (takeFocus(list[i], h.inView)) {
         return;
       }
     }

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { openSavedLayoutList, ownerWindow } from "../support/saved-layout";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
@@ -493,4 +493,281 @@ test("a power switch keeps the keyboard focus after it was toggled with the keyb
   await expect(sw, "the device switched").not.toHaveAttribute("aria-checked", state!, { timeout: 20_000 });
   await expect(sw, "the switch can be used again").toBeEnabled();
   expect(await describeFocus(page), "the focus is still on the switch that was toggled").toBe(before);
+});
+
+
+/**
+ * untilLive waits until no swap of the switch, its cell or the list is between its swap and its settle. htmx wires a
+ * swapped-in control up only at the settle, and a press or click before it does nothing (a separate, older fault:
+ * the live fleets swap cells often, and a loaded machine stretches that gap to hundreds of milliseconds).
+ */
+async function untilLive(sw: Locator): Promise<void> {
+  await expect
+    .poll(() => sw.evaluate((el) => !el.closest(".htmx-swapping, .htmx-settling, .htmx-added")), { message: "the switch is wired up" })
+    .toBe(true);
+}
+
+// A toggle can take longer than a frame, and the switch is disabled while its request is out (hx-disabled-elt): the
+// browser takes the focus off a disabled control at its next frame, so when the answer swaps the switch, the focus is
+// on the page. Space again must still flip the same switch back: the focus has to come back to it after every swap
+// the toggle brings (the answer, the device's own state event, the list reload after them). The test above passes
+// when the answer is quicker than a frame; this one holds the answer back, as a slow device or network does.
+test("a power switch keeps the keyboard focus when the answer to its toggle comes late (WCAG 2.4.3, #1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSavedLayoutList(page, app.url, { width: ownerWindow });
+  const row = page.locator("#devtable tbody tr >> nth=2");
+  const id = await row.getAttribute("data-id");
+  const sw = row.locator("td.pcell button");
+  await expect(sw).toBeEnabled();
+  const state = await sw.getAttribute("aria-checked");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let sent = () => {};
+  const out = new Promise<void>((r) => (sent = r));
+  await page.route(`**/devices/${id}/power/*`, async (route) => {
+    sent();
+    await held;
+    await route.continue();
+  });
+  await sw.focus();
+  const before = await describeFocus(page);
+  await untilLive(sw);
+  await page.keyboard.press("Space");
+  await out;
+  // Chromium takes the focus off a disabled control in a task of its own, which a loaded machine runs frames later
+  await expect.poll(() => describeFocus(page), { message: "the browser took the focus off the disabled switch" }).toBe("BODY");
+  // a list reload asked for now waits until the toggle is over (select.js, #463), then swaps the whole list
+  const reloaded = reloadList(page);
+  release();
+  await reloaded;
+  expect(await describeFocus(page), "the answer and the reload after it put the focus back on the switch").toBe(before);
+  await expect(sw, "the device switched").not.toHaveAttribute("aria-checked", state!, { timeout: 20_000 });
+  await expect(sw, "the switch can be used again").toBeEnabled();
+  expect(await describeFocus(page), "the focus is still on the switch that was toggled").toBe(before);
+  await page.unroute(`**/devices/${id}/power/*`);
+});
+
+/** onScreen says whether what the person sees of the focused control lies in the window, clear of the bars */
+async function onScreen(page: Page): Promise<string> {
+  return page.evaluate((src) => {
+    const a = document.activeElement as HTMLElement;
+    const t = ((0, eval)(src) as (e: Element) => Element)(a);
+    const r = t.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return `outside the window (${Math.round(cx)}, ${Math.round(cy)})`;
+    const hit = document.elementFromPoint(cx, cy);
+    const label = a instanceof HTMLInputElement ? a.labels?.[0] : null;
+    if (hit && (hit === t || t.contains(hit) || a.contains(hit) || hit.contains(t) || (label && label.contains(hit)))) return "on screen";
+    return `under ${hit?.tagName.toLowerCase()}.${hit?.className} at (${Math.round(cx)}, ${Math.round(cy)})`;
+  }, FOCUS_TARGET);
+}
+
+async function openPhoneList(page: Page): Promise<number> {
+  await page.setExtraHTTPHeaders(adm);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(app.url + "/devices");
+  await expect(page.locator("#devtable li.dcard").first()).toBeVisible({ timeout: 40_000 });
+  return page.locator("#devtable li.dcard").count();
+}
+
+// A phone shows the list as cards, and a person on the keyboard is somewhere in the middle of it. The reload throws
+// the cards away and the focus comes back to the same control; the browser's scroll anchoring must not then move the
+// page (it scrolled about 440 px and the focused control ended above the window, the focus walk at 375 px found it).
+test("a list reload on a phone leaves the page where it was and the focused card control on screen (WCAG 2.4.11, #1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const n = await openPhoneList(page);
+  const card = page.locator(`#devtable li.dcard >> nth=${Math.floor(n / 2)}`);
+  await card.evaluate((c) => c.scrollIntoView({ block: "center" }));
+  await card.locator(".dcard-sel input").focus();
+  const before = await describeFocus(page);
+  const y = await page.evaluate(() => scrollY);
+  expect(y, "the page is scrolled into the list").toBeGreaterThan(100);
+  await reloadList(page);
+  expect(await describeFocus(page), "the focus is on the same card control").toBe(before);
+  expect(await page.evaluate(() => scrollY), "the page did not move").toBe(y);
+  expect(await onScreen(page), "the focused control").toBe("on screen");
+});
+
+// The reload can put the focused device somewhere else (the sort order changed with its state). The person was
+// looking at that control: the focus brings it into view, as a Tab would, instead of leaving it off screen.
+test("a list reload that moves the focused card brings its control into view (WCAG 2.4.11, #1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const n = await openPhoneList(page);
+  expect(n, "enough cards to move one off screen").toBeGreaterThan(6);
+  const card = page.locator("#devtable li.dcard >> nth=1");
+  const id = await card.getAttribute("data-id");
+  await card.locator(".dcard-sel input").focus();
+  const before = await describeFocus(page);
+  expect(await onScreen(page), "the control is on screen before the reload").toBe("on screen");
+  // the answer of the reload has this card second to last
+  await page.route("**/devices/table?*", async (route) => {
+    const res = await route.fetch();
+    const body = await res.text();
+    const mark = '<li class="dcard" data-id=';
+    const start = body.indexOf(`${mark}"${id}"`);
+    const next = body.indexOf(mark, start + 1);
+    const last = body.lastIndexOf(mark);
+    expect(start > 0 && next > start && last > next, "the card and the cards after it").toBe(true);
+    const own = body.slice(start, next);
+    await route.fulfill({ response: res, body: body.slice(0, start) + body.slice(next, last) + own + body.slice(last) });
+  });
+  await reloadList(page);
+  await page.unroute("**/devices/table?*");
+  expect(await describeFocus(page), "the focus is on the same card control").toBe(before);
+  expect(await onScreen(page), "the focused control").toBe("on screen");
+});
+
+// A mouse user clicks a control and scrolls on; the list reloads under them. The focus goes back to that control, but
+// the scroll is theirs: the restore must not pull the page back to what they clicked.
+test("a list reload does not scroll the page to a focused control that was off screen (#1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const n = await openPhoneList(page);
+  expect(n, "enough cards to scroll past one").toBeGreaterThan(6);
+  const box = page.locator("#devtable li.dcard >> nth=1 >> .dcard-sel input");
+  await box.click();
+  expect(await describeFocus(page), "the click put the focus on the checkbox").toContain("input checkbox");
+  const before = await describeFocus(page);
+  await page.mouse.move(180, 400);
+  await page.mouse.wheel(0, 1200);
+  await expect.poll(() => onScreen(page), { message: "the clicked control scrolled out of view" }).toContain("outside the window");
+  const y = await page.evaluate(() => scrollY);
+  await reloadList(page);
+  expect(await describeFocus(page), "the focus is on the same card control").toBe(before);
+  expect(await page.evaluate(() => scrollY), "the page stays where the person scrolled it").toBe(y);
+});
+
+// A mouse or touch user flips a switch on a phone and scrolls on while the device answers. The click put the focus on
+// the switch, its request disabled it and the browser took the focus off; the swap of the answer gives it back. That
+// switch is off screen by now, and the scroll is the person's: the restore must not pull the page back to the switch.
+test("a power switch clicked and scrolled away from gets its focus back without moving the page (#1568)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const n = await openPhoneList(page);
+  expect(n, "enough cards to scroll past one").toBeGreaterThan(6);
+  const card = page.locator("#devtable li.dcard >> nth=1");
+  const id = await card.getAttribute("data-id");
+  const sw = card.locator(".pcell button");
+  await expect(sw).toBeEnabled();
+  const state = await sw.getAttribute("aria-checked");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let sent = () => {};
+  const out = new Promise<void>((r) => (sent = r));
+  await page.route(`**/devices/${id}/power/*`, async (route) => {
+    sent();
+    await held;
+    await route.continue();
+  });
+  await untilLive(sw);
+  await sw.click();
+  await out;
+  await page.mouse.move(180, 400);
+  await page.mouse.wheel(0, 1200);
+  await expect
+    .poll(() => sw.evaluate((el) => el.getBoundingClientRect().bottom < 0), { message: "the clicked switch scrolled out of view" })
+    .toBe(true);
+  const y = await page.evaluate(() => scrollY);
+  release();
+  await expect(sw, "the device switched").not.toHaveAttribute("aria-checked", state!, { timeout: 20_000 });
+  await expect(sw, "the switch can be used again").toBeEnabled();
+  await reloadList(page);
+  expect(await sw.evaluate((el) => el === document.activeElement), `the focus is back on the switch that was clicked (it is on ${await describeFocus(page)})`).toBe(true);
+  expect(await page.evaluate(() => scrollY), "the page stays where the person scrolled it").toBe(y);
+  await page.unroute(`**/devices/${id}/power/*`);
+});
+
+// A device with two or more relays has one switch per relay in its Power cell. While a toggle is out, its switch is
+// disabled; the focus must still come back to that switch and not to the first one of the cell: the next key press would
+// otherwise switch another relay of the same device.
+test.describe("a device with several relays", () => {
+  let relApp: App;
+  let relEnv: Devenv;
+  test.beforeAll(async () => {
+    test.setTimeout(240_000);
+    relEnv = await startDevenv(["-overview-shapes"]);
+    relApp = await startApp({
+      env: {
+        TASMOFLEET_AUTH_MODE: "header",
+        TASMOFLEET_TRUSTED_PROXIES: "127.0.0.1/32",
+        TASMOFLEET_ADMIN_GROUPS: "adm",
+        TASMOFLEET_MQTT_URL: relEnv.vars.TASMOFLEET_MQTT_URL,
+        TASMOFLEET_POLL_INTERVAL: "1h",
+      },
+    });
+    relApp.cli(["import", "tasmoadmin", writeTasmoAdminDir(relEnv.devices)]);
+    // as above: the first poll brings the fleet online, and the list stops reloading for every device that comes in
+    const total = String(Object.keys(relEnv.devices).length);
+    await expect
+      .poll(
+        async () => {
+          const html = await (await fetch(relApp.url + "/devices", { headers: adm })).text();
+          return /Online<\/span>\s*<span class="chip-n">(\d+)<\/span>/.exec(html)?.[1];
+        },
+        { timeout: 120_000, intervals: [1000] },
+      )
+      .toBe(total);
+  });
+  test.afterAll(async () => {
+    await relApp?.stop();
+    await relEnv?.stop();
+  });
+
+  test("the focus comes back to the toggled relay's switch, not the first of the cell (WCAG 2.4.3, #1568)", async ({ page }) => {
+    test.setTimeout(120_000);
+    await openSavedLayoutList(page, relApp.url, { width: ownerWindow });
+    const row = page.locator("#devtable tbody tr").filter({ has: page.getByRole("link", { name: "ov-double-switch", exact: true }) });
+    const id = await row.getAttribute("data-id");
+    const switches = row.locator("td.pcell button");
+    await expect(switches, "one switch per relay").toHaveCount(2, { timeout: 60_000 });
+    const sw = switches.nth(1);
+    await expect(sw).toBeEnabled({ timeout: 60_000 });
+    const state = await sw.getAttribute("aria-checked");
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let sent = () => {};
+    const out = new Promise<void>((r) => (sent = r));
+    await page.route(`**/devices/${id}/power/*`, async (route) => {
+      sent();
+      await held;
+      await route.continue();
+    });
+    // This fleet reloads the list every second or two. A press that lands between a list swap and its settle is lost
+    // (htmx wires the new switch up only at the settle; a separate, older fault), so the list waits while the toggle
+    // runs: the swaps under test are the toggle's own, its answer and the device's state event.
+    let releaseList = () => {};
+    const listHeld = new Promise<void>((r) => (releaseList = r));
+    let listWaits = false;
+    await page.route("**/devices/table?*", async (route) => {
+      listWaits = true;
+      await listHeld;
+      await route.continue();
+    });
+    // a reload sent before the route can still swap: wait until the list is idle, or its only request is the held one
+    await expect
+      .poll(
+        async () => {
+          const t = await page.evaluate(() => document.querySelector("#devtable")!.className);
+          return !/htmx-swapping|htmx-settling/.test(t) && (!/htmx-request/.test(t) || listWaits);
+        },
+        { message: "no list swap is under way" },
+      )
+      .toBe(true);
+    await sw.focus();
+    const before = await describeFocus(page);
+    expect(before, "the second relay's switch has the focus").toContain("rly-2");
+    // Enter activates a button on keydown, Space only at the keyup: one window less for a cell swap to lose the press
+    await untilLive(sw);
+    await page.keyboard.press("Enter");
+    await out;
+    release();
+    await expect(sw, "relay 2 switched").not.toHaveAttribute("aria-checked", state!, { timeout: 20_000 });
+    await expect(sw, "the switch can be used again").toBeEnabled();
+    expect(await describeFocus(page), "the focus is on relay 2's switch, where the next press flips relay 2 back").toBe(before);
+    // and the list reload that waited keeps it there too
+    releaseList();
+    await page.unroute("**/devices/table?*");
+    await reloadList(page);
+    expect(await describeFocus(page), "after the list reload the focus is still on relay 2's switch").toBe(before);
+    await page.unroute(`**/devices/${id}/power/*`);
+  });
 });
