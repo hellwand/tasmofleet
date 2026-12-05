@@ -209,10 +209,7 @@ func (s *Service) endBuild(ctx context.Context, b model.FirmwareBuild, img *firm
 	} else {
 		d["reason"] = b.Error
 	}
-	raw, err := json.Marshal(d)
-	if err != nil { // strings and numbers only: never happens
-		raw = []byte("{}")
-	}
+	raw, _ := json.Marshal(d) // a plain map of strings and numbers always encodes
 	s.audit.Record(ctx, model.AuditEvent{At: s.now(), Actor: b.StartedBy, Action: "firmware.builder.build.end",
 		Target: "build:" + strconv.FormatInt(int64(b.ID), 10), Detail: string(raw), Result: result})
 }

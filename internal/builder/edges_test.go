@@ -222,7 +222,7 @@ func TestAnswersThatAreNotTheBuilders(t *testing.T) {
 }
 
 // Why (#896, #1550): success is only success with the image the builder described. A build without an image, an image
-// that cannot be fetched, and one whose bytes differ from the size and SHA-256 the builder reported all fail, and
+// that cannot be fetched or ends early, and one whose bytes differ from the size and SHA-256 the builder reported all fail, and
 // none of them leaves an image in custom firmware.
 func TestImageProblemsFailTheBuild(t *testing.T) {
 	img := make([]byte, 1100)
@@ -232,6 +232,10 @@ func TestImageProblemsFailTheBuild(t *testing.T) {
 	}
 	copy(img, hdr)
 	serve := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(img) }
+	cut := func(w http.ResponseWriter, _ *http.Request) { // promises more than it sends: the read ends early
+		w.Header().Set("Content-Length", strconv.Itoa(2*len(img)))
+		_, _ = w.Write(img)
+	}
 	done := func(im *builderapi.Image) http.HandlerFunc {
 		return jsonAnswer(200, builderapi.Build{State: builderapi.StateSucceeded, Image: im})
 	}
@@ -242,6 +246,7 @@ func TestImageProblemsFailTheBuild(t *testing.T) {
 	}{
 		"no image": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(nil)}, "without an image"},
 		"fetch":    {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described)}, "fetching the image failed: the builder answered 404"},
+		"cut":      {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described), "GET /v1/builds/{id}/image": cut}, "fetching the image failed: unexpected EOF"},
 		"mismatch": {map[string]http.HandlerFunc{"GET /v1/builds/{id}": done(described), "GET /v1/builds/{id}/image": serve}, "not the one the builder described"},
 	} {
 		h, _ := edgeHarness(t, tc.routes)
