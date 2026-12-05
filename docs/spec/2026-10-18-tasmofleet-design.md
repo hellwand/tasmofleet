@@ -822,6 +822,9 @@ offers the choice (WP-D2).
 Per batch: `only-newer` (default), `reinstall`, `allow-downgrade`. Versions compare
 numerically per dotted field. A device on minimal/safeboot always decides "upgrade". One
 function, table-tested (TasmoAdmin lesson A5).
+A skip has two causes and the preview names the right one: the device is at the target ("already at target"), or
+it runs a newer version and the policy does not allow a downgrade (the row names both versions and the
+`allow-downgrade` choice that installs the older release; `reinstall` flashes an equal version, never an older one, #1586).
 
 ### 7.4 InspectImage (verified against `testdata/fixtures/firmware-headers/`)
 

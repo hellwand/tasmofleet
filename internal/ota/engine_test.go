@@ -1170,6 +1170,43 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// realPolicySel decides with the real fwselect.Decide (the fake skips only an equal version) and leaves the
+// rest to the fake, whose artifacts the real Guard would not accept.
+type realPolicySel struct{ *fakeSel }
+
+func (realPolicySel) Decide(id model.Identity, c fwselect.Choice) (fwselect.Decision, error) {
+	return fwselect.Decide(id, c)
+}
+
+// Why (#1586): a device on a development build 16.0.0.7 previewed against the release 16.0.0 was told
+// "already at target", which is untrue: it runs a different, newer build, and only the allow-downgrade policy
+// would flash the release. The skip must name the version it found and say that this is a downgrade; a device
+// really at the target keeps "already at target". With allow-downgrade the same device is a downgrade, not a skip.
+func TestPreviewSkipNamesNewerDevice(t *testing.T) {
+	dev := plugDevice()
+	dev.ident.Version, dev.ident.LanguageKnown = "16.0.0.7", true // English build: no language suffix
+	atTarget := &fakeDevice{ident: finalIdent()}
+	h := newHarness(t, 2, dev, atTarget, dev)
+	h.e.sel = realPolicySel{h.sel}
+	items, err := h.e.Preview(context.Background(), []Request{
+		{DeviceID: 1, Release: "16.0.0", Policy: model.PolicyReinstall},
+		{DeviceID: 2, Release: "16.0.0", Policy: model.PolicyOnlyNewer},
+		{DeviceID: 3, Release: "16.0.0", Policy: model.PolicyAllowDowngrade},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := items[0]; it.Decision != "skip" || !it.SkipNewer || !strings.Contains(it.Reason, "runs 16.0.0.7") || !strings.Contains(it.Reason, "newer than the target 16.0.0") || strings.Contains(it.Reason, "already") {
+		t.Errorf("newer device: %+v", it)
+	}
+	if it := items[1]; it.Decision != "skip" || it.SkipNewer || it.Reason != detailSkip {
+		t.Errorf("device at the target: %+v", it)
+	}
+	if it := items[2]; it.Decision != "downgrade" || it.SkipNewer {
+		t.Errorf("allow-downgrade must plan a downgrade, not skip: %+v", it)
+	}
+}
+
 // Preview reports guard refusals per device instead of failing the call.
 func TestPreviewGuardRefusal(t *testing.T) {
 	h := newHarness(t, 2, plugDevice())

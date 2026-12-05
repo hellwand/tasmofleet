@@ -85,6 +85,37 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// TestNewerThanTarget: a skip has two causes, and the preview must tell them apart (#1586). A device already on
+// the target needs nothing; a device on a NEWER version (a development build 16.0.0.7 against the release
+// 16.0.0) is left alone only because the policy does not allow a downgrade, and the person has to be told
+// that, or "already at target" reads as a lie about a device that visibly runs something else.
+func TestNewerThanTarget(t *testing.T) {
+	newer, reinst, down := model.PolicyOnlyNewer, model.PolicyReinstall, model.PolicyAllowDowngrade
+	tests := []struct {
+		current, target string
+		policy          model.UpdatePolicy
+		want            bool
+	}{
+		{"16.0.0.7", "16.0.0", newer, true},
+		{"16.0.0.7", "16.0.0", reinst, true}, // reinstall flashes an equal version, never an older one
+		{"16.0.0", "16.0.0", newer, false},
+		{"16.0.0", "16.0.0", down, false},
+		{"15.0.0", "16.0.0", newer, false},
+		{"16.10.0", "16.9.0", newer, true}, // numeric, not lexical
+		{"16.0.0", "16.0.0.0", newer, false},
+		{"", "16.0.0", newer, false}, // an unreadable version is no claim about order
+		{"16.0.0", "v16", newer, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.current+"->"+tt.target+"/"+string(tt.policy), func(t *testing.T) {
+			id := model.Identity{Version: tt.current, Variant: "tasmota"}
+			if got := NewerThanTarget(id, Choice{Release: tt.target, Policy: tt.policy}); got != tt.want {
+				t.Errorf("NewerThanTarget = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestCompareVersions pins the comparison itself, including very long and
 // very large fields that must not overflow into a wrong order.
 func TestCompareVersions(t *testing.T) {

@@ -110,6 +110,9 @@ func (f updateForm) FileCount() int {
 	return len(files)
 }
 
+// policyDowngradeLabel is the Advanced choice that allows a downgrade; a skipped newer device's row names it.
+const policyDowngradeLabel = "Also devices on a newer version (downgrade)"
+
 // PolicyOpts and DeliveryOpts are the choices of the Advanced fold ("Which devices" and "How devices get the file"),
 // the current one checked. Their texts are shown as help lines under the field, never as a hover text (#1134):
 // the labels say which devices are flashed, not the name the engine gives the policy. The three values are
@@ -118,7 +121,7 @@ func (f updateForm) PolicyOpts() []ui.Option {
 	return checked(f.Policy, string(model.PolicyOnlyNewer), []ui.Option{
 		{Value: string(model.PolicyOnlyNewer), Label: "Only devices on an older version", Text: "Devices already on the release or a newer one are left alone."},
 		{Value: string(model.PolicyReinstall), Label: "Also devices already on this version", Text: "Flash the release again on a device that already runs it. Devices on a newer version are still left alone."},
-		{Value: string(model.PolicyAllowDowngrade), Label: "Also devices on a newer version (downgrade)", Text: "Install this release on a device that runs a newer one. Devices already on this version are still left alone."},
+		{Value: string(model.PolicyAllowDowngrade), Label: policyDowngradeLabel, Text: "Install this release on a device that runs a newer one. Devices already on this version are still left alone."},
 	})
 }
 
@@ -616,6 +619,16 @@ type previewRow struct {
 // StepOffered: the device is refused only because its firmware is too old for the release (#892); the step
 // release (Item.StepRelease) is offered for it as a preview of its own.
 func (r previewRow) StepOffered() bool { return !r.Go && r.Item.StepRelease != "" }
+
+// WhyText is the reason line of a row that is not updated. A device that runs a newer version than the
+// release is skipped because the policy does not allow a downgrade, and the line says which choice does (#1586).
+func (r previewRow) WhyText() string {
+	t := humanReason(r.Item.Reason)
+	if r.Item.SkipNewer {
+		t = sentence(t) + " To install it anyway, go Back, open Advanced and choose \u201c" + policyDowngradeLabel + "\u201d."
+	}
+	return t
+}
 
 // languageOptions are the upstream language builds a person can say a device runs: English, then
 // the builds of the fwselect language table, the one list the detection uses too (#509).

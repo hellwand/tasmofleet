@@ -345,6 +345,9 @@ type PreviewItem struct {
 	// device runs firmware too old for the target, and this release (fwselect.StepRelease) is the step the person
 	// may choose for it instead. Empty for every other row and for a custom image.
 	StepRelease string
+	// SkipNewer: the skip is because the device runs a version newer than the target and the policy does not
+	// allow a downgrade (Reason names both versions). Only the allow-downgrade policy would flash it (#1586).
+	SkipNewer bool
 }
 
 const (
@@ -598,6 +601,10 @@ func (e *Engine) previewDevice(ctx context.Context, d model.Device, r Request) P
 	it.Decision = string(p.decision)
 	if p.decision == fwselect.DecideSkip {
 		it.Reason = detailSkip
+		if c := choiceFor(r); fwselect.NewerThanTarget(ident, c) {
+			it.SkipNewer = true
+			it.Reason = fmt.Sprintf("the device runs %s, which is newer than the target %s; installing %s would be a downgrade", ident.Version, c.Release, c.Release)
+		}
 		return it
 	}
 	it.Plan = p.plan

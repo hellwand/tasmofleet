@@ -56,6 +56,34 @@ func TestPreviewRowsShowWhatHappensAndNothingElse(t *testing.T) {
 	}
 }
 
+// Why (#1586): a device on a development build (16.0.0.7) previewed against the release (16.0.0) was
+// told "Already at target", although it runs another, newer build. The row must say that the device is
+// newer, that the release would be a downgrade, and which choice in Advanced allows it, by the label the
+// person sees there. A device really at the target keeps its short line.
+func TestPreviewRowExplainsNewerDeviceAsDowngrade(t *testing.T) {
+	e, o, _, _ := setupOTA(t)
+	o.items[1] = ota.PreviewItem{DeviceID: 1, Decision: "skip", SkipNewer: true,
+		Reason: "the device runs 16.0.0.7, which is newer than the target 16.0.0; installing 16.0.0 would be a downgrade"}
+	o.items[2] = ota.PreviewItem{DeviceID: 2, Decision: "skip", Reason: "already at target"}
+	_, body := e.do(t, "POST", "/updates/preview", "operator", url.Values{"id": {"1", "2"}, "release": {"16.0.0"}, "policy": {"reinstall"}})
+	rows := strings.Split(body, `<div class="upd-prow">`)[1:]
+	if len(rows) != 2 {
+		t.Fatalf("want 2 rows, got %d: %s", len(rows), body)
+	}
+	newer, same := rows[0], rows[1]
+	for _, want := range []string{"The device runs 16.0.0.7, which is newer than the target 16.0.0", "would be a downgrade", "Also devices on a newer version (downgrade)"} {
+		if !strings.Contains(newer, want) {
+			t.Errorf("newer device row lacks %q: %s", want, newer)
+		}
+	}
+	if strings.Contains(newer, "Already at target") {
+		t.Errorf("a newer device is not at the target: %s", newer)
+	}
+	if !strings.Contains(same, "Already at target") || strings.Contains(same, "downgrade") {
+		t.Errorf("a device at the target keeps its short line: %s", same)
+	}
+}
+
 // Why: Push upload is ESP32 only. The picker knows each row's chip family, so it can say before
 // the preview that selected ESP8266 devices download instead; the element is the script's anchor.
 func TestUpdateFormHasThePushHint(t *testing.T) {

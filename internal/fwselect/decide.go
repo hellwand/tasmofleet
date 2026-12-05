@@ -43,6 +43,14 @@ func decide(id model.Identity, c Choice) (Decision, error) {
 	}
 }
 
+// newerThanTarget reports whether the device runs a version newer than c.Release. Decide skips such a device
+// unless the policy is allow-downgrade; a preview uses this to say so instead of "already at target" (#1586).
+// A version either side that cannot be read is false: no claim about the order is made (Decide refuses it).
+func newerThanTarget(id model.Identity, c Choice) bool {
+	cmp, err := compareVersions(id.Version, c.Release)
+	return err == nil && cmp > 0
+}
+
 // migrationStop is the one implementation of the settings-migration stops (#892), whatever the chip family,
 // variant or update policy: a release newer than PathStep is refused for a device running a version older
 // than PathFloor (ErrMigrationPath), and a release newer than StepRelease for a device older than

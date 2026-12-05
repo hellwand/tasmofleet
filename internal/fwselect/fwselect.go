@@ -181,6 +181,13 @@ func Decide(id model.Identity, c Choice) (Decision, error) {
 	return decide(id, c)
 }
 
+// NewerThanTarget reports whether the device runs a version newer than the release the choice names, by the
+// order Decide uses. A skip has two causes (the device is at the target, or it is newer and the policy does not
+// allow a downgrade); callers use this to tell them apart. False when either version cannot be read.
+func NewerThanTarget(id model.Identity, c Choice) bool {
+	return newerThanTarget(id, c)
+}
+
 // Selection is the result of Select.
 type Selection struct {
 	Family   model.ChipFamily
