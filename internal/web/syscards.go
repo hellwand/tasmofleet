@@ -544,7 +544,7 @@ var sysCopies = map[string]sysCopy{
 	"NOTIFY_WEBHOOK_SECRET": {Help: "Write-only. Empty keeps it, for the same address only.", Width: "half", Dep: "NOTIFY_WEBHOOK_AUTH",
 		Info: "Sent only to the exact address it was entered for. Change the address (host, port, scheme, path or query) and it must be entered again; a save or a test without it sends none."},
 	"BUILDER_URL": {Label: "Address", Help: "Empty = off. Changing it asks you to confirm.", Width: "full",
-		Info: "Such as http://tasmofleet-builder:8095 on a shared Docker network. A builder on another host goes behind a TLS proxy: use its https:// address. Build profiles, with their Wi-Fi and MQTT passwords, are sent here."},
+		Info: "Plain http:// only to a local builder: its Docker service name on a shared Docker network, such as http://tasmofleet-builder:8095, or a private IP address, such as http://192.168.1.20:8095. Any other host, a name with a dot included, goes behind a TLS proxy: use its https:// address. Build profiles, with their Wi-Fi and MQTT passwords, are sent here."},
 	"BUILDER_TOKEN": {Label: "Token", Help: "Write-only. Empty keeps it, for the same address only.", Width: "full",
 		Info: "The builder's TASMOFLEET_BUILDER_TOKEN. Sent only to the exact address it was entered for. Change the address and it must be entered again."},
 	"NOTIFY_SMTP":          {Help: "One message per event.", Width: "full"},

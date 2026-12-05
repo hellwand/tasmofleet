@@ -215,3 +215,52 @@ func TestFirmwareCardLinksTheReleasePage(t *testing.T) {
 		t.Errorf("firmware card lacks the release page links: %s", card)
 	}
 }
+
+// Why (#1545): "Changes since" starts at the oldest version a device really runs. A device whose version does not
+// parse (a custom build's text) used to become the fleet's oldest, so the tab and the firmware card offered
+// "Changes since custom" and the list showed every release in the feed. Such a device is skipped, as the device
+// list skips it: with an older readable version the range starts there; with none, there is nothing older to read.
+func TestReleaseSinceSkipsAnUnreadableVersion(t *testing.T) {
+	dev := func(id model.DeviceID, v string) model.Device {
+		return model.Device{ID: id, Name: "d" + v, Address: "10.0.0.9", Identity: model.Identity{LanguageKnown: true, Family: model.ChipESP8266, Version: v, Variant: "tasmota"}}
+	}
+	envOf := func(devs ...model.Device) *env {
+		return setupWith(t, func(d *Deps) {
+			fw := newFeed(feedReleases())
+			d.Firmware, d.Artifacts = fw, fw
+			d.Inventory = newInv(devs...)
+			d.Jobs = &fakeJobs{}
+		})
+	}
+	t.Run("an older readable version", func(t *testing.T) {
+		e := envOf(dev(1, "custom"), dev(2, "16.0.0"), dev(3, "16.1.0"))
+		_, body := e.do(t, "GET", "/firmware/releases/16.2.0?view=since", "operator", nil)
+		main := body[strings.Index(body, `<main id="main" tabindex="-1">`):]
+		if !strings.Contains(main, `aria-current="page">Changes since 16.0.0`) {
+			t.Errorf("the since tab must start at 16.0.0, the oldest readable version:\n%.3000s", main)
+		}
+		if !strings.Contains(main, `id="rel-s-16.2.0"`) || !strings.Contains(main, `id="rel-s-16.1.0"`) ||
+			strings.Contains(main, `id="rel-s-16.0.0"`) || strings.Contains(main, `id="rel-s-15.0.0"`) {
+			t.Errorf("the list must hold 16.2.0 and 16.1.0 only:\n%.3000s", main)
+		}
+		_, fw := e.do(t, "GET", "/firmware", "operator", nil)
+		if card := fwSection(t, fw, "release"); !strings.Contains(card, `?view=since">Changes since 16.0.0`) {
+			t.Errorf("the firmware card must link Changes since 16.0.0: %s", card)
+		}
+	})
+	t.Run("no older readable version", func(t *testing.T) {
+		e := envOf(dev(1, "custom"), dev(2, "16.2.0"))
+		_, body := e.do(t, "GET", "/firmware/releases/16.2.0?view=since", "operator", nil)
+		main := body[strings.Index(body, `<main id="main" tabindex="-1">`):]
+		if strings.Contains(main, "Changes since custom") || strings.Contains(main, `id="rel-s-`) {
+			t.Errorf("an unreadable version must not open a since list:\n%.3000s", main)
+		}
+		if !strings.Contains(main, "No device runs a version older than 16.2.0.") {
+			t.Errorf("the since tab must say why it is off:\n%.3000s", main)
+		}
+		_, fw := e.do(t, "GET", "/firmware", "operator", nil)
+		if card := fwSection(t, fw, "release"); strings.Contains(card, "?view=since") {
+			t.Errorf("the firmware card must not link Changes since: %s", card)
+		}
+	})
+}

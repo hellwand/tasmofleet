@@ -1,12 +1,14 @@
 package web
 
 import (
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 	"unicode"
 
+	"github.com/hellwand/tasmofleet/internal/builderapi"
 	"github.com/hellwand/tasmofleet/internal/config"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
 )
@@ -353,5 +355,43 @@ func TestRefusedDaysFieldKeepsItsUnit(t *testing.T) {
 	in := fieldHTML(t, body, "AUDIT_RETENTION")
 	if !strings.Contains(in, `value="abc"`) || !strings.Contains(in, `id="unit-AUDIT_RETENTION"`) || !strings.Contains(in, ">days</span>") {
 		t.Errorf("a refused days field must keep the typed value and its unit: %.600s", in)
+	}
+}
+
+// Why (#1545): the builder address takes plain http:// for a Docker service name and for a private, loopback or
+// link-local IP address (builderapi.PlainHTTPHost); any other host needs https://. The card's info text said only
+// the Docker name and sent a builder on another machine of the LAN behind a TLS proxy, so an admin with a builder
+// at a private IP read that it was refused. Every http:// example in the card and in the field's help must be one
+// the rule accepts, and both allowed forms must be shown, so the words cannot drift from the check again.
+func TestBuilderAddressWordsNameEveryPlainHTTPForm(t *testing.T) {
+	f, ok := sysconfig.Lookup("BUILDER_URL")
+	if !ok {
+		t.Fatal("BUILDER_URL is not a setting")
+	}
+	card := sysFieldCopy("BUILDER_URL")
+	plain := regexp.MustCompile(`http://[^\s,;()]+`)
+	for name, text := range map[string]string{"card": card.Help + " " + card.Info, "field help": f.Help} {
+		var ip, label bool
+		for _, raw := range plain.FindAllString(text, -1) {
+			u, err := url.Parse(strings.TrimRight(raw, "."))
+			if err != nil {
+				t.Fatalf("%s: %q is not a URL: %v", name, raw, err)
+			}
+			host := u.Hostname()
+			if !builderapi.PlainHTTPHost(host) {
+				t.Errorf("%s: the example %s is refused for plain http://", name, raw)
+			}
+			if _, err := netip.ParseAddr(host); err == nil {
+				ip = true
+			} else {
+				label = true
+			}
+		}
+		if !ip || !label {
+			t.Errorf("%s must show a plain http:// example with an IP address (%v) and with a Docker service name (%v): %q", name, ip, label, text)
+		}
+		if !strings.Contains(text, "https://") {
+			t.Errorf("%s must say that any other host needs https://: %q", name, text)
+		}
 	}
 }

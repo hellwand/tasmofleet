@@ -127,8 +127,9 @@ func parseName(file string) (nameInfo, error) {
 // CompareVersions orders versions with the one Tasmota order (tasmotaver): numerically per field, missing fields
 // count as 0, a pre-release ("16.0.0-rc1") before its release. A version that does not parse orders as 0, the zero
 // Version: below every release, equal to another unreadable one. That is the one home of the policy for callers that
-// must still place such a value (the cache, the release list, the device list's Firmware column, the "Changes
-// since" link): the link's range, ReleasesBetween, orders by the same rule, so the link and the list agree.
+// must still place such a value (the cache, the release list, the device list's Firmware column). "Changes since"
+// does not start at such a value (OldestVersion skips it, #1545); its range, ReleasesBetween, orders by the same
+// rule as the link, so the link and the list agree.
 func CompareVersions(a, b string) int {
 	va, _ := tasmotaver.Parse(a) // unreadable is the zero Version, ordered as 0: a sort must still place it
 	vb, _ := tasmotaver.Parse(b) // as above

@@ -88,3 +88,21 @@ func TestFindRelease(t *testing.T) {
 		t.Error("a prefix must not match")
 	}
 }
+
+// Why (#1545): "Changes since" must start at the oldest version the fleet really runs. A version that does not
+// parse (a custom build's text, an overflowing field) orders as 0 for a sort, so it used to win as the oldest and
+// the list showed every release in the feed, which no device would get on its jump. It is skipped here as
+// ComparePosition skips it for the device list; only unreadable versions leave nothing to start from.
+func TestOldestVersionSkipsAnUnreadableVersion(t *testing.T) {
+	for _, bad := range []string{"99999999999999999999.0", "custom", "15.0.0(tasmota)extra"} {
+		if got := OldestVersion([]model.Device{devOn(bad), devOn("14.3.0"), devOn("13.4.0")}); got != "13.4.0" {
+			t.Errorf("with %q: oldest = %q, want 13.4.0", bad, got)
+		}
+		if got := OldestVersion([]model.Device{devOn("14.3.0"), devOn(bad)}); got != "14.3.0" {
+			t.Errorf("with %q last: oldest = %q, want 14.3.0", bad, got)
+		}
+		if got := OldestVersion([]model.Device{devOn(bad), devOn("")}); got != "" {
+			t.Errorf("only %q: oldest = %q, want none", bad, got)
+		}
+	}
+}

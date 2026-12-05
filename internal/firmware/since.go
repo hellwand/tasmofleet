@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/tasmotaver"
 )
 
 // "Changes since" (design v2, N6): the release page can list every release
@@ -12,13 +13,18 @@ import (
 // admin reads everything a jump will bring before updating the stragglers.
 // Everything here works on the cached feed (CachedReleases); nothing fetches.
 
-// OldestVersion returns the oldest known firmware version in devs, or "" when
-// no device has reported one.
+// OldestVersion returns the oldest readable firmware version in devs, or "" when
+// no device has reported one. A version that does not parse is skipped, as
+// ComparePosition skips it (#1545): ordered as 0 it would always be the oldest,
+// and "Changes since" would list every release in the feed.
 func OldestVersion(devs []model.Device) string {
 	oldest := ""
 	for _, d := range devs {
 		v := d.Identity.Version
-		if v != "" && (oldest == "" || CompareVersions(v, oldest) < 0) {
+		if _, ok := tasmotaver.Parse(v); !ok {
+			continue // unreadable, or never reported ("" does not parse)
+		}
+		if oldest == "" || CompareVersions(v, oldest) < 0 {
 			oldest = v
 		}
 	}
