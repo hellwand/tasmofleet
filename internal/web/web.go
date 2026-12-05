@@ -622,17 +622,23 @@ func (h *handler) component(w http.ResponseWriter, r *http.Request, status int, 
 // statusClientClosed is the status written for a request the client cancelled (nginx's 499).
 const statusClientClosed = 499
 
-// fail logs err and answers 500 without leaking its text. A request the client cancelled (the person left the
-// page while it loaded, or the browser dropped it) is not a failure of the handler: its work stopped because
-// nobody waits for the answer, so it is logged at debug level only (#825). The request's own context must be
-// the cancelled one: a cancellation from anywhere else is still a defect worth an error line.
+// fail logs err and answers 500 without leaking its text, by the rule of failRequest.
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	failRequest(h.log, w, r, "web handler failed", err)
+}
+
+// failRequest logs err as msg and answers 500 without leaking its text. A request the client cancelled (the person
+// left the page while it loaded, or the browser dropped it) is not a failure of the handler: its work stopped
+// because nobody waits for the answer, so it is logged at debug level only (#825) and answered 499. The request's
+// own context must be the cancelled one: a cancellation from anywhere else is still a defect worth an error line.
+// It is the one home of this rule for every page, the auth pages included (#1549).
+func failRequest(log *slog.Logger, w http.ResponseWriter, r *http.Request, msg string, err error) {
 	if clientGone(r.Context(), err) {
-		h.log.DebugContext(r.Context(), "web request cancelled by the client", "path", r.URL.Path)
+		log.DebugContext(r.Context(), "web request cancelled by the client", "path", r.URL.Path)
 		w.WriteHeader(statusClientClosed) // nobody reads it: the client is gone, and it is not a 5xx for the metrics
 		return
 	}
-	h.log.ErrorContext(r.Context(), "web handler failed", "path", r.URL.Path, "err", err)
+	log.ErrorContext(r.Context(), msg, "path", r.URL.Path, "err", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 

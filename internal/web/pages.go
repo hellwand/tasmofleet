@@ -46,12 +46,21 @@ func (p *Pages) frame(r *http.Request, title, base string) authFrame {
 	return f
 }
 
+// logger is the handler's logger. Handler always sets p.h; the process logger is only for a Pages that was never
+// handed to Handler (a test, or the zero Pages).
+func (p *Pages) logger() *slog.Logger {
+	if p.h != nil && p.h.log != nil {
+		return p.h.log
+	}
+	return slog.Default()
+}
+
 // write renders a standalone page; the pages carry credentials forms, so nothing is cached.
 func (p *Pages) write(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	var buf bytes.Buffer
 	if err := c.Render(r.Context(), &buf); err != nil {
-		slog.ErrorContext(r.Context(), "render auth page", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		// A request the browser dropped is a debug line and a 499 here too (#1549), by the rule of every page.
+		failRequest(p.logger(), w, r, "render auth page", err)
 		return
 	}
 	writePage(w, status, buf.Bytes())
