@@ -32,11 +32,20 @@ func (a *runtime) startFirmwareRefresh() {
 	if a.cache == nil {
 		return
 	}
-	o := firmwareIndexOptions{Clock: clock.Real{}, Interval: a.cfg.FWRefreshInterval, GaugeEvery: firmwareGaugeEvery, Log: a.log, OnRefreshed: a.pruneFirmware}
+	o := firmwareIndexOptions{Clock: clock.Real{}, Interval: a.cfg.FWRefreshInterval, GaugeEvery: firmwareGaugeEvery, Log: a.log, OnRefreshed: a.afterIndexRefresh}
 	a.goBG("firmware-index", func() error {
 		superviseFirmwareIndex(a.bgContext, a.cache, a.svc.Std.FirmwareIndexAge, o)
 		return nil
 	})
+}
+
+// afterIndexRefresh runs after every successful index refresh, when a new release can have appeared: it prunes the
+// firmware cache, then rebuilds the build profiles that follow Tasmota releases (#898).
+func (a *runtime) afterIndexRefresh(ctx context.Context) {
+	a.pruneFirmware(ctx)
+	if a.builder != nil {
+		a.builder.FollowReleases(ctx)
+	}
 }
 
 // superviseFirmwareIndex runs the refresher and keeps the

@@ -546,3 +546,28 @@ func TestCustomImagesCarryTheBuildThatMadeThem(t *testing.T) {
 		t.Fatalf("the image lost its build: %+v", got[0])
 	}
 }
+
+// Why (#898, C11): an image built from Tasmota's development branch reports a version such as 16.0.0.1 that reads like
+// a release, so the update page can only keep it apart (its own label, never preselected) through this flag. It must be
+// set for exactly the images whose build had the tag "development": a release build or a plain upload labelled as a
+// development build would hide a stable image, and a development build without the flag would pass as a release one.
+func TestCustomImageIsDevelopmentOnlyForADevelopmentBuild(t *testing.T) {
+	for _, tc := range []struct {
+		tag  string
+		want bool
+	}{{"development", true}, {"v15.0.1", false}, {"", false}, {"Development", false}} {
+		c, st, _ := newCustomCache(t, newUpstream(t))
+		ctx := context.Background()
+		if _, err := customOf(t, c).AddCustom(ctx, upload(rawImage(t, "tasmota.bin.gz", 3000), "x.bin", "")); err != nil {
+			t.Fatal(err)
+		}
+		st.metas[0].BuildTag = tc.tag // what the store's join returns
+		got, err := customOf(t, c).CustomImages(ctx)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("CustomImages = %+v, %v", got, err)
+		}
+		if got[0].Development != tc.want {
+			t.Errorf("build tag %q: Development = %v, want %v", tc.tag, got[0].Development, tc.want)
+		}
+	}
+}

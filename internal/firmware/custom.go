@@ -20,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hellwand/tasmofleet/internal/builderapi"
 	"github.com/hellwand/tasmofleet/internal/fwselect"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/store"
@@ -84,6 +85,9 @@ type CustomImage struct {
 	BuildID     model.BuildID
 	ProfileID   model.BuildProfileID
 	ProfileName string
+	// Development marks an image built from the head of Tasmota's development branch (#898): its version reads like a
+	// release (16.0.0.1), so this flag is what keeps it apart. False for a release build and an upload.
+	Development bool
 }
 
 // Custom is implemented by the cache returned by New when its store keeps
@@ -411,7 +415,7 @@ func (c *cache) CustomImages(ctx context.Context) ([]CustomImage, error) {
 			return nil, err
 		}
 		out = append(out, CustomImage{Artifact: a, Label: m.Label, OriginalName: m.OriginalName, UploadedBy: m.UploadedBy, UploadedAt: m.UploadedAt,
-			BuildID: m.BuildID, ProfileID: m.ProfileID, ProfileName: m.ProfileName})
+			BuildID: m.BuildID, ProfileID: m.ProfileID, ProfileName: m.ProfileName, Development: m.BuildTag == builderapi.Development})
 	}
 	return out, nil
 }

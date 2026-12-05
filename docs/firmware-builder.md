@@ -1,7 +1,7 @@
 # Firmware builder (optional)
 
 The firmware builder is a second container, `tasmofleet-builder`, that compiles Tasmota with PlatformIO for one
-profile at a time: a Tasmota release tag, a PlatformIO env and the profile's files (`user_config_override.h`,
+profile at a time: a Tasmota release tag or the head of Tasmota's development branch, a PlatformIO env and the profile's files (`user_config_override.h`,
 `platformio_tasmota_cenv.ini` and the local CA headers). It answers only to a bearer token and hands out the OTA image
 (`<env>.bin.gz` or `<env>.bin`), never a factory or safeboot image. This page is about running the image and about
 what TasmoFleet does with it ([TasmoFleet's side](#tasmofleets-side)) and about the page where you manage profiles and
@@ -101,7 +101,8 @@ included. To check a running builder by hand:
 curl -H "Authorization: Bearer $TOKEN" http://tasmofleet-builder:8095/v1/health
 ```
 
-The answer names the builder version, the PlatformIO version and whether a build is running. Run that `curl` from
+The answer names the builder version, the PlatformIO version, whether a build is running and, from 0.55.0 on, the
+features beyond release builds (`"features": ["development"]`: it builds Tasmota's development branch). Run that `curl` from
 TasmoFleet's host or another container, not with `docker exec` inside the builder: every `docker exec` (Unraid's
 console for the container too) starts a process with the container's environment, token included, as the user build
 code runs as, so while it runs a build can read the token from it. The builder process itself hides its environment
@@ -210,8 +211,9 @@ time, and the newest 10 builds of each profile are kept (with their logs; the im
 firmware page).
 
 A finished image goes through the same checks as an uploaded one (see
-[custom firmware](security/custom-firmware.md)): the version is the tag without its `v` (`v15.0.1` becomes
-`15.0.1`), the build name is `tasmota`, the label is `<profile> #<build>`. The chip family comes from the image header;
+[custom firmware](security/custom-firmware.md)): the version is the one the builder reports (for a release the tag
+without its `v`, so `v15.0.1` becomes `15.0.1`; for a development build the version of its tree, such as `16.0.0.1`,
+see [channels](#release-and-development-channels)), the build name is `tasmota`, the label is `<profile> #<build>`. The chip family comes from the image header;
 if it is not the profile's family, the image is deleted again and the build fails. An env whose name contains `solo1`
 is stored as a single-core (`tasmota32solo1`) image; any other ESP32 env as the dual-core `tasmota32` build, so give a
 solo1 build an env name with `solo1` in it. A rebuild that produces exactly the bytes of an image already stored fails
@@ -288,6 +290,54 @@ for the full request timeout).
 
 Profile files are sealed with TasmoFleet's `secret.key`. If the database was moved without it, the files of a profile
 cannot be read: a build and every change of that profile fail. Delete the profile and create it again with its files.
+
+## Release and development channels
+
+The Tasmota field of a profile is its channel (#898): a release tag such as `v15.0.1` builds that release, the word
+`development` builds the newest commit of Tasmota's development branch at the moment the build starts. The builder
+clones that commit afresh for every development build into the build's own work tree, never into its cache, and
+removes it with the build.
+
+- **Source of a build.** Every successful build records the Tasmota commit and the version the firmware reports (the
+  builder's `GET /v1/builds/{id}` gives `commit`, 40 hex digits, and `version` for a succeeded build: the tag without
+  `v` for a release, the decoded `TASMOTA_VERSION` of the tree for a development build, such as `16.0.0.1`). The record
+  stays on the build after its image is deleted. The image of a development build is stored in custom firmware under
+  that version and marked as a development build.
+- **Checked before it is stored.** A development build needs both a version and a full commit hash. A release build
+  whose reported version is not its tag fails with "the builder reported version ... for the tag ...", and a commit
+  that is not 40 lower-case hex digits fails any build; nothing is stored then. A builder from before 0.55.0 reports
+  no source for a release build: the build works, its version is the tag and its commit stays empty.
+- **A builder image from 0.55.0 on** is needed for development builds. TasmoFleet asks the builder's `/v1/health`
+  first; when it does not name the `development` feature, the build fails at once with "This builder is too old for
+  development builds: update the tasmofleet-builder image", and the profile is not sent. Release builds keep working
+  with an older builder.
+- Development builds start only from the **Build** button: they are never rebuilt on their own, and their images are
+  never pruned (each stays in custom firmware until you delete it). Each one downloads the branch again (about 220 MB).
+
+**Rebuild for each new Tasmota release** (the profile's follow switch, off by default). Only a release profile can
+follow releases, uploaded or generated; TasmoFleet refuses the switch on a development profile and on a shared part.
+
+- After every successful refresh of the release index (`FIRMWARE_REFRESH_INTERVAL`) and after every build end,
+  TasmoFleet takes the newest release R of its index. A following profile whose tag is a release below R and that has
+  no build at R yet, in any state, gets one build at R, started by `system` (audit: `firmware.builder.build.rebuild`).
+  It starts only while the builder is on, no build runs in TasmoFleet and the builder's health says it is not busy;
+  otherwise nothing is started or used up, and the next check tries again. Several due profiles are built one after
+  the other, each when the previous build ends, so the builder can be busy for an hour or more after a release. A
+  profile that cannot start (for example its files cannot be read) gets no build and uses nothing up; the log names it
+  as a warning and the next due profile is built instead.
+- Only a successful build at R moves the profile's tag to R (audit: `firmware.builder.profile.update` by `system`).
+- **One attempt per release.** A build at R that failed, was cancelled, or was ended by a restart or stop of TasmoFleet
+  or a change of the builder settings is not retried: the profile stays at its tag and its devices keep their image.
+  The build page shows the failure. A refusal by the builder after the health check said it was free (409 when
+  another client started a build in between, or 400) is that attempt as well. To try again, set the profile's tag to R
+  and build it, or wait for the next release.
+- The move follows the stored builds: while follow is on, a profile with a successful build at R is moved to R at the
+  next check, also after you set its tag back below R by hand. Switch follow off to keep an older tag. A change you
+  save while a check runs wins over its move.
+- Switching follow on, or the builder on, starts nothing at once: the next index refresh or build end does.
+- A rebuilt image is offered like every built image: in the custom group of the update page for every device of its
+  chip family, never preselected or recommended ([custom firmware](security/custom-firmware.md), C11). Nothing is
+  pruned.
 
 ## Licenses
 

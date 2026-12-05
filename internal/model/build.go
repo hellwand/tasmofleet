@@ -26,12 +26,15 @@ type BuildProfile struct {
 	Kind       BuildProfileKind
 	Family     ChipFamily
 	Env        string         // PlatformIO env, e.g. tasmota32
-	TasmotaTag string         // release tag, e.g. v15.0.1
+	TasmotaTag string         // the channel: a release tag such as v15.0.1, or "development" (#898)
 	SharedID   BuildProfileID // kind generated: the shared part it builds on; 0 for the other kinds
-	CreatedBy  string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	Files      []BuildFile // sorted by name
+	// FollowReleases: rebuild the profile for each new Tasmota release and move TasmotaTag to it once that build
+	// succeeded (#898). Release profiles only; never for a development profile or a shared part.
+	FollowReleases bool
+	CreatedBy      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	Files          []BuildFile // sorted by name
 }
 
 // BuildFile describes one stored file of a profile, never its content.
@@ -58,20 +61,24 @@ func (s BuildState) Active() bool { return s == BuildQueued || s == BuildRunning
 
 // FirmwareBuild is one build of a profile. ProfileName, TasmotaTag and Env are a snapshot taken at the start;
 // ProfileID is 0 once the profile is deleted. Log is the redacted tail of the build output. RemoteID is the
-// builder's id of the build. ArtifactID is the stored image, 0 when there is none.
+// builder's id of the build. ArtifactID is the stored image, 0 when there is none. SourceCommit and SourceVersion
+// are the Tasmota commit and the firmware version the builder reported for a succeeded build (#898); empty for any
+// other build and for builds from before 0.55.0 (an old builder reports no commit).
 type FirmwareBuild struct {
-	ID           BuildID
-	ProfileID    BuildProfileID
-	ProfileName  string
-	InputsSHA256 string
-	TasmotaTag   string
-	Env          string
-	State        BuildState
-	Error        string
-	Log          string
-	RemoteID     string
-	ArtifactID   ArtifactID
-	StartedBy    string
-	StartedAt    time.Time
-	FinishedAt   time.Time
+	ID            BuildID
+	ProfileID     BuildProfileID
+	ProfileName   string
+	InputsSHA256  string
+	TasmotaTag    string
+	Env           string
+	State         BuildState
+	Error         string
+	Log           string
+	RemoteID      string
+	ArtifactID    ArtifactID
+	SourceCommit  string
+	SourceVersion string
+	StartedBy     string
+	StartedAt     time.Time
+	FinishedAt    time.Time
 }

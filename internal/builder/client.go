@@ -27,6 +27,7 @@ const (
 	requestTimeout = 30 * time.Second
 	imageTimeout   = 5 * time.Minute
 	removeTimeout  = 10 * time.Second
+	healthTimeout  = 10 * time.Second // the health check runs in the index refresher and before a build is sent
 )
 
 // Caps on what TasmoFleet reads from the builder.
@@ -162,6 +163,16 @@ func (c *client) create(ctx context.Context, req builderapi.BuildRequest) (strin
 		return "", errors.New("the builder did not name the build")
 	}
 	return out.ID, nil
+}
+
+// health asks the builder what it can build and whether a build runs (#898). The same address, token and rules as
+// every other call; it sends no profile file.
+func (c *client) health(ctx context.Context) (builderapi.Health, error) {
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	var out builderapi.Health
+	err := c.getJSON(ctx, http.MethodGet, "/v1/health", nil, http.StatusOK, &out)
+	return out, err
 }
 
 func (c *client) status(ctx context.Context, id string) (builderapi.Build, error) {

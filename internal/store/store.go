@@ -161,6 +161,9 @@ type CustomMeta struct {
 	BuildID     model.BuildID
 	ProfileID   model.BuildProfileID
 	ProfileName string
+	// BuildTag is that build's Tasmota tag: a release tag, or "development" for an image of the development branch
+	// (#898); empty for a plain upload.
+	BuildTag string
 }
 
 // CustomFirmwareStore is implemented by *SQLite next to ArtifactStore.

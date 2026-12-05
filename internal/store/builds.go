@@ -27,9 +27,13 @@ type BuildStore interface {
 	// CreateBuildProfile stores p (name, kind, family, env, tag, shared part, author) with files. A name in use is
 	// ErrConflict; a shared part that does not exist is ErrNotFound.
 	CreateBuildProfile(ctx context.Context, p model.BuildProfile, files map[string][]byte) (model.BuildProfileID, error)
-	// UpdateBuildProfile writes name, family, env, tag and shared part of p (never its kind), stores put (replacing
-	// files of the same name) and deletes the files named in remove, in one transaction.
+	// UpdateBuildProfile writes name, family, env, tag, follow switch and shared part of p (never its kind), stores put
+	// (replacing files of the same name) and deletes the files named in remove, in one transaction.
 	UpdateBuildProfile(ctx context.Context, p model.BuildProfile, put map[string][]byte, remove []string) error
+	// SetBuildProfileTag moves the tag of profile id from from to to, only while the profile still has the tag from and
+	// follows releases (#898): a change an admin made since the caller read the profile wins. It reports whether the
+	// tag moved.
+	SetBuildProfileTag(ctx context.Context, id model.BuildProfileID, from, to string) (bool, error)
 	// DeleteBuildProfile removes the profile and its files; its builds stay with profile_id NULL. A shared part that
 	// a profile still builds on is kept: ErrProfileInUse.
 	DeleteBuildProfile(ctx context.Context, id model.BuildProfileID) error
@@ -44,7 +48,7 @@ type BuildStore interface {
 	// CreateFirmwareBuild stores b and keeps only the newest buildsKept final builds per profile (the builds of
 	// deleted profiles count as one group); active builds are never pruned.
 	CreateFirmwareBuild(ctx context.Context, b model.FirmwareBuild) (model.BuildID, error)
-	// UpdateFirmwareBuild writes state, error, log, remote id, artifact and finish time of b.
+	// UpdateFirmwareBuild writes state, error, log, remote id, artifact, reported source and finish time of b.
 	UpdateFirmwareBuild(ctx context.Context, b model.FirmwareBuild) error
 	FirmwareBuild(ctx context.Context, id model.BuildID) (model.FirmwareBuild, error)
 	// ListFirmwareBuilds lists the builds of a profile, newest first, without their logs.
@@ -82,8 +86,8 @@ func (s *SQLite) CreateBuildProfile(ctx context.Context, p model.BuildProfile, f
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	now := toMS(s.now())
-	res, err := tx.ExecContext(ctx, `INSERT INTO build_profiles (name, kind, chip_family, env, tasmota_tag, shared_id, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, string(p.Kind), string(p.Family), p.Env, p.TasmotaTag, nullID(p.SharedID), p.CreatedBy, now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO build_profiles (name, kind, chip_family, env, tasmota_tag, follow_releases, shared_id, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, string(p.Kind), string(p.Family), p.Env, p.TasmotaTag, p.FollowReleases, nullID(p.SharedID), p.CreatedBy, now, now)
 	if err != nil {
 		return 0, mapErr(err)
 	}
@@ -104,8 +108,8 @@ func (s *SQLite) UpdateBuildProfile(ctx context.Context, p model.BuildProfile, p
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if err := affected(tx.ExecContext(ctx, `UPDATE build_profiles SET name = ?, chip_family = ?, env = ?, tasmota_tag = ?, shared_id = ?, updated_at = ? WHERE id = ?`,
-		p.Name, string(p.Family), p.Env, p.TasmotaTag, nullID(p.SharedID), toMS(s.now()), p.ID)); err != nil {
+	if err := affected(tx.ExecContext(ctx, `UPDATE build_profiles SET name = ?, chip_family = ?, env = ?, tasmota_tag = ?, follow_releases = ?, shared_id = ?, updated_at = ? WHERE id = ?`,
+		p.Name, string(p.Family), p.Env, p.TasmotaTag, p.FollowReleases, nullID(p.SharedID), toMS(s.now()), p.ID)); err != nil {
 		return err
 	}
 	for _, name := range remove {
@@ -117,6 +121,12 @@ func (s *SQLite) UpdateBuildProfile(ctx context.Context, p model.BuildProfile, p
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *SQLite) SetBuildProfileTag(ctx context.Context, id model.BuildProfileID, from, to string) (bool, error) {
+	n, err := rowsDeleted(s.db.ExecContext(ctx, `UPDATE build_profiles SET tasmota_tag = ?, updated_at = ? WHERE id = ? AND tasmota_tag = ? AND follow_releases = 1`,
+		to, toMS(s.now()), id, from))
+	return n == 1, err
 }
 
 // DeleteBuildProfile turns the one constraint a delete can hit, shared_id ON DELETE RESTRICT, into ErrProfileInUse
@@ -149,13 +159,13 @@ func (s *SQLite) SharedPartUsers(ctx context.Context, id model.BuildProfileID) (
 	return out, rows.Err()
 }
 
-const buildProfileCols = `id, name, kind, chip_family, env, tasmota_tag, COALESCE(shared_id, 0), created_by, created_at, updated_at`
+const buildProfileCols = `id, name, kind, chip_family, env, tasmota_tag, follow_releases, COALESCE(shared_id, 0), created_by, created_at, updated_at`
 
 func scanBuildProfile(sc interface{ Scan(...any) error }) (model.BuildProfile, error) {
 	var p model.BuildProfile
 	var kind, fam string
 	var created, updated int64
-	if err := sc.Scan(&p.ID, &p.Name, &kind, &fam, &p.Env, &p.TasmotaTag, &p.SharedID, &p.CreatedBy, &created, &updated); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &kind, &fam, &p.Env, &p.TasmotaTag, &p.FollowReleases, &p.SharedID, &p.CreatedBy, &created, &updated); err != nil {
 		return p, err
 	}
 	p.Kind, p.Family, p.CreatedAt, p.UpdatedAt = model.BuildProfileKind(kind), model.ChipFamily(fam), fromMS(created), fromMS(updated)
@@ -249,9 +259,10 @@ func (s *SQLite) CreateFirmwareBuild(ctx context.Context, b model.FirmwareBuild)
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	res, err := tx.ExecContext(ctx, `INSERT INTO firmware_builds (profile_id, profile_name, inputs_sha256, tasmota_tag, env, state, error, log, remote_id, artifact_id, started_by, started_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, nullID(b.ProfileID), b.ProfileName, b.InputsSHA256, b.TasmotaTag, b.Env, string(b.State),
-		b.Error, b.Log, b.RemoteID, nullID(b.ArtifactID), b.StartedBy, toMS(s.orNow(b.StartedAt)), nullMS(b.FinishedAt))
+	res, err := tx.ExecContext(ctx, `INSERT INTO firmware_builds (profile_id, profile_name, inputs_sha256, tasmota_tag, env, state, error, log, remote_id, artifact_id,
+			source_commit, source_version, started_by, started_at, finished_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, nullID(b.ProfileID), b.ProfileName, b.InputsSHA256, b.TasmotaTag, b.Env, string(b.State),
+		b.Error, b.Log, b.RemoteID, nullID(b.ArtifactID), b.SourceCommit, b.SourceVersion, b.StartedBy, toMS(s.orNow(b.StartedAt)), nullMS(b.FinishedAt))
 	if err != nil {
 		return 0, mapErr(err)
 	}
@@ -268,18 +279,18 @@ func (s *SQLite) CreateFirmwareBuild(ctx context.Context, b model.FirmwareBuild)
 }
 
 func (s *SQLite) UpdateFirmwareBuild(ctx context.Context, b model.FirmwareBuild) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE firmware_builds SET state = ?, error = ?, log = ?, remote_id = ?, artifact_id = ?, finished_at = ? WHERE id = ?`,
-		string(b.State), b.Error, b.Log, b.RemoteID, nullID(b.ArtifactID), nullMS(b.FinishedAt), b.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE firmware_builds SET state = ?, error = ?, log = ?, remote_id = ?, artifact_id = ?, source_commit = ?, source_version = ?,
+		finished_at = ? WHERE id = ?`, string(b.State), b.Error, b.Log, b.RemoteID, nullID(b.ArtifactID), b.SourceCommit, b.SourceVersion, nullMS(b.FinishedAt), b.ID))
 }
 
-const firmwareBuildCols = `id, COALESCE(profile_id, 0), profile_name, inputs_sha256, tasmota_tag, env, state, error, remote_id, COALESCE(artifact_id, 0), started_by, started_at, COALESCE(finished_at, 0)`
+const firmwareBuildCols = `id, COALESCE(profile_id, 0), profile_name, inputs_sha256, tasmota_tag, env, state, error, remote_id, COALESCE(artifact_id, 0), source_commit, source_version, started_by, started_at, COALESCE(finished_at, 0)`
 
 func scanFirmwareBuild(sc interface{ Scan(...any) error }, extra ...any) (model.FirmwareBuild, error) {
 	var b model.FirmwareBuild
 	var state string
 	var started, finished int64
 	dest := append([]any{&b.ID, &b.ProfileID, &b.ProfileName, &b.InputsSHA256, &b.TasmotaTag, &b.Env, &state, &b.Error, &b.RemoteID, &b.ArtifactID,
-		&b.StartedBy, &started, &finished}, extra...)
+		&b.SourceCommit, &b.SourceVersion, &b.StartedBy, &started, &finished}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return b, err
 	}

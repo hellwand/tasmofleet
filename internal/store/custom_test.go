@@ -79,3 +79,52 @@ func TestCustomArtifactCoexistsWithUpstreamOfTheSameReleaseAndName(t *testing.T)
 		}
 	}
 }
+
+// Why (#898): an image built from the development branch must never be offered like a release build. Its version
+// (16.0.0.1) looks like a release, so the only proof of its channel is the tag of the build that made it, which the
+// listing must carry; a release build carries its release tag and a plain upload none.
+func TestCustomMetaCarriesTheTagOfTheBuildThatMadeIt(t *testing.T) {
+	s, _, _ := newStore(t)
+	pid, err := s.CreateBuildProfile(ctx, model.BuildProfile{Name: "lab", Kind: model.BuildKindFiles, Family: model.ChipESP8266, Env: "tasmota", TasmotaTag: "development"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	art := func(release string) model.ArtifactID {
+		t.Helper()
+		id, err := s.PutArtifact(ctx, model.Artifact{Release: release, Filename: "tasmota.bin.gz", Family: model.ChipESP8266, Variant: "tasmota", Size: 10,
+			SHA256: release, Source: "custom", Custom: release, FetchedAt: time.Unix(1000, 0)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutCustomMeta(ctx, CustomMeta{ArtifactID: id, Label: release, UploadedBy: "adam", UploadedAt: time.Unix(2000, 0)}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	built := func(tag string, a model.ArtifactID) {
+		t.Helper()
+		id, err := s.CreateFirmwareBuild(ctx, model.FirmwareBuild{ProfileID: pid, ProfileName: "lab", TasmotaTag: tag, Env: "tasmota", State: model.BuildQueued})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateFirmwareBuild(ctx, model.FirmwareBuild{ID: id, State: model.BuildSucceeded, ArtifactID: a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dev, rel, up := art("16.0.0.1"), art("15.0.1"), art("15.0.2")
+	built("development", dev)
+	built("v15.0.1", rel)
+	metas, err := s.ListCustomMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[model.ArtifactID]string{dev: "development", rel: "v15.0.1", up: ""}
+	for _, m := range metas {
+		if m.BuildTag != want[m.ArtifactID] {
+			t.Errorf("artifact %d (%s): build tag %q, want %q", m.ArtifactID, m.Label, m.BuildTag, want[m.ArtifactID])
+		}
+	}
+	if len(metas) != 3 {
+		t.Fatalf("listed %d images, want 3", len(metas))
+	}
+}
