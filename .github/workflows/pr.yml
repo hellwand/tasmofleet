@@ -84,12 +84,12 @@ jobs:
             case "$f" in *.go) gocode=true ;; esac
             # The image build check: what the Dockerfile reads and the Home Assistant app.
             case "$f" in
-              Dockerfile|.dockerignore|go.mod|go.sum|.github/workflows/_image.yml|.github/workflows/_ha-app.yml|internal/config/haprofile.go|tools/ha-app-smoke.sh|deploy/homeassistant/*) image=true ;;
+              Dockerfile|.dockerignore|go.mod|go.sum|scripts/image-tags.mjs|.github/workflows/_image.yml|.github/workflows/_ha-app.yml|internal/config/haprofile.go|tools/ha-app-smoke.sh|deploy/homeassistant/*) image=true ;;
             esac
             # The firmware builder image: what Dockerfile.builder compiles and copies. An import of cmd/tasmofleet-builder
             # from outside internal/builder* needs an entry here (go list -deps ./cmd/tasmofleet-builder).
             case "$f" in
-              Dockerfile.builder|Dockerfile.builder.dockerignore|go.mod|go.sum|.github/workflows/_builder-image.yml|cmd/tasmofleet-builder/*|internal/builderapi/*|internal/builderd/*) builder=true ;;
+              Dockerfile.builder|Dockerfile.builder.dockerignore|go.mod|go.sum|scripts/image-tags.mjs|.github/workflows/_builder-image.yml|cmd/tasmofleet-builder/*|internal/builderapi/*|internal/builderd/*) builder=true ;;
             esac
           done
           # The SAFETY list lives in the Makefile (make safety uses it too).

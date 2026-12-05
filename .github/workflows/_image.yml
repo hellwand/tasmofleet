@@ -66,63 +66,14 @@ jobs:
           SHA: ${{ github.sha }}
           OWNER: ${{ github.repository_owner }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          HAS_DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN != '' }}
           REQUIRE_DOCKERHUB: ${{ github.repository == 'hellwand/tasmofleet' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-        run: |
-          set -eu
-          image="ghcr.io/$(echo "$OWNER" | tr 'A-Z' 'a-z')/tasmofleet"
-          push=false
-          # The mode must match the ref this run is for: a tag image comes only from a tag push (release.yml),
-          # :edge only from a push to main, and a check never pushes.
-          case "$MODE" in
-            release)
-              [ "$REF_TYPE" = tag ] && [ "$EVENT" = push ] || { echo "release images are built for a tag push (release.yml), not for $EVENT $REF" >&2; exit 1; }
-              tag=$REF_NAME
-              echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || {
-                echo "tag '$tag' is not vX.Y.Z" >&2
-                exit 1
-              }
-              # Release guard: CHANGELOG.md must have the section for this tag.
-              make changelog-check TAG="$tag"
-              version=${tag#v}
-              tags="$image:$version"
-              case "$version" in *-*) ;; *) tags="$tags,$image:latest" ;; esac
-              push=true
-              ;;
-            edge)
-              [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] || { echo ":edge is built for a push to main (main.yml), not for $EVENT $REF" >&2; exit 1; }
-              version="edge-$(echo "$SHA" | cut -c1-12)"
-              tags="$image:edge"
-              push=true
-              ;;
-            check)
-              [ "$REF_TYPE" != tag ] || { echo "a check build never runs for a tag ($REF)" >&2; exit 1; }
-              version="pr-$(echo "$SHA" | cut -c1-12)"
-              tags="$image:pr"
-              ;;
-            *)
-              echo "unknown mode '$MODE'" >&2
-              exit 1
-              ;;
-          esac
-          # Same build, same tags on Docker Hub (edge included, so both registries match); only
-          # when pushing and both secrets exist.
-          dockerhub=false
-          if [ "$push" = true ] && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
-            dhimage="docker.io/$(echo "$DOCKERHUB_USERNAME" | tr 'A-Z' 'a-z')/tasmofleet"
-            tags="$tags,$(echo "$tags" | sed "s|$image|$dhimage|g")"
-            dockerhub=true
-          elif [ "$push" = true ] && [ "$REQUIRE_DOCKERHUB" = true ]; then
-            echo "::error::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN are missing in the dockerhub environment; refusing to publish to ghcr only (#693)" >&2
-            exit 1
-          fi
-          echo "building $tags (version $version, push $push, dockerhub $dockerhub)"
-          {
-            echo "dockerhub=$dockerhub"
-            echo "version=$version"
-            echo "tags=$tags"
-            echo "push=$push"
-          } >> "$GITHUB_OUTPUT"
+        run: node scripts/image-tags.mjs tasmofleet
+      # Release guard: CHANGELOG.md must have the section for this tag. The tag was checked above, and nothing is
+      # built or pushed before this step has passed.
+      - name: changelog section of the tag
+        if: inputs.mode == 'release'
+        run: make changelog-check TAG="$GITHUB_REF_NAME"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
@@ -153,21 +104,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           DOCKERHUB: ${{ steps.v.outputs.dockerhub }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-        run: |
-          set -u
-          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null | jq -r '.digest // empty'; }
-          # the per-platform manifests an index points to (space separated)
-          kids() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null | jq -r '[.manifests[]?.digest] | join(" ")'; }
-          ghcr="ghcr.io/$(echo "$OWNER" | tr 'A-Z' 'a-z')/tasmofleet"
-          {
-            echo "ghcr_edge=$(digest "$ghcr:edge")"
-            echo "ghcr_edge_kids=$(kids "$ghcr:edge")"
-            if [ "$DOCKERHUB" = true ]; then
-              dh="docker.io/$(echo "$DOCKERHUB_USERNAME" | tr 'A-Z' 'a-z')/tasmofleet"
-              echo "dh_edge=$(digest "$dh:edge")"
-              echo "dh_edge_kids=$(kids "$dh:edge")"
-            fi
-          } >> "$GITHUB_OUTPUT"
+        run: scripts/edge-cleanup.sh previous tasmofleet
       # Smoke check, before any push: the arm64 image starts. QEMU is used for this run only.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -218,7 +155,7 @@ jobs:
       # a re-run of the same commit builds a bit-identical image for a platform, and the new edge index then
       # lists the same child as the old one; deleting it left :edge incomplete, and the nightly cleanup
       # removed the "partial" image. The keep set is read from the registry after the push, and
-      # scripts/edge-cleanup.mjs decides (unit-tested); a lookup that fails ends the step before any delete.
+      # scripts/edge-cleanup.mjs decides and scripts/edge-cleanup.sh carries it out for both images (unit-tested, #1543); a lookup that fails ends the step before any delete.
       # A failure here only warns: the image is already published.
       - name: delete the previous edge
         if: steps.prev.outcome == 'success'
@@ -234,76 +171,7 @@ jobs:
           GHCR_EDGE_KIDS: ${{ steps.prev.outputs.ghcr_edge_kids }}
           DH_EDGE: ${{ steps.prev.outputs.dh_edge }}
           DH_EDGE_KIDS: ${{ steps.prev.outputs.dh_edge_kids }}
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d)
-          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r '.digest // empty'; }
-          # the per-platform manifests an index points to, as a JSON array (empty for a single-platform image)
-          kids() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -c '[.manifests[]?.digest]'; }
-          # tagged_json REPO LISTING: LISTING is [{digest, tags}], every tagged index of REPO as the registry
-          # lists it; :edge is resolved from the registry too (a listing can lag behind a push). Prints
-          # [{digest, tags, kids}].
-          tagged_json() {
-            edge=$(digest "$1:edge")
-            [ -n "$edge" ] || { echo "$1:edge does not resolve after the push" >&2; return 1; }
-            jq -c --arg edge "$edge" '. + [{digest: $edge, tags: ["edge"]}] | .[]' "$2" | while read -r entry; do
-              d=$(jq -r .digest <<<"$entry")
-              k=$(kids "$1@$d")
-              jq -c --argjson k "$k" '. + {kids: $k}' <<<"$entry"
-            done | jq -s .
-          }
-          # decide PREVIOUS_DIGESTS TAGGED_FILE: prints the digests to delete, one per line
-          decide() {
-            # shellcheck disable=SC2086 # PREVIOUS_DIGESTS is a space-separated list
-            jq -n --slurpfile t "$2" '{candidates: $ARGS.positional, tagged: $t[0]}' --args $1 |
-              node scripts/edge-cleanup.mjs | jq -r '.[]'
-          }
-          owner=$(echo "$OWNER" | tr 'A-Z' 'a-z')
-          ghcr="ghcr.io/$owner/tasmofleet"
-          if [ -n "$GHCR_EDGE" ]; then
-            api="/users/$owner/packages/container/tasmofleet/versions"
-            gh api --paginate "$api?per_page=100" |
-              jq -s '[.[][] | {id, digest: .name, tags: (.metadata.container.tags // [])}]' >"$work/ghcr-versions.json"
-            jq '[.[] | select(.tags | length > 0) | {digest, tags}]' "$work/ghcr-versions.json" >"$work/ghcr-listing.json"
-            tagged_json "$ghcr" "$work/ghcr-listing.json" >"$work/ghcr-tagged.json"
-            todo=$(decide "$GHCR_EDGE $GHCR_EDGE_KIDS" "$work/ghcr-tagged.json")
-            echo "ghcr: the previous edge had $(echo "$GHCR_EDGE $GHCR_EDGE_KIDS" | wc -w) manifests, $(echo "$todo" | wc -w) are unused and deleted, the rest are still used by a tag"
-            for d in $todo; do
-              id=$(jq -r --arg d "$d" '.[] | select(.digest == $d) | .id' "$work/ghcr-versions.json")
-              if [ -n "$id" ] && gh api -X DELETE "$api/$id"; then
-                echo "ghcr: deleted the previous edge manifest $d"
-              else
-                echo "::warning::ghcr: could not delete the previous edge manifest $d"
-              fi
-            done
-          fi
-          if [ "$DOCKERHUB" = true ] && [ -n "$DH_EDGE" ]; then
-            user=$(echo "$DOCKERHUB_USERNAME" | tr 'A-Z' 'a-z')
-            # Tags are listed publicly: one entry per tag with the digest it points to.
-            url="https://hub.docker.com/v2/repositories/$user/tasmofleet/tags?page_size=100"
-            : >"$work/dh-tags.ndjson"
-            while [ -n "$url" ] && [ "$url" != null ]; do
-              page=$(curl -fsS "$url")
-              echo "$page" | jq -c '.results[] | {name, digest}' >>"$work/dh-tags.ndjson"
-              url=$(echo "$page" | jq -r '.next')
-            done
-            jq -s 'group_by(.digest) | map({digest: .[0].digest, tags: map(.name)})' "$work/dh-tags.ndjson" >"$work/dh-listing.json"
-            tagged_json "docker.io/$user/tasmofleet" "$work/dh-listing.json" >"$work/dh-tagged.json"
-            todo=$(decide "$DH_EDGE $DH_EDGE_KIDS" "$work/dh-tagged.json")
-            echo "Docker Hub: the previous edge had $(echo "$DH_EDGE $DH_EDGE_KIDS" | wc -w) manifests, $(echo "$todo" | wc -w) are unused and deleted, the rest are still used by a tag"
-            if [ -n "$todo" ]; then
-              token=$(curl -fsS -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
-                "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$user/tasmofleet:pull,push,delete" | jq -r .token)
-            fi
-            for d in $todo; do
-              code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $token" \
-                "https://registry-1.docker.io/v2/$user/tasmofleet/manifests/$d")
-              case "$code" in
-                202 | 200) echo "Docker Hub: deleted the previous edge manifest $d" ;;
-                *) echo "::warning::Docker Hub: deleting the previous edge manifest $d answered $code" ;;
-              esac
-            done
-          fi
+        run: scripts/edge-cleanup.sh delete tasmofleet
       # The Docker Hub overview follows deploy/dockerhub/README.md with every release.
       - name: Docker Hub overview
         if: steps.v.outputs.dockerhub == 'true' && inputs.mode == 'release'
