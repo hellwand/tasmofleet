@@ -118,7 +118,7 @@ shadow, layer above 4, transition duration, radius or focus ring written as a li
 | Bars | `--sb-line` 32px (status bar row; 44px on phones), `--sb-h` (row + safe area), `--header-h` (sticky header with sub-navigation) |
 | Overlay | `--color-scrim: rgb(10 14 18)`, `--backdrop: color-mix(in srgb, var(--color-scrim) 50%, transparent)` for every `::backdrop` (drawer and dialogs alike); the scrollbar gutter behind a modal paints `color-mix(in srgb, var(--color-bg) 50%, var(--color-scrim))`, which is what the backdrop would make of the page colour |
 | On colours | `--color-on-danger: #fff` (text on `--color-danger-solid` and `--color-danger-solid-hover`), both themes. `--color-knob` (switch knobs) is not here: it is `#fff` in light and `#0b1015` in dark, so it is a row of the Tokens table (Deviation 14) |
-| Focus | `--focus-ring: 2px solid var(--color-accent)`, `--focus-offset: 2px`: every `:focus-visible`, `:focus-within` and `.is-focus` rule writes `outline: var(--focus-ring)`. Inside a clipping container and on text fields the ring sits inside, `outline-offset: calc(-1 * var(--focus-offset))`. The outlines that mark a state, not focus (an invalid label or checkbox in `--color-danger`, a locked checkbox in `--color-text-3`), are not the ring |
+| Focus | `--focus-ring: 2px solid var(--color-accent)`, `--focus-offset: 2px`: every `:focus-visible` and `:focus-within` rule writes `outline: var(--focus-ring)`. Inside a clipping container and on text fields the ring sits inside, `outline-offset: calc(-1 * var(--focus-offset))`. The outlines that mark a state, not focus (an invalid label or checkbox in `--color-danger`, a locked checkbox in `--color-text-3`), are not the ring |
 | Motion | `--dur-fast: 0.12s` (hover, press, chevrons), `--dur-base: 0.15s` (switch knob, status bar chevron), `--dur-slow: 0.6s` (progress width), `--pulse: 1.6s` (live dot). The three durations are `0s` under `prefers-reduced-motion`, so every transition that reads them stops; `--pulse` is not, the live dot's animation is turned off by its own rule. Component-local keyframe durations stay literal: `0.8s` spinners, `0.9s` and `2.4s` busy pulses, `1.4s` shimmer, `1s` indeterminate bar, `0.01s` the busy indicator's delayed show |
 | Marks | `--r-mark: 2px` |
 | Other | `--lh-tight` 1.15, `--grid-cols` 12, `--busy-ring` (the busy indicator's ring), `--stick-h` (the compact sticky head line, see Sticky page heads) |
@@ -137,7 +137,7 @@ Body is `400 14px/1.45 var(--font-sans)`. Font sizes are the `--fs-*` tokens; a 
 `font: <weight> var(--fs-x)[/<line-height>] var(--font-sans|--font-mono)` or `font-size: var(--fs-x)`. Weights
 are 400, 500 and 600 only. A size that is not in the table below is not used; a new one needs a token and a row
 here. `app.css` writes no px or rem font size and no other weight outside the token block (an `em` size on
-`code`, `.shortid` and `.dv-readat` is relative to the text around it and stays). The base `h1` to `h4` rules
+`code` and `.dv-readat` is relative to the text around it and stays). The base `h1` to `h4` rules
 set the heading sizes, so a heading needs no size of its own unless the table gives it one. The recurring sizes:
 
 | Use | Font |
@@ -283,7 +283,7 @@ releases" link are the same accent text, no underline at rest and an underline o
 (there is no darker hover colour). Crumbs keep `--color-text-2` with their underline: they are navigation, not
 content. A button (`.btn`), a tag and a row-menu item are not inline links and keep their own look; so does the
 one link of a row that `ui.RowHead` makes the whole row's target; so do the title links of a list row or card
-(`.dcard-title`, `.dev > a`, `.upd-dev-head a`, `.add-move-name a`, `.bk-namelink`): text colour, underline on hover.
+(`.dcard-title`, `.upd-dev-head a`, `.add-move-name a`, `.bk-namelink`): text colour, underline on hover.
 A device name in the GPIO templates lists (`.gt-name`, `.gt-list`) is the accent link at weight 500. A new link rule for a place is a reason to
 change the base rule, not a new look. `e2e/tests/links-one-style.spec.ts` reads the computed style of every
 table-cell link of the Devices, Policy and Audit pages and expects exactly that one.

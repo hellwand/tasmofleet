@@ -1,4 +1,4 @@
-// Package web is the server-rendered UI: html/template pages enhanced with
+// Package web is the server-rendered UI: templ pages enhanced with
 // vendored HTMX (static/htmx-*.js, no JS build) and an SSE stream
 // (/events) for live health and OTA progress. All links are built from
 // httpx.BasePath so the UI works under a prefix and behind Home Assistant

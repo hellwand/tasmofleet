@@ -380,12 +380,10 @@ a {
   text-underline-offset: 0.18em;
   text-decoration-thickness: 1px;
 }
-a:hover,
-a.is-hover {
+a:hover {
   text-decoration-thickness: 2px;
 }
-:focus-visible,
-.is-focus {
+:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
@@ -398,10 +396,6 @@ small,
 }
 .muted {
   color: var(--color-text-2);
-}
-.lead {
-  color: var(--color-text-2);
-  max-width: 70ch;
 }
 code,
 pre,
@@ -421,8 +415,7 @@ pre {
   overflow-x: auto;
   white-space: pre-wrap;
 }
-hr,
-.hr {
+hr {
   border: 0;
   border-top: var(--hair-w) solid var(--color-border);
   margin: var(--sp-24) 0;
@@ -484,13 +477,11 @@ button {
   white-space: nowrap;
   vertical-align: middle;
 }
-button:hover,
-button.is-hover {
+button:hover {
   background: color-mix(in srgb, var(--color-text) 7%, var(--color-surface));
   border-color: var(--color-text);
 }
-button:active,
-button.is-active {
+button:active {
   background: color-mix(in srgb, var(--color-text) 14%, var(--color-surface));
 }
 button.primary {
@@ -498,13 +489,11 @@ button.primary {
   border-color: var(--color-accent);
   color: var(--color-on-accent);
 }
-button.primary:hover,
-button.primary.is-hover {
+button.primary:hover {
   background: var(--color-accent-hover);
   border-color: var(--color-accent-hover);
 }
-button.primary:active,
-button.primary.is-active {
+button.primary:active {
   background: var(--color-accent-hover);
   border-color: var(--color-accent-hover);
 }
@@ -513,8 +502,7 @@ button.ghost {
   border-color: transparent;
   color: var(--color-accent-fg);
 }
-button.ghost:hover,
-button.ghost.is-hover {
+button.ghost:hover {
   background: var(--color-surface-2);
   border-color: transparent;
 }
@@ -575,8 +563,7 @@ label > .lbl {
   align-items: center;
   gap: var(--sp-4);
 }
-label small,
-.hint {
+label small {
   font-size: var(--fs-small);
   font-weight: 400;
   color: var(--color-text-2);
@@ -630,19 +617,13 @@ textarea::placeholder {
   opacity: 1;
 }
 input:not([type="checkbox"]):not([type="radio"]):hover,
-input:not([type="checkbox"]):not([type="radio"]).is-hover,
 select:hover,
-select.is-hover,
-textarea:hover,
-textarea.is-hover {
+textarea:hover {
   border-color: var(--color-text);
 }
 input:not([type="checkbox"]):not([type="radio"]):focus-visible,
-input:not([type="checkbox"]):not([type="radio"]).is-focus,
 select:focus-visible,
-select.is-focus,
-textarea:focus-visible,
-textarea.is-focus {
+textarea:focus-visible {
   outline: var(--focus-ring);
   outline-offset: calc(-1 * var(--focus-offset));
   border-color: var(--color-accent);
@@ -719,24 +700,6 @@ legend {
     text-align: left;
     border-bottom: var(--hair-w) solid var(--color-border);
   }
-}
-.filters label.grow select {
-  width: 100%;
-}
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--sp-12);
-  margin: 0 0 var(--sp-16);
-}
-.filters label {
-  flex: 1 1 10rem;
-  max-width: 16rem;
-}
-.filters label.grow {
-  flex: 3 1 16rem;
-  max-width: 28rem;
 }
 small.error {
   /* field-level error text (small.error exists in app.css) */
@@ -924,15 +887,12 @@ td {
 table.dense td {
   height: 44px;
 }
-tbody tr:hover td,
-tbody tr.is-hover td {
+tbody tr:hover td {
   background: var(--color-surface-2);
 }
-tbody tr.is-selected td,
 tbody tr:has(> td.sel input:checked) td {
   background: var(--color-accent-bg);
 }
-tbody tr.is-selected td:first-child,
 tbody tr:has(> td.sel input:checked) td:first-child {
   box-shadow: inset 3px 0 0 var(--color-accent);
 }
@@ -961,9 +921,7 @@ td a:not(:disabled):not(.btn) {
   text-decoration: none;
 }
 td.p1 a:not(.btn):hover,
-td.p1 a:not(.btn).is-hover,
-td a:not(:disabled):not(.btn):hover,
-td a:not(:disabled):not(.btn).is-hover {
+td a:not(:disabled):not(.btn):hover {
   text-decoration: underline;
 }
 td.empty {
@@ -987,8 +945,7 @@ th .sortlink {
   min-width: 24px;
   min-height: 24px;
 }
-th .sortlink:hover,
-th .sortlink.is-hover {
+th .sortlink:hover {
   color: var(--color-text);
 }
 .sortmark {
@@ -1006,8 +963,7 @@ th .sortlink.is-hover {
     linear-gradient(to top left, transparent 50%, currentColor 50%) bottom
       right / 50% 40% no-repeat;
 }
-.sortlink:hover .sortmark,
-.sortlink.is-hover .sortmark {
+.sortlink:hover .sortmark {
   opacity: 0.7;
 }
 .sortlink.is-asc,
@@ -1096,32 +1052,21 @@ th .sortlink.is-hover {
   white-space: nowrap;
 }
 .menu a:hover,
-.menu a.is-hover,
 .menu button:hover,
-.menu button.is-hover,
 .rowmenu-body a:hover,
-.rowmenu-body a.is-hover,
-.rowmenu-body button:hover,
-.rowmenu-body button.is-hover {
+.rowmenu-body button:hover {
   background: var(--color-surface-2);
   border: 0;
 }
 .menu a:active,
-.menu a.is-active,
 .rowmenu-body a:active,
-.rowmenu-body a.is-active,
-.rowmenu-body button:active,
-.rowmenu-body button.is-active {
+.rowmenu-body button:active {
   background: var(--color-surface-3);
 }
 .menu a:focus-visible,
-.menu a.is-focus,
 .menu button:focus-visible,
-.menu button.is-focus,
 .rowmenu-body a:focus-visible,
-.rowmenu-body a.is-focus,
-.rowmenu-body button:focus-visible,
-.rowmenu-body button.is-focus {
+.rowmenu-body button:focus-visible {
   outline-offset: calc(-1 * var(--focus-offset));
 }
 .menu a[aria-current="page"],
@@ -1189,11 +1134,6 @@ details.rowmenu > .rowmenu-body {
 .tooltip.is-wide {
   max-width: 60ch;
 }
-.tooltip.is-static {
-  /* NEW, previews only: a tooltip in the flow */
-  position: relative;
-  display: inline-block;
-}
 
 /* ==========================================================================
    Collapsible section. Collapsed = header only.
@@ -1235,8 +1175,7 @@ details.fold > summary:has(.meta)::after {
 details.fold[open] > summary::after {
   transform: translateY(2px) rotate(-135deg);
 }
-details.fold > summary:hover,
-details.fold > summary.is-hover {
+details.fold > summary:hover {
   background: var(--color-surface-2);
 }
 details.fold > summary .meta {
@@ -1288,8 +1227,7 @@ details.fold[open] > summary {
     min-width: var(--ctl-sm);
     min-height: var(--ctl-sm);
   }
-  .m-hide,
-  .d-only {
+  .m-hide {
     display: none !important;
   }
 
@@ -1403,7 +1341,6 @@ details.fold[open] > summary {
   table.dense td.p2 > details li {
     overflow-wrap: anywhere;
   }
-  table.dense tbody tr.is-selected,
   table.dense tbody tr:has(> td.sel input:checked) {
     background: var(--color-accent-bg);
     box-shadow: inset 3px 0 0 var(--color-accent);
@@ -1414,15 +1351,6 @@ details.fold[open] > summary {
   }
   table.dense td.empty {
     display: block;
-  }
-
-  .filters label,
-  .filters label.grow {
-    max-width: none;
-    flex-basis: 100%;
-  }
-  .filters button {
-    flex: 1 1 100%;
   }
 }
 
@@ -1439,8 +1367,7 @@ a.ext .ico {
   height: 12px;
   opacity: 0.6;
 }
-a.ext:hover .ico,
-a.ext.is-hover .ico {
+a.ext:hover .ico {
   opacity: 1;
 }
 
@@ -1454,9 +1381,7 @@ a.ext.is-hover .ico {
    details.colmenu > summary.colbtn + .colpanel (.colhint .colrow .collabel .colmoves), .tabletools
                                the Columns chooser that tableprefs.go writes                              #3
    .tablewrap                  the wrapper tableprefs.go puts around a prefs-managed table
-   td .cell > .dev             device-name lists (firmware "devref"): a name is one run while it fits, then wraps;
-                               the comma stays with the name, 24px targets on phones                     #34 #84
-   pre.log                     log box (update_batch.html): content height up to 16rem, then a scroll
+   pre.log                     log box (builder.templ, audit.templ): content height up to 16rem, then a scroll
                                fade; with one <span> per line the wrapped lines hang                     #40 #71
    .chips, .chips.scroll       chip lists wrap to their full height (no cut-off scroll box)              #65
 
@@ -1544,8 +1469,7 @@ button,
   text-box: trim-both cap alphabetic;
 }
 /* #3 an open menu hides every floating tooltip; menus never clip their labels */
-body:has(details[open] > .rowmenu-body, details[open] > .menu)
-  .tooltip:not(.is-static) {
+body:has(details[open] > .rowmenu-body, details[open] > .menu) .tooltip {
   display: none;
 }
 /* Columns chooser: tableprefs.go markup (the prototype's chooser, D19); offered from 45rem,
@@ -1801,27 +1725,6 @@ td:empty:not(.rowacts):not(.sel):not(.spare)::after {
   content: "-";
   color: var(--color-text-3);
 }
-/* #34 #84 device-name lists (firmware devref): a name stays in one run while it fits its box, then wraps
-   anywhere (never an ellipsis, see "long unbreakable text" below); the comma stays with the name */
-.dev {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: bottom;
-}
-.dev > a {
-  color: var(--color-text);
-  font-weight: 600;
-  text-decoration: none;
-}
-.dev > a:hover,
-.dev > a.is-hover {
-  color: var(--color-accent-fg);
-  text-decoration: underline;
-}
-.dev:not(:last-child)::after {
-  content: ",";
-  flex: none;
-}
 /* #40 #71 log box (pre.log): height follows the content up to 16rem, then scrolls with a fade */
 pre.log {
   max-height: 16rem;
@@ -1870,11 +1773,6 @@ pre.log > span {
 input:not([type="checkbox"]):not([type="radio"]),
 select {
   text-overflow: ellipsis;
-}
-/* hint under a row control instead of beside it (#52) */
-td .hint {
-  display: block;
-  margin-top: var(--sp-2);
 }
 
 /* ---- phones (up to 44.99rem: the prototype switches at 720px) ---- */
@@ -2227,12 +2125,6 @@ button.chip-x {
     align-items: center;
     padding-block: 0;
   }
-}
-.shortid {
-  border-bottom: 1px dotted var(--color-text-2);
-  cursor: help;
-  font-family: var(--font-mono);
-  font-size: 0.9em;
 }
 @media (max-width: 44.99rem) {
   table.dense td small:not(.keep) {
@@ -2640,11 +2532,6 @@ table.rules td[data-label="Findings"] {
   table.dense td.sel .hit {
     min-width: var(--ctl-sm);
   }
-  td .cell .dev a {
-    display: inline-block;
-    min-height: 24px;
-    line-height: 24px;
-  }
 }
 
 /* ==== column resize handles (tables.js) sit on the right edge of their header cell ==== */
@@ -2855,8 +2742,7 @@ table[data-table="firmware_files"] small.keep {
 .sortmark {
   opacity: 0.85;
 }
-.sortlink:hover .sortmark,
-.sortlink.is-hover .sortmark {
+.sortlink:hover .sortmark {
   opacity: 0.9;
 }
 
@@ -2872,10 +2758,6 @@ th.sel > input[type="checkbox"]:not([hidden]) {
 table + form,
 .tablewrap + form {
   margin-top: var(--sp-16);
-}
-
-.nw {
-  white-space: nowrap;
 }
 
 /* phone menu: left-aligned rows, a user name as written, room under the last row */
@@ -2977,10 +2859,10 @@ input[type="file"]::file-selector-button:hover {
 /* ==== long unbreakable text (QA v0.10.0) ====
    A device name, an error chain or a URL can be longer than the screen and have no break opportunity.
    It wraps inside its box instead of widening the page. One rule for prose containers (headings,
-   paragraphs, list items, notes, the breadcrumb, dialog text), written with :where() so any
+   paragraphs, list items, notes, dialog text), written with :where() so any
    specific rule still wins; table cells are not in it, because an auto-layout table would squeeze a
    column to a single letter. Flex and grid parents get min-width: 0 so the text can shrink at all. */
-:where(main, dialog.dlg)
+:where(main)
   :where(
     h1,
     h2,
@@ -2992,41 +2874,11 @@ input[type="file"]::file-selector-button:hover {
     summary,
     legend,
     small,
-    .crumb,
     .reason
   ):not(td *) {
   overflow-wrap: anywhere;
 }
-.page-head h1,
-.page-head .crumb,
-.dlg-head h2,
-.dlg-body,
-.dlg-foot {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.dlg-head > :not(h2) {
-  flex: none; /* Close stays whole and inside the frame */
-}
-dialog.dlg {
-  max-width: calc(100vw - 2rem);
-}
-dialog.dlg > * {
-  min-width: 0;
-}
-/* overflow-wrap is inherited: in a dialog table it would let auto layout squeeze a column until words
-   break mid-letter ("cache|d"); table cells keep normal wrapping, the names in them (.dev) wrap themselves */
-.dlg-body table {
-  overflow-wrap: normal;
-}
-/* the device-name rules (.dev) wrap with the same overflow-wrap */
-.dev > a {
-  overflow-wrap: anywhere;
-}
 @media (max-width: 44.99rem) {
-  dialog.dlg {
-    max-width: 100vw;
-  }
   /* phone cards: the name is the row's identifier, so it wraps (anywhere) instead of being cut */
   table.dense td.p1 > a,
   table.dense td.p1 > span,
@@ -3047,14 +2899,6 @@ dialog.dlg > * {
      the name starts at the top edge beside them */
   .devtable.dense tbody tr {
     align-items: flex-start;
-  }
-  /* a wrapped name in a cell (24px link box) keeps its comma beside the last line, not on a line of its own */
-  td .cell .dev {
-    display: inline-flex;
-    align-items: last baseline;
-  }
-  td .cell .dev a {
-    min-width: 0;
   }
   table[data-table="transaction_retry"] td.p2 {
     flex: 1 1 0;
@@ -3930,9 +3774,8 @@ dialog.sheet::backdrop {
   height: var(--ctl-lg);
 }
 
-/* crumbs (ui.Crumbs) and the trails of pages not ported yet (.crumb.trail) */
-nav.crumbs,
-.crumb.trail {
+/* crumbs (ui.Crumbs) */
+nav.crumbs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3942,8 +3785,7 @@ nav.crumbs,
   margin: 0 0 var(--sp-8);
   min-height: 20px;
 }
-nav.crumbs a,
-.crumb.trail a {
+nav.crumbs a {
   color: var(--color-text-2);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -3957,23 +3799,12 @@ nav.crumbs a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.crumb-here,
-.crumb.trail > [aria-current] {
+.crumb-here {
   color: var(--color-text-2);
   max-width: 60cqw;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.crumb.trail > :not(:last-child)::after {
-  content: "/";
-  display: inline-block;
-  margin-left: var(--sp-6);
-  color: var(--color-text-3);
-  text-decoration: none;
-}
-.page-head .crumb {
-  grid-area: crumb;
 }
 
 /* inline banners: flash without JavaScript, the setup notice, the connection banners */
@@ -6496,8 +6327,7 @@ form.useradd:has(input[name="otp"][value="1"]:checked) .useradd-pw {
 
 /* phones: a crumb link is a touch target without moving the line */
 @media (max-width: 44.99rem) {
-  nav.crumbs a,
-  .crumb.trail a {
+  nav.crumbs a {
     display: inline-block;
     padding: calc((var(--ctl-sm) - 1lh) / 2) 0;
     margin: calc((var(--ctl-sm) - 1lh) / -2) 0;
@@ -6529,7 +6359,7 @@ form.useradd:has(input[name="otp"][value="1"]:checked) .useradd-pw {
 /* ==========================================================================
    F5 (design v2): data tables, pinned columns, phone device cards, bulk bar.
    Markup: ui.Table / tableprefs.go (table, Columns chooser), ui.DeviceCards,
-   devices.html (bulk bar). Behaviour: tables.js, select.js.
+   devices.templ (bulk bar). Behaviour: tables.js, select.js.
    ========================================================================== */
 
 /* The table frame of the prototype: a surface card whose content scrolls sideways when the
@@ -7231,7 +7061,7 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
 }
 
 /* ==== page: Devices (/devices, WP P2): toolbar, the device table's cells, row menu ====
-   Markup: devices.templ, the row partials in partials.html. Values are the prototype's. */
+   Markup: devices.templ, the row partials in cells.templ. Values are the prototype's. */
 .dv-list {
   position: relative;
 }
@@ -8045,12 +7875,6 @@ body:has(.dv-list .bulkbar:not([hidden])) {
 .devcard-head h2 {
   margin: 0;
 }
-/* the links and the Columns chooser at the end of a card's title line */
-.devcard-tools {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-}
 /* Identity: the Refresh link sits in the title's line without making it taller */
 #identity .devcard-head {
   margin: calc(-1 * var(--sp-8)) 0 var(--sp-2);
@@ -8521,8 +8345,7 @@ tr.is-saved > td {
   flex-direction: column;
   gap: var(--sp-12);
 }
-.devform-msg h2,
-.devform-h {
+.devform-msg h2 {
   margin: 0;
   font: 600 var(--fs-h2-sm) var(--font-sans);
   letter-spacing: normal;
@@ -8531,11 +8354,6 @@ tr.is-saved > td {
   margin: 0;
   font-size: var(--fs-ui);
   color: var(--color-text-2);
-}
-.devform-h {
-  grid-column: 1 / -1;
-  padding-top: var(--sp-14);
-  border-top: var(--hair-w) solid var(--color-border);
 }
 .devform-foot {
   grid-column: 1 / -1;
@@ -11706,12 +11524,6 @@ a.bk-namelink:hover {
 .db-list li {
   margin: var(--sp-4) 0;
 }
-.db-where {
-  font-weight: 400;
-  color: var(--color-text-3);
-  font-size: var(--fs-small);
-  margin-left: var(--sp-8);
-}
 .db-restore {
   margin: var(--sp-6) 0;
   padding-left: var(--sp-20);
@@ -11725,10 +11537,6 @@ a.bk-namelink:hover {
   display: inline-block;
   max-width: 100%;
   overflow-wrap: anywhere;
-}
-.db-note {
-  grid-column: 1 / -1;
-  margin: 0;
 }
 #card-download .st-fail > .error {
   margin: var(--sp-12) 0 0;
@@ -12411,9 +12219,6 @@ a.bk-namelink:hover {
   font-size: var(--fs-meta);
   color: var(--color-text-2);
 }
-.sys-container table {
-  margin-top: var(--sp-8);
-}
 @media (prefers-reduced-motion: reduce) {
   .sys-status-dot.t-ok {
     animation: none;
@@ -12724,8 +12529,7 @@ a.sys-sum[aria-current] {
   position: relative;
   z-index: 1;
 }
-.syspage.bk-page .bk-table td a.bdg:hover,
-.syspage.bk-page .bk-table td a.bdg.is-hover {
+.syspage.bk-page .bk-table td a.bdg:hover {
   text-decoration: none;
   filter: brightness(0.94);
 }
@@ -14780,18 +14584,6 @@ details.fold.ud-setpw > summary:hover {
   gap: var(--sp-6) var(--sp-12);
   font: 500 var(--fs-ui) var(--font-mono);
 }
-.wn-older {
-  margin-top: var(--sp-6);
-}
-.wn-older > summary {
-  cursor: pointer;
-  color: var(--color-text-2);
-  font-size: var(--fs-meta);
-}
-/* the gap below the summary belongs to the open list: a collapsed details is as tall as its summary (#633) */
-.wn-older[open] > summary {
-  margin-bottom: var(--sp-8);
-}
 @media (min-width: 75rem) {
   .wn-stacks .cstacks > .cstack:last-child {
     position: sticky;
@@ -15234,12 +15026,6 @@ details.devcard > summary {
 }
 
 /* Identity card (#289): the StatusFWR block and TasmoFleet's own reading under it. */
-.ukv-h {
-  margin: var(--sp-12) 0 var(--sp-4);
-  font-size: var(--fs-small);
-  font-weight: 600;
-  color: var(--color-text-2);
-}
 .ukv-sub {
   font-weight: 400;
   margin-left: var(--sp-4);
@@ -15522,17 +15308,8 @@ details.devcard > summary {
 .stab-card .ukv {
   margin-top: var(--sp-10);
 }
-.stab-card .ukv-row .sub {
-  display: block;
-  color: var(--color-text-2);
-  font-size: var(--fs-small);
-}
 .stab-card .num-bad {
   color: var(--color-danger-fg);
-  font-weight: 600;
-}
-.stab-card .num-warn {
-  color: var(--color-warn-fg);
   font-weight: 600;
 }
 .stab-spark {
@@ -15802,9 +15579,6 @@ details.devcard > summary {
   margin: var(--sp-6) 0 0;
   font-size: var(--fs-small);
   color: var(--color-text-2);
-}
-.gt-foot {
-  margin-top: var(--sp-10);
 }
 
 /* pin table inside a row */

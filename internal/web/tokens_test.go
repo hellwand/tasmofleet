@@ -428,7 +428,7 @@ var (
 	ringTokenRe     = regexp.MustCompile(`^var\(--focus-ring\)$`)
 	offsetTokenRe   = regexp.MustCompile(`^(?:var\(--focus-offset\)|calc\(-1 \* var\(--focus-offset\)\))$`)
 	radiusTokenRe   = regexp.MustCompile(`var\(--r-[\w-]+\)`)
-	focusSelectorRe = regexp.MustCompile(`:focus(?:-visible|-within)?\b|\.is-focus\b`)
+	focusSelectorRe = regexp.MustCompile(`:focus(?:-visible|-within)?\b`)
 )
 
 var (
@@ -614,7 +614,7 @@ func TestStylesheetWritesTokens(t *testing.T) {
 	// Why: a font size written as a literal is how the stylesheet got six heading sizes and eleven rem
 	// sizes between 12.8 and 16.8 px that no token has: each rule copied a neighbour's number. A size
 	// is a --fs-* token, so one heading level is one size everywhere and a change of the scale reaches
-	// every rule. An em size (font-size: 0.92em on code, 0.9em on .shortid, 0.85em on .dv-readat) is
+	// every rule. An em size (font-size: 0.92em on code, 0.85em on .dv-readat) is
 	// relative to the text it sits in and stays; it is the only length a size may still be written in.
 	t.Run("font sizes are --fs-* tokens", func(t *testing.T) {
 		base := cssDecls(t, readRepoFile(t, "static/app.css"), baseHeader)
