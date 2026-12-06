@@ -117,7 +117,7 @@ export async function smallTargets(page: Page, min = 44): Promise<string[]> {
       if (r.height < min - 0.5 || r.width < min - 0.5) out.push(describe(target, r));
     };
     // the way back and links beside a button act like buttons: they are targets, not prose
-    const prose = (e: Element) => !!e.closest("p, li, small, dd, .notice, .lead, .crumb, .tag, .chip, h1, h2, h3, summary, label") && !e.matches(".button, .menu a, td a, .brand, .crumb a, .actions > a");
+    const prose = (e: Element) => !!e.closest("p, li, small, dd, .notice, .lead, .crumb, .tag, .chip, h1, h2, h3, summary, label") && !e.matches(".button, .menu a, td a, .brand, .crumb a");
     for (const e of document.querySelectorAll("button, .button")) check(e);
     // a fold title can get its hit area from a pseudo-element, which getBoundingClientRect does not see
     for (const e of document.querySelectorAll("summary:not(.card > details.fold-h > summary)")) check(e);
@@ -249,7 +249,7 @@ export async function layoutGuards(page: Page, which: GuardId[] = allGuards): Pr
           if (tbl && !within(r, rectOf(tbl))) add("a", describe(e, `outside its table ${box(rectOf(tbl))}`));
         }
         const card = e.closest(".card");
-        if (card && !e.closest(".actionbar, dialog") && !within(r, rectOf(card))) add("a", describe(e, `outside its card ${box(rectOf(card))}`));
+        if (card && !e.closest("dialog") && !within(r, rectOf(card))) add("a", describe(e, `outside its card ${box(rectOf(card))}`));
       }
     }
 
@@ -281,7 +281,7 @@ export async function layoutGuards(page: Page, which: GuardId[] = allGuards): Pr
     // ---- (b) no two visible items of one row overlap ----
     if (which.includes("b")) {
       type Item = { el: Element; r: DOMRect };
-      const CONTAINERS = "tr, .page-head, .toolbar, .bulkbar";
+      const CONTAINERS = "tr, .page-head, .bulkbar";
       // controls and media are items of their own; plain text is an item per text node
       const OWN = "button, a.button, summary, label.button, .badge, .tag, input, select, textarea, svg, img, .sig";
       // a box clipped by an overflow:hidden ancestor (an ellipsis cell) only counts where it is seen
@@ -389,10 +389,10 @@ export async function layoutGuards(page: Page, which: GuardId[] = allGuards): Pr
     if (which.includes("e")) {
       // one group per card, dialog head or foot (the small Close and the foot buttons are two bars), toolbar-like bar, or table (its row buttons); a row button is compared with the
       // other row buttons of its table, not with the toolbar above it
-      const GROUPS = ".card, .dlg-head, .dlg-foot, .udlg-foot, dialog, .toolbar, .actions, .bulkbar, .page-head, .savebar, .pager, .summary-bar";
+      const GROUPS = ".card, .dlg-head, .dlg-foot, .udlg-foot, dialog, .bulkbar, .page-head, .savebar, .pager";
       const groups = new Map<Element, Element[]>();
       for (const e of document.querySelectorAll("button, a.button, summary.button, label.button")) {
-        if (!visible(e) || e.matches(".colbtn") || inOverlay(e) || e.closest(".bulkbar, .actionbar")) continue;
+        if (!visible(e) || e.matches(".colbtn") || inOverlay(e) || e.closest(".bulkbar")) continue;
         const g = e.closest("tr") ? e.closest("table")! : (e.closest(GROUPS) ?? e.parentElement!);
         const list = groups.get(g) ?? [];
         list.push(e);

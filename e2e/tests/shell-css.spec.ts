@@ -310,30 +310,30 @@ test("the confirmation foot stays inside the card", async ({ page }) => {
   }
 });
 
-// Why: an action row right under a table touched the table's last row.
-test("an action row below a table has a gap", async ({ page }) => {
+// Why: a form right under a table (its buttons) touched the table's last row.
+test("a form below a table has a gap", async ({ page }) => {
   await open(page, "/about");
   await mount(
     page,
-    `<section class="ucard"><table><tbody><tr><td>x</td></tr></tbody></table><p class="actions"><a class="btn">Export</a></p></section>`,
+    `<section class="ucard"><table><tbody><tr><td>x</td></tr></tbody></table><form><button type="button" class="btn">Export</button></form></section>`,
   );
   const gap = await page.evaluate(
     () =>
-      document.querySelector("#sandbox p.actions")!.getBoundingClientRect()
+      document.querySelector("#sandbox table + form")!.getBoundingClientRect()
         .top -
       document.querySelector("#sandbox table")!.getBoundingClientRect().bottom,
   );
   expect(gap).toBeGreaterThanOrEqual(12);
 });
 
-// Why: native progress was blue, rounded and 140px wide; job bars were pills; job cards had a shadow.
+// Why: native progress was blue, rounded and 140px wide.
 // Design v2 rounds bars with the small token radius (4px) and they stay no pills. A filter chip is a pill
 // (ui.Chip, #1095): the design system says so, and one chip radius is what the eight old families lacked.
 test("native controls are flat and full width", async ({ page }) => {
   await open(page, "/about");
   await mount(
     page,
-    `<section class="ucard"><progress max="10" value="4"></progress><progress aria-label="x"></progress><div class="job"></div><div class="bar bad"><i class="s2"></i></div><label class="chip"><input type="checkbox"> name</label><input type="file"><input type="checkbox" aria-invalid="true"></section>`,
+    `<section class="ucard"><progress max="10" value="4"></progress><progress aria-label="x"></progress><label class="chip"><input type="checkbox"> name</label><input type="file"><input type="checkbox" aria-invalid="true"></section>`,
   );
   const m = await page.evaluate(() => {
     const q = (s: string) =>
@@ -349,14 +349,6 @@ test("native controls are flat and full width", async ({ page }) => {
       radius: q("progress").borderRadius,
       width: pr.width,
       cardWidth: card.width,
-      job: q(".job").boxShadow,
-      bar: q(".bar").borderRadius,
-      barFill: q(".bar i").borderRadius,
-      barBadW:
-        document.querySelector("#sandbox .bar.bad i")!.getBoundingClientRect()
-          .width /
-        document.querySelector("#sandbox .bar.bad")!.getBoundingClientRect()
-          .width,
       chip: q("label.chip").borderRadius,
       file: getComputedStyle(
         document.querySelector("#sandbox input[type=file]")!,
@@ -368,13 +360,6 @@ test("native controls are flat and full width", async ({ page }) => {
   expect(m.appearance).toBe("none");
   expect(m.radius, "a progress bar has the small radius").toBe("4px");
   expect(m.width, "progress fills its card").toBeGreaterThan(m.cardWidth * 0.8);
-  expect(m.job).toBe("none");
-  expect(m.bar, "job bars are not pills").toBe("4px");
-  expect(m.barFill).toBe("4px");
-  expect(
-    m.barBadW,
-    "a failed job's bar is full, not an empty pill",
-  ).toBeGreaterThan(0.9);
   expect(m.chip, "a chip is a pill").toBe("999px");
   // #329 made .btn-sm and the pager/toolbar size one --ctl-sm token, 32px on desktop (it was 28px); the
   // file button follows that token, so this test pins "same as button.sm", not an old pixel value.

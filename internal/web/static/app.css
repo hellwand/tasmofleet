@@ -459,17 +459,6 @@ main {
   padding: var(--sp-16) var(--page-pad) 0;
 }
 
-/* A row of actions: buttons and forms side by side, wrapping. */
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-8);
-  align-items: center;
-}
-.actions form {
-  margin: 0;
-}
-
 /* ==========================================================================
    Buttons. Labels are centered (compact and in-table buttons). One fixed
    height per size.
@@ -1461,7 +1450,6 @@ a.ext.is-hover .ico {
    details.rowmenu.up          menu body opens upward (last rows of a table)
    details.rowmenu.bulk-more   the old bulk bar's "Actions" menu (< 60rem); menu.js still names it
    .devtable col.c-act         width of the devices table's Actions column
-   .confirm                    confirmation page layout (head, foot)                                      #23 #55
    td.rowacts                  row-actions cell: last cell, right-aligned, shrink-to-fit, vertically centred
    details.colmenu > summary.colbtn + .colpanel (.colhint .colrow .collabel .colmoves), .tabletools
                                the Columns chooser that tableprefs.go writes                              #3
@@ -1498,18 +1486,8 @@ td.rowacts {
   white-space: nowrap;
   vertical-align: middle;
 }
-td.rowacts > .actions {
-  display: inline-flex;
-  gap: var(--sp-8);
-  justify-content: flex-end;
-  margin: 0;
-}
 td.rowacts details.rowmenu {
   vertical-align: middle;
-}
-/* proposals: the cell shrinks to fit, so wrapping would stack Ignore above Add device; they stay on one line */
-table[data-table="discovery"] td.rowacts > .actions {
-  flex-wrap: nowrap;
 }
 .devtable col.c-act {
   width: 6.5rem;
@@ -1875,11 +1853,6 @@ pre.log > span {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* #23 #55 confirmation page */
-.confirm {
-  max-width: 40rem;
-}
-
 /* #65 chip lists wrap to full height (no cut-off scroll box); controls ellipsize */
 .chips,
 .chips.scroll {
@@ -1907,8 +1880,7 @@ td .hint {
 /* ---- phones (up to 44.99rem: the prototype switches at 720px) ---- */
 @media (max-width: 44.99rem) {
   /* #13 links that act as row or form actions get a --ctl-sm hit area */
-  td a:not(:disabled):not(.cell a),
-  .confirm a:not(:disabled) {
+  td a:not(:disabled):not(.cell a) {
     display: inline-flex;
     align-items: center;
     min-height: var(--ctl-sm);
@@ -1930,9 +1902,6 @@ td .hint {
     td.rowacts[data-label]:not(.p1):not(.p2):not(.sel):not(.s)::before {
     content: none;
   }
-  td.rowacts > .actions {
-    justify-content: flex-start;
-  }
   /* #67 #70 phone rows: ellipsis instead of hard clipping; rows align with or without a checkbox */
   table.dense td.p1 > a,
   table.dense td.p1 > span {
@@ -1951,7 +1920,7 @@ td .hint {
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  table.dense td > :not(.relay):not(details):not(.row-actions) {
+  table.dense td > :not(details) {
     min-width: 0;
   }
 }
@@ -1986,206 +1955,19 @@ button.htmx-request[disabled]::after {
 .pwr.htmx-request[disabled]::after {
   content: none;
 }
-.stack > .actionbar > p {
-  margin: 0;
-}
-.inline-form {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--sp-6);
-  align-items: center;
-  margin: 0;
-}
-td form.inline-form {
-  display: flex;
-}
 td.wrap {
   min-width: 12rem;
 }
 
 @media (max-width: 44.99rem) {
-  td form.inline-form {
-    justify-content: flex-end;
-  }
   td.wrap {
     min-width: 0;
   }
 }
 
-.picker th:first-child,
-.picker td:first-child {
-  width: 2.5rem;
-}
-.picker label {
-  display: inline;
-  font-weight: 500;
-  font-size: inherit;
-}
-.picker tr:has(input:disabled) td {
-  color: var(--color-text-2);
-}
-.picker tr:has(input:checked) td {
-  background: var(--color-accent-bg) !important;
-}
 @media (min-width: 45rem) {
   table td.wrap code {
     white-space: pre-wrap;
-  }
-}
-.summary-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-8) var(--sp-10);
-  align-items: center;
-  margin: 0 0 var(--sp-16);
-  min-height: 2.35rem;
-}
-.jobs {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-10);
-}
-.job {
-  min-width: 0;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--r-card);
-  padding: var(--sp-11) var(--sp-16);
-}
-.job-head {
-  display: grid;
-  grid-template-columns: minmax(9rem, 16rem) minmax(0, 1fr) 8.5rem 5.5rem 5.5rem;
-  gap: var(--sp-8) var(--sp-16);
-  align-items: center;
-  min-height: 2.9rem;
-}
-.job-dev {
-  font-weight: 600;
-  min-width: 0;
-  overflow-wrap: break-word;
-}
-.job-prog {
-  min-width: 0;
-}
-.bar {
-  height: 0.5rem;
-  border-radius: var(--r-xs);
-  background: var(--color-surface-2);
-  border: 1px solid var(--color-border);
-  overflow: hidden;
-}
-.bar i {
-  display: block;
-  height: 100%;
-  background: var(--color-accent);
-  border-radius: var(--r-xs);
-  transition: width var(--dur-slow) ease;
-}
-.bar.bad {
-  border-color: var(--color-danger);
-}
-.bar i.s0 {
-  width: 0;
-}
-.bar i.s1 {
-  width: 12.5%;
-}
-.bar i.s2 {
-  width: 25%;
-}
-.bar i.s3 {
-  width: 37.5%;
-}
-.bar i.s4 {
-  width: 50%;
-}
-.bar i.s5 {
-  width: 62.5%;
-}
-.bar i.s6 {
-  width: 75%;
-}
-.bar i.s7 {
-  width: 87.5%;
-}
-.bar i.s8 {
-  width: 100%;
-  background: var(--color-ok);
-}
-.bar.bad i {
-  width: 100%;
-  background: var(--color-danger);
-} /* a failed job is a full danger bar, not an empty pill */
-.job-step {
-  margin-top: var(--sp-4);
-  font-size: var(--fs-base);
-  color: var(--color-text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-height: 1.3em;
-}
-.job-state {
-  min-width: 0;
-}
-.job-time {
-  text-align: right;
-  color: var(--color-text-2);
-  font-variant-numeric: tabular-nums;
-}
-.job-act {
-  text-align: right;
-  min-height: 1.9rem;
-}
-details.job-log {
-  margin-top: var(--sp-6);
-  border-top: 1px solid var(--color-border);
-  padding-top: var(--sp-6);
-}
-details.job-log > summary {
-  cursor: pointer;
-  color: var(--color-text-2);
-  font-size: var(--fs-base);
-  list-style-position: inside;
-}
-.job-last {
-  display: inline-block;
-  max-width: calc(100% - 2rem);
-  vertical-align: bottom;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.log-tools {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--sp-5);
-}
-@media (max-width: 44.99rem) {
-  .job-head {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .job-prog {
-    grid-column: 1 / -1;
-    order: 3;
-  }
-  .job-state {
-    justify-self: end;
-  }
-  .job-time {
-    text-align: left;
-  }
-  .job-act {
-    grid-column: 2;
-    justify-self: end;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bar i {
-    transition: none;
   }
 }
 .devtable col.c-sel {
@@ -2295,35 +2077,6 @@ details.job-log > summary {
   color: var(--color-accent-fg);
   border-color: var(--color-accent);
 }
-.audittable .tip {
-  display: none;
-  position: absolute;
-  z-index: var(--z-menu);
-  right: 0;
-  top: calc(100% - 0.2rem);
-  width: min(34rem, 80vw);
-  padding: var(--sp-6) var(--sp-10);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--r-sm);
-  box-shadow: var(--shadow-lg);
-}
-.audittable .tip pre {
-  margin: 0;
-  border: 0;
-  padding: 0;
-  background: none;
-  font-size: var(--fs-meta);
-  max-height: 15lh;
-  overflow: hidden;
-}
-.audittable td.detail:hover .tip,
-.audittable td.detail:focus-within .tip {
-  display: block;
-}
-.audittable td.detail:has(details[open]) .tip {
-  display: none;
-}
 .audittable tr.detail-row {
   display: none;
 }
@@ -2353,29 +2106,6 @@ details.job-log > summary {
     display: none;
   }
 }
-.cols.side .summary-bar {
-  flex-direction: column;
-  align-items: flex-start;
-}
-.cols.opts .stack {
-  max-width: none;
-}
-.cols.opts fieldset {
-  margin-top: 0;
-}
-.sysform fieldset.fgrid {
-  background: var(--color-surface);
-  padding: var(--sp-16) var(--sp-20) var(--sp-20);
-}
-.sysform label {
-  display: grid;
-  gap: var(--sp-5);
-}
-.sysform input:not([type="checkbox"]),
-.sysform select,
-.sysform textarea {
-  width: 100%;
-}
 .savebar {
   position: sticky;
   bottom: var(--sb-h);
@@ -2387,22 +2117,6 @@ details.job-log > summary {
 }
 .savebar[hidden] {
   display: none !important;
-}
-.rule-editor {
-  display: grid;
-  gap: var(--sp-14);
-}
-.rule-editor .field {
-  display: grid;
-  gap: var(--sp-5);
-}
-.rule-editor input:not([type="checkbox"]):not([type="radio"]),
-.rule-editor select,
-.rule-editor textarea {
-  width: 100%;
-}
-.rule-editor p {
-  margin: 0;
 }
 /* A chip (ui.Chip, #1095): a pill that filters or picks, in three shapes that draw alike: a label around an input,
    a link (a filter that changes the address) and a button. 28 px, 44 px on a phone. Selected is the accent tint
@@ -2521,71 +2235,11 @@ button.chip-x {
   font-size: 0.9em;
 }
 @media (max-width: 44.99rem) {
-  main:has(.actionbar) {
-    padding-bottom: calc(
-      4 * var(--sp-32) + var(--sb-h)
-    ); /* room above the fixed action bar */
-  }
-  .actionbar {
-    position: fixed;
-    z-index: var(--z-header);
-    left: 0;
-    right: 0;
-    bottom: var(--sb-h);
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-8);
-    align-items: center;
-    justify-content: flex-end;
-    margin: 0;
-    padding: var(--sp-9) var(--sp-12);
-    background: var(--color-surface);
-    border-top: 1px solid var(--color-border-strong);
-    box-shadow: var(--shadow-bar);
-  }
-  .actionbar p {
-    margin: 0;
-  }
-  .actionbar > [data-summary] {
-    flex: 1 1 100%;
-    font-size: var(--fs-body);
-    line-height: 1.3;
-  }
-  .actionbar > button {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .actionbar > details {
-    flex: none;
-  }
   table.dense td small:not(.keep) {
     display: none;
   }
-  table.dense td.p1 br,
-  table.dense td.ctx > .p1 br {
+  table.dense td.p1 br {
     display: none;
-  }
-  table.dense td.ctx > .p1 strong ~ .lbl {
-    display: none;
-  }
-  table.dense td.ctx {
-    display: contents;
-  }
-  table.dense td.ctx > .p1 {
-    order: 1;
-    flex: 1 1 0;
-    min-width: 0;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  table.dense.rules td.ctx > .p1 {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
   table.dense.rules td.s.grow {
     flex: 1 1 auto;
@@ -2594,73 +2248,6 @@ button.chip-x {
   }
   table.dense.rules td.s .chips {
     flex-wrap: wrap;
-  }
-  table.dense td.ctx > details {
-    order: 4;
-    flex: none;
-    font-size: var(--fs-body);
-    color: var(--color-text-2);
-  }
-  table.dense td.ctx > details[open] {
-    order: 5;
-    flex: 1 0 100%;
-  }
-  table.dense td.ctx > .error {
-    order: 5;
-    flex: 1 0 100%;
-  }
-  .rule-editor {
-    gap: var(--sp-6);
-  }
-  .rule-editor .notice,
-  .rule-editor .error {
-    margin: var(--sp-3) 0;
-    padding: var(--sp-6) var(--sp-10);
-    font-size: var(--fs-base);
-    line-height: 1.35;
-  }
-  .rule-editor .notice,
-  .rule-editor .error:not(span):not(small) {
-    padding-left: var(
-      --sp-40
-    ); /* room for the ::before glyph, as in the base callout */
-  }
-  .rule-editor .muted:has(+ .chips),
-  .rule-editor .muted > small {
-    display: none;
-  }
-  .cols.opts {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--sp-12);
-  }
-  .picker label {
-    font-weight: 500;
-  }
-  .picker td.p1 {
-    white-space: normal;
-  }
-  .picker.dense tbody tr::after {
-    display: none;
-  }
-  .picker.dense td.p2,
-  .picker.dense td.s {
-    order: 2;
-  }
-  .picker.dense td.s small {
-    display: none;
-  }
-  .cols.opts fieldset {
-    border: 0;
-    padding: 0;
-  }
-  .cols.opts legend {
-    padding: 0;
-    font-size: var(--fs-h2);
-  }
-  .picker td.p1 label {
-    display: inline;
   }
 }
 @media (max-width: 44.99rem) {
@@ -2696,9 +2283,6 @@ button.chip-x {
   .audittable.dense td.detail {
     overflow: visible;
   }
-  .audittable.dense td.detail .tip {
-    display: none !important;
-  }
   .audittable.dense summary {
     min-height: 1.6rem;
     padding: var(--sp-2) var(--sp-8);
@@ -2719,35 +2303,6 @@ button.chip-x {
   }
   .audittable.dense tr.detail-row td {
     display: block;
-  }
-}
-@media (max-width: 44.99rem) {
-  .actionbar details.rowmenu {
-    position: relative;
-  }
-  .actionbar details.rowmenu > summary {
-    list-style: none;
-  }
-  .actionbar details.rowmenu > summary::-webkit-details-marker {
-    display: none;
-  }
-  .actionbar .rowmenu-body {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 0.6rem);
-    min-width: 11rem;
-    margin: 0;
-    padding: var(--sp-6);
-    justify-items: stretch;
-    background: var(--color-surface);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--r-panel);
-    box-shadow: var(--shadow-lg);
-  }
-  .actionbar .rowmenu-body a,
-  .actionbar .rowmenu-body button {
-    justify-content: flex-start;
-    width: 100%;
   }
 }
 @media (min-width: 45rem) {
@@ -2916,15 +2471,7 @@ button.chip-x {
     display: none;
   }
 }
-.summary-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-6) var(--sp-10);
-  align-items: center;
-  margin: 0 0 var(--sp-12);
-}
 @media (max-width: 44.99rem) {
-  label.inline,
   label:has(> input[type="checkbox"]:not([aria-label])) {
     min-height: var(--ctl-sm);
     display: flex;
@@ -2936,9 +2483,6 @@ button.chip-x {
   .devtable.dense td.c-up:has(> .muted:only-child),
   .devtable.dense td.c-wifi:has(> .muted:only-child) {
     display: none;
-  }
-  .picker.dense tbody tr {
-    padding-block: var(--sp-2);
   }
   .audittable.dense tbody tr:not(.detail-row) {
     position: relative;
@@ -2955,77 +2499,10 @@ button.chip-x {
     transform: translateY(-50%);
   }
 }
-.kv {
-  display: grid;
-  gap: var(--sp-5) 0;
-}
-.kv-row {
-  display: grid;
-  grid-template-columns: minmax(7.5rem, 15rem) minmax(0, 1fr);
-  gap: var(--sp-8) var(--sp-16);
-  align-items: center;
-  padding: var(--sp-2) 0;
-  border-bottom: 1px solid var(--color-border);
-}
-.kv-row:last-child {
-  border-bottom: 0;
-}
-.kv-key {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-  font-weight: 500;
-}
-.kv-key label {
-  overflow-wrap: anywhere;
-}
-.kv-val {
-  min-width: 0;
-  display: grid;
-  gap: var(--sp-3);
-}
-.kv-val input:not([type="checkbox"]),
-.kv-val select {
-  width: 100%;
-}
-.kv-short .kv-val input {
-  max-width: 9rem;
-}
-.kv-row.is-changed .kv-val > input:not([type="checkbox"]),
-.kv-row.is-changed .kv-val > select {
-  border-color: var(--color-accent);
-  box-shadow: inset 3px 0 0 var(--color-accent);
-}
 label.is-changed > input:not([type="checkbox"]),
 label.is-changed > select {
   border-color: var(--color-accent);
   box-shadow: inset 3px 0 0 var(--color-accent);
-}
-form[data-track-changes] .savebar .actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-8) var(--sp-12);
-  margin: 0;
-}
-.statchips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-8);
-  margin: 0 0 var(--sp-18);
-}
-
-.sysform .fld {
-  display: grid;
-  gap: var(--sp-5);
-  align-content: start;
-}
-.sysform .fld label.reset {
-  font-weight: 400;
-  font-size: var(--fs-base);
-  color: var(--color-text-2);
 }
 @media (max-width: 44.99rem) {
   #txtable tbody tr {
@@ -3045,49 +2522,15 @@ form[data-track-changes] .savebar .actions {
   display: none;
 }
 
-details.job-log > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  list-style: none;
-}
-details.job-log > summary::-webkit-details-marker {
-  display: none;
-}
-details.job-log > summary::after {
-  content: "";
-  flex: none;
-  box-sizing: border-box;
-  width: 0.45rem;
-  height: 0.45rem;
-  margin: 0 var(--sp-3) 0 auto;
-  border-right: 2px solid var(--color-text-2);
-  border-bottom: 2px solid var(--color-text-2);
-  transform: translateY(-0.12rem) rotate(45deg);
-}
-details.job-log[open] > summary::after {
-  transform: translateY(0.1rem) rotate(225deg);
-}
-details.job-log > summary {
-  display: flex;
-}
 .notes,
 #detail li {
   overflow-wrap: anywhere;
 }
 
 @media (max-width: 44.99rem) {
-  table.has-sel tbody tr:not(:has(> td.sel)) {
-    padding-left: calc(2 * var(--sp-24)); /* checkbox column */
-  }
-}
-@media (max-width: 44.99rem) {
   table.dense td.s.note {
     flex: 1 0 100%;
     white-space: normal;
-  }
-  .cols.disco {
-    row-gap: 0;
   }
 }
 label.invalid {
@@ -3095,20 +2538,8 @@ label.invalid {
   outline-offset: 0.2rem;
   border-radius: var(--r-sm);
 }
-.kv-key {
-  display: block;
-}
-.kv-key label {
-  display: inline;
-}
 table.rules td[data-label="Findings"] {
   white-space: nowrap;
-}
-@media (max-width: 44.99rem) {
-  .rule-editor input,
-  .rule-editor select {
-    text-overflow: ellipsis;
-  }
 }
 .audittable col.c-time {
   width: 11.75rem;
@@ -3143,21 +2574,6 @@ table.rules td[data-label="Findings"] {
 }
 .savebar small {
   flex: 1 1 14rem;
-}
-@media (max-width: 44.99rem) {
-  .cols.side {
-    row-gap: var(--sp-8);
-  }
-}
-.setup-intro {
-  margin-bottom: var(--sp-22);
-}
-@supports selector(::details-content) {
-  @media (min-width: 45rem) {
-    .stack > .actionbar {
-      display: contents;
-    }
-  }
 }
 
 /* ==== phone cards for tables without .dense (Users, Firmware files this fleet needs): one block per row, label before value ==== */
@@ -3245,9 +2661,6 @@ thead th {
     flex: 1 1 0;
     min-width: 0;
   }
-  details.job-log > summary {
-    min-height: var(--ctl-sm);
-  }
 }
 
 /* a bare checkbox in a selection cell sits on the middle of the row */
@@ -3285,16 +2698,6 @@ td.sel > label.hit {
   }
   .devtable.dense td.sel {
     top: var(--sp-4);
-  }
-}
-
-/* phone density: one-line selection rows are exactly one touch target high; card folds sit closer */
-@media (max-width: 44.99rem) {
-  table.picker.dense tbody tr {
-    padding-block: 0;
-  }
-  table.picker.dense td.sel {
-    top: 0;
   }
 }
 
@@ -3353,13 +2756,6 @@ td.sel > label.hit {
 }
 /* QA #94: the version string (v0.8.0-18-g0782517) stays inside its card at 375 px */
 
-/* QA #79: "Finish the setup" follows the last step at every width (not sticky, not inside a step) */
-.setup-finish {
-  margin: var(--sp-16) 0 0;
-}
-.setup-finish > p {
-  margin: 0;
-}
 /* phone: the page sizes of the pager are touch targets like every other control */
 @media (max-width: 44.99rem) {
   .pager-size .btn {
@@ -3393,39 +2789,6 @@ table[data-table="bulk_command"] td.p1 a {
 }
 
 /* ---- package I: users, system settings, audit ---------------------------------- */
-/* The row menu holds action items only; the one field in it (new password) is padded like an item. */
-.rowmenu-body form.menu-field {
-  display: grid;
-  gap: var(--sp-4);
-  padding: var(--sp-8) var(--sp-12);
-}
-.rowmenu-body form.menu-field label {
-  font-weight: 500;
-}
-.rowmenu-body form.menu-field button {
-  padding: 0;
-}
-/* Read-only (environment) settings read like editable ones: name, small key line, value, hint. */
-.sysform .fld.ro {
-  gap: var(--sp-5);
-}
-.sysform .ro-label {
-  font-size: var(--fs-ui);
-  font-weight: 600;
-  color: var(--color-text);
-}
-.sysform .ro-label small {
-  font-size: var(--fs-small);
-  font-weight: 400;
-  color: var(--color-text-2);
-}
-.sysform .ro-value {
-  overflow-wrap: anywhere;
-}
-.sysform .fld.ro > small {
-  font-size: var(--fs-small);
-  color: var(--color-text-2);
-}
 @media (max-width: 44.99rem) {
   /* an Actions cell with nothing in it (SSO row without sessions, proxy row) is not a row of its own */
   table td.rowacts:empty {
@@ -3434,35 +2797,8 @@ table[data-table="bulk_command"] td.p1 a {
 }
 /* ---- QA v0.9.0 follow-up: policy pages (packages K, L) ---------- */
 
-/* K: the card footer of a confirmation stays inside the card's padding box on a phone */
-@media (max-width: 44.99rem) {
-  .confirm .dlg-foot {
-    margin-inline: calc(var(--sp-12) * -1);
-    padding-inline: var(--sp-12);
-  }
-}
-
 /* K: policy rules on a phone: the rule name is the title, the setting its subtitle, then labelled lines */
 @media (max-width: 44.99rem) {
-  table.dense.rules td.ctx {
-    display: block;
-    order: 1;
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  table.dense.rules td.ctx > .p1 {
-    display: block;
-    overflow: visible;
-    white-space: normal;
-    -webkit-line-clamp: unset;
-    line-clamp: unset;
-  }
-  table.dense.rules td.ctx > .p1 strong ~ .lbl {
-    display: block;
-    font-weight: 400;
-    font-size: var(--fs-ui);
-    color: var(--color-text-2);
-  }
   table.dense.rules td.s {
     flex-basis: 100%;
   }
@@ -3493,24 +2829,10 @@ table[data-table="bulk_command"] td.p1 a {
     min-width: 0;
   }
 }
-/* K: where the values came from stays on one line; the Export button keeps its distance from the table */
+/* K: where the values came from stays on one line */
 table[data-table="policy_devices"] td[data-label="Source"] {
   white-space: nowrap;
 }
-p.actions.export-row {
-  margin-top: var(--sp-12);
-}
-
-/* J: a selected row of the update picker on a phone. The row paints the highlight and the accent bar
-   (table.dense tr:has(> td.sel input:checked)); the desktop rule above that gives every cell its own
-   background left a band in the gaps between cells, and the cells hid the accent bar on all but
-   the first line. */
-@media (max-width: 44.99rem) {
-  .picker.dense tbody tr:has(input:checked) td {
-    background: transparent !important;
-  }
-}
-
 /* a table with no row has no use for its header (sort, select all, resize): tableprefs.go marks it */
 table.is-empty > thead {
   display: none;
@@ -3528,10 +2850,6 @@ table[data-table="firmware_files"] small.keep {
 }
 
 /* ---- QA v0.9.0 follow-up: global CSS, native controls, dialogs ------------------------------- */
-/* zero tiles stay readable: text-3 is for disabled things only */
-.stat.zero .num {
-  color: var(--color-text-2);
-}
 
 /* sort icons: at least 3:1 against the header */
 .sortmark {
@@ -3550,12 +2868,8 @@ th.sel > input[type="checkbox"]:not([hidden]) {
 
 /* stat-card legends: the part above the rule is the page, not the card */
 
-/* an action row or form right below a table keeps a gap */
-table + .actions,
+/* a form right below a table keeps a gap */
 table + form,
-.table-fit + .actions,
-.table-fit + form,
-.tablewrap + .actions,
 .tablewrap + form {
   margin-top: var(--sp-16);
 }
@@ -3651,7 +2965,6 @@ input[type="file"]::file-selector-button:hover {
   }
 
   /* a label that wraps keeps its checkbox on the first line (centred on it), not in the middle of the block */
-  label.inline:has(> input[type="checkbox"]),
   label:has(> input[type="checkbox"]:not([aria-label])) {
     align-items: flex-start;
     padding-block: calc((var(--ctl-sm) - 1lh) / 2);
@@ -3667,7 +2980,7 @@ input[type="file"]::file-selector-button:hover {
    paragraphs, list items, notes, the breadcrumb, dialog text), written with :where() so any
    specific rule still wins; table cells are not in it, because an auto-layout table would squeeze a
    column to a single letter. Flex and grid parents get min-width: 0 so the text can shrink at all. */
-:where(main, dialog.dlg, .confirm)
+:where(main, dialog.dlg)
   :where(
     h1,
     h2,
@@ -7621,8 +6934,7 @@ form.useradd:has(input[name="otp"][value="1"]:checked) .useradd-pw {
   display: none;
 }
 @media (max-width: 44.99rem) {
-  .tablewrap[data-key="devices"],
-  #devtable > .toolbar {
+  .tablewrap[data-key="devices"] {
     display: none;
   }
   .dcards {
@@ -14565,25 +13877,6 @@ tbody[data-rule-list] td[data-label="Compliance"] > div > span {
     overflow-wrap: anywhere;
   }
 }
-/* the empty state: a dashed frame with the four templates */
-.pol-empty {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-10);
-  padding: var(--sp-24);
-  border: var(--hair-w) dashed var(--color-border-strong);
-  border-radius: var(--r-panel);
-  background: var(--color-surface);
-}
-.pol-empty h2 {
-  margin: 0 0 var(--sp-4);
-  font: 600 var(--fs-empty) var(--font-sans);
-}
-.pol-empty p {
-  margin: 0;
-  color: var(--color-text-2);
-  font-size: var(--fs-body);
-}
 .pol-tpls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
@@ -14649,12 +13942,6 @@ a.pol-tpl {
   font: 500 var(--fs-ui) var(--font-sans);
   color: var(--color-accent-fg);
 }
-.pol-list {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-8);
-}
 /* the drag handle of an ordered row (ui.HandleMenu, #1138): a 32 px button (the 24 px minimum), the one drag source; touch-action: none
    keeps a touch on it from scrolling the page instead of dragging */
 .drag-handle {
@@ -14665,30 +13952,10 @@ a.pol-tpl {
 .drag-handle:active {
   cursor: grabbing;
 }
-.pol-sev {
-  font-weight: 500;
-  color: var(--color-neutral-fg);
-}
-.pol-sev.is-req {
-  color: var(--color-accent-fg);
-}
-.pol-menu .menu-panel form {
-  display: contents;
-}
 .pol-form {
   display: flex;
   flex-direction: column;
   gap: var(--sp-12);
-}
-.pol-ed-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--sp-8);
-}
-.pol-ed-head h2 {
-  margin: 0;
-  font: 600 var(--fs-h2) var(--font-sans);
 }
 .pol-form label.ufield-label {
   font: 500 var(--fs-meta) var(--font-sans);
@@ -14862,12 +14129,6 @@ details.pol-scope > summary.pol-sec-head::after {
   font: 400 var(--fs-ui) var(--font-sans);
   color: var(--color-text);
 }
-/* the live preview */
-.pol-preview {
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-}
 /* the version history */
 .pol-hist {
   grid-column: 1 / -1;
@@ -14875,23 +14136,6 @@ details.pol-scope > summary.pol-sec-head::after {
   border: var(--hair-w) solid var(--color-border);
   border-radius: var(--r-card);
   background: var(--color-surface);
-}
-.pol-hist-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--sp-8);
-  flex-wrap: wrap;
-  padding: var(--sp-12) var(--sp-16);
-  border-bottom: var(--hair-w) solid var(--color-border);
-}
-.pol-hist-head h2 {
-  margin: 0;
-  font: 600 var(--fs-h2) var(--font-sans);
-}
-.pol-hist-head span {
-  font-size: var(--fs-meta);
-  color: var(--color-text-2);
 }
 .pol-hist-body {
   display: flex;

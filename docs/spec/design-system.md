@@ -856,8 +856,7 @@ same ring until the page arrives.
   that is not in this list, and `shell-css.spec.ts` ("every media query width is rem and on the breakpoint
   list") judges the same list on what the browser parsed; a new width is added here and in both places.
   The widths that were on none of these (68.75, 96, 36, 30, 70, 84, 63.99, 52 and 49.99 rem, and 719 and
-  640 px) folded into the list in #1102; the queries of the rules that style classes no page uses any more
-  (`.cols`, `.sysform fieldset.fgrid`, `.kv-row`) went instead.
+  640 px) folded into the list in #1102.
 - **Tones.** There are five: ok, warn, danger, neutral, accent. The classes are `.t-ok` ... `.t-accent`
   (the `Tone` of `ui`, `Tone.class()`); each sets `--t` (fill: dots, borders), `--t-bg` and `--t-fg`
   (text). Badges, dots, avatars, banners, toasts, notes and the status bar read these three variables
