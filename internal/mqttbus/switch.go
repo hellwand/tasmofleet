@@ -44,6 +44,7 @@ var (
 	_ Bus             = (*Switch)(nil)
 	_ ConnectedSincer = (*Switch)(nil)
 	_ WillLedger      = (*Switch)(nil)
+	_ ConnectErrorer  = (*Switch)(nil)
 )
 
 // Replace makes b the connection (nil turns the bus off). stop, if not nil, ends
@@ -163,6 +164,18 @@ func (s *Switch) WillsHeard() Wills {
 		return w.WillsHeard()
 	}
 	return Wills{}
+}
+
+// LastConnectError implements ConnectErrorer for the current connection: nil while the switch is disabled or when the
+// connection cannot tell.
+func (s *Switch) LastConnectError() error {
+	s.mu.Lock()
+	b := s.cur
+	s.mu.Unlock()
+	if c, ok := b.(ConnectErrorer); ok {
+		return c.LastConnectError()
+	}
+	return nil
 }
 
 // Reclassify implements Reclassifier for the current connection.
