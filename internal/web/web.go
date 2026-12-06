@@ -207,8 +207,8 @@ type Deps struct {
 	Database              DBInfoer // optional: About's database row (N13)
 	// StaleAfter is the configured silence after which a device is stale (tooltip text only); nil = the default.
 	StaleAfter func() time.Duration
-	// SimpleMode says whether the views are in Simple mode (#1051): they leave out Policy, TasmoFleet backup, Audit
-	// log and what belongs to them. Optional: nil is Full, the only mode until the setting exists. It only hides;
+	// SimpleMode says whether the views are in Simple mode (#1051): they leave out Policy, GPIO templates, the
+	// firmware Builder, TasmoFleet backup, Audit log and what belongs to them. Optional: nil is Full, the only mode until the setting exists. It only hides;
 	// no permission, check or guard may read it (see simpleMode).
 	SimpleMode func() bool
 	// CRWarnPercent is the share of the settings text area (StatusFWR CR) above which the Identity

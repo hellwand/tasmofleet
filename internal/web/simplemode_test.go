@@ -22,6 +22,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/snapshot"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
 	"github.com/hellwand/tasmofleet/internal/transport"
+	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
 // Simple mode (#1051), part 1: the views can hide what an everyday user does not need, and nothing sets the mode
@@ -678,5 +679,47 @@ func TestSimpleModeKeepsEveryGuard(t *testing.T) {
 	}
 	if svc.Snapshot().UIMode != "simple" || svc.Snapshot().LogLevel != "info" {
 		t.Fatal("a refused request changed a setting in Simple")
+	}
+}
+
+// Why (#1051, #1637): the Mode card is where an admin decides whether to switch, so both of its texts must name every
+// page Simple takes away. The pages come from the real menu (an admin with every feature on, Simple off and on) and
+// the tabs from the Settings tab table, so the next page Simple hides fails this test until the card names it.
+func TestModeCardNamesEverythingSimpleHides(t *testing.T) {
+	full := ui.ShellData{IsAdmin: true, Transactions: true, Firmware: true, Policy: true, Templates: true, Discovery: true,
+		SysConfig: true, Snapshots: true, Backups: true, Builder: true}
+	simple := full
+	simple.Simple = true
+	shown := map[string]bool{}
+	for _, g := range simple.Groups() {
+		for _, it := range g.Items {
+			shown[it.Label] = true
+		}
+	}
+	var hidden []string
+	for _, g := range full.Groups() {
+		for _, it := range g.Items {
+			if !shown[it.Label] {
+				hidden = append(hidden, it.Label)
+			}
+		}
+	}
+	if len(hidden) == 0 {
+		t.Fatal("Simple hides no menu entry: the comparison below would prove nothing")
+	}
+	for _, slug := range sysFullTabs {
+		i := slices.IndexFunc(sysLayout, func(d sysTabDef) bool { return d.Slug == slug })
+		if i < 0 {
+			t.Fatalf("Simple hides the tab %q, which the Settings tab table does not have", slug)
+		}
+		hidden = append(hidden, sysLayout[i].Label)
+	}
+	for _, mode := range []string{config.UIModeSimple, config.UIModeFull} {
+		title, text := sysModeWords(mode)
+		for _, name := range hidden {
+			if !strings.Contains(strings.ToLower(text), strings.ToLower(name)) {
+				t.Errorf("%s card does not name %q, which Simple hides: %q", title, name, text)
+			}
+		}
 	}
 }

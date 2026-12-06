@@ -75,7 +75,7 @@ func navItemKey(nav string) string {
 // Groups lists the groups and the pages of the navigation this user may open (#1106). The switched-on features
 // decide (a missing service has no page, so it has no entry), and so does the role: an admin-only page is no entry
 // for anybody else, and a group left without an entry is not shown (an operator has no System group). Simple mode
-// leaves out Policy, Templates, TasmoFleet backup and Audit log (#1051); the pages stay (see ShellData.Simple). The pages
+// leaves out Policy, Templates, Builder, TasmoFleet backup and Audit log (#1051); the pages stay (see ShellData.Simple). The pages
 // still enforce their own permission (403); the menu only stops offering what would refuse. Each page has one
 // entry: Add devices is the Devices list's button and the style guide is linked from About, not entries of their own.
 func (d ShellData) Groups() []NavGroupData {

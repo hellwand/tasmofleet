@@ -58,10 +58,10 @@ type Config struct {
 	LogLevel  string `env:"LOG_LEVEL" ui:"lock" default:"info"`
 	LogFormat string `env:"LOG_FORMAT" default:"json"` // json | text
 	// UIMode is the view of the whole installation (#1051): simple leaves out what an everyday user does not need
-	// (Policy, TasmoFleet backup, Audit log, the Sign-in and Advanced settings tabs), full shows everything. It only
-	// hides; every page, check and guard works the same. A setting like LOG_LEVEL: the environment locks it, otherwise
-	// the Mode card on Settings, General switches it. Unset is full, so an upgrade keeps what it showed; the setup of a
-	// new install stores simple.
+	// (Policy, GPIO templates, the firmware Builder, TasmoFleet backup, Audit log, the Sign-in and Advanced settings
+	// tabs), full shows everything. It only hides; every page, check and guard works the same. A setting like
+	// LOG_LEVEL: the environment locks it, otherwise the Mode card on Settings, General switches it. Unset is full, so
+	// an upgrade keeps what it showed; the setup of a new install stores simple.
 	UIMode string `env:"UI_MODE" ui:"lock" default:"full"`
 
 	TrustedProxies []netip.Prefix `env:"TRUSTED_PROXIES"` // comma separated CIDRs
@@ -99,7 +99,8 @@ type Config struct {
 	OIDCRecheck       time.Duration `env:"OIDC_RECHECK" default:"15m"` // refresh token + group re-evaluation interval
 	// InitialAdminPassword seeds the first local admin "admin" when no local
 	// user exists (must be changed at first login). Empty: a random password
-	// is generated and logged once.
+	// is written once to <DATA_DIR>/initial-admin-password (0600), never
+	// logged; the log names the file and the setup link.
 	InitialAdminPassword string `env:"INITIAL_ADMIN_PASSWORD" secret:"true"`
 
 	// TLS without a reverse proxy. Exactly one of: cert+key files, a

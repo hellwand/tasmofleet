@@ -50,8 +50,8 @@ type ShellData struct {
 	// Builder is the firmware builder (#895): its page exists and is switched on. The menu lists it only outside Simple mode.
 	Builder bool
 
-	// Simple is Simple mode (#1051): the views leave out what an everyday user does not need (Policy, TasmoFleet
-	// backup, Audit log). It only hides: it is no permission, and a page left out of the menu still opens by its
+	// Simple is Simple mode (#1051): the views leave out what an everyday user does not need (Policy, GPIO templates,
+	// the firmware Builder, TasmoFleet backup, Audit log). It only hides: it is no permission, and a page left out of the menu still opens by its
 	// address. Filled from the handler's one simpleMode method; nothing but view builders may read it.
 	Simple bool
 

@@ -808,9 +808,9 @@ func sysOtherMode(cur string) string {
 // sysModeWords is what the Mode card says about a mode: its name and what it shows.
 func sysModeWords(mode string) (title, text string) {
 	if mode == config.UIModeSimple {
-		return "Simple mode", "Policy, TasmoFleet backup, the Audit log and the Sign-in and Advanced tabs are hidden. Their pages still open by their address."
+		return "Simple mode", "Policy, GPIO templates, the firmware Builder, TasmoFleet backup, the Audit log and the Sign-in and Advanced settings tabs are hidden. Their pages still open by their address."
 	}
-	return "Full mode", "Everything is shown: Policy, TasmoFleet backup, the Audit log and every settings tab."
+	return "Full mode", "Everything is shown: Policy, GPIO templates, the firmware Builder, TasmoFleet backup, the Audit log and the Sign-in and Advanced settings tabs."
 }
 
 // sysModeButton is the label of the Mode card's button.
