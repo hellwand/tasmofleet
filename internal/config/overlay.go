@@ -88,7 +88,7 @@ func Set(c *Config, key, value string) error {
 	if !ok {
 		return &KeyError{Key: key, Err: errors.New("unknown key")}
 	}
-	if err := setField(f, strings.TrimSpace(value)); err != nil {
+	if err := setField(f, fieldText(key, value)); err != nil {
 		return &KeyError{Key: key, Err: err}
 	}
 	switch key {

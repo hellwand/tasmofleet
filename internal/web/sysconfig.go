@@ -97,6 +97,10 @@ type sysMQTT struct {
 	Off                    bool   // no broker is configured: the tab says MQTT is off instead (#1078)
 	ACLReady               bool   // the stored broker can carry the hidden warning (it splits into host and port); else the box is not offered
 	Legacy                 string // why the parts cannot hold the stored URL; empty when they can
+	Cause                  string // why the live client is not connected (a certificate cause or the client's own words); empty when it is, or MQTT is off (#856)
+	CAChanged              bool   // the CA text shown differs from the saved one: the keep option then says the CA changed (#856)
+	CAOnly                 bool   // only the CA differs (host and port are the saved ones): the keep option says "CA changed"
+	CAKeepHost             string // the host the keep option names: any server with a certificate from the new CA for this host would get the password
 }
 
 // brokerFieldsData is what the broker group (host, port, TLS) draws, on the Settings tab and in the setup.
@@ -180,10 +184,15 @@ func (h *handler) sysData(r *http.Request, posted map[string]string, errs map[st
 	p.ReadOnly = append(svc.ReadOnly(), sysLockedRows(svc.State())...)
 	rows := map[string]sysRow{}
 	discoveryOn, hasMQTTPassword := false, false
+	var caPosted, caSaved string
+	var caLocked bool
 	for _, st := range svc.State() {
 		row := sysRow{FieldState: st, Posted: st.Value, Err: errs[st.Key]}
 		if v, ok := posted[st.Key]; ok && !st.Secret {
 			row.Posted = v
+		}
+		if st.Verbatim && row.Err != "" {
+			row.Posted = st.Value // a refused text (a private key pasted by mistake) is never shown back: the field shows what is saved
 		}
 		rows[st.Key] = row
 		if st.PendingRestart {
@@ -194,6 +203,8 @@ func (h *handler) sysData(r *http.Request, posted map[string]string, errs map[st
 			p.MQTT = sysMQTTOf(row.Posted)
 			stored := sysMQTTOf(st.Value)
 			p.MQTT.StoredHost, p.MQTT.StoredPort, p.MQTT.StoredTLS = stored.Host, stored.Port, stored.TLS
+		case "MQTT_CA":
+			caPosted, caSaved, caLocked = row.Posted, st.Value, st.Locked
 		case "MQTT_PASSWORD":
 			hasMQTTPassword = st.HasValue && !st.Locked // an environment password cannot follow a changed broker
 		case "DISCOVERY_MQTT":
@@ -208,6 +219,10 @@ func (h *handler) sysData(r *http.Request, posted map[string]string, errs map[st
 	p.Notify = h.sysNotifyOf(saved)
 	p.Notify.Push = h.sysPushOf(r, p.Base)
 	p.MQTT.HasPassword = hasMQTTPassword
+	p.MQTT.CAChanged = !caLocked && caPosted != caSaved
+	p.MQTT.CAOnly = p.MQTT.CAChanged && p.MQTT.Host == p.MQTT.StoredHost && p.MQTT.Port == p.MQTT.StoredPort
+	p.MQTT.CAKeepHost = p.MQTT.Host
+	p.MQTT.Cause = h.brokerCause(h.storedMQTTURL(), caSaved)
 	p.MQTT.ACLHidden = h.aclWarningHidden()
 	p.MQTT.ACLOpen, p.MQTT.Off = h.brokerACLOpen(), !h.brokerConfigured()
 	p.MQTT.ACLReady = aclBinding(h.mqttSettings()) != ""
@@ -522,6 +537,9 @@ func (h *handler) sysForm(w http.ResponseWriter, r *http.Request, allowClear boo
 				return nil, nil, nil, false
 			}
 			v := strings.TrimSpace(vs[0])
+			if f.Verbatim {
+				v = config.NormalizeCA(vs[0]) // as typed: only CRLF becomes LF and the ends are trimmed, nothing is split
+			}
 			if sysFieldCopy(f.Key).Days {
 				v = sysDaysPosted(v)
 			}
@@ -770,7 +788,7 @@ func (h *handler) sysMQTTTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	values := map[string]string{}
-	for _, k := range []string{"MQTT_URL", "MQTT_USER", "MQTT_FULLTOPIC"} {
+	for _, k := range []string{"MQTT_URL", "MQTT_USER", "MQTT_FULLTOPIC", "MQTT_CA"} {
 		if v, ok := all[k]; ok {
 			values[k] = v
 		}
@@ -1339,6 +1357,9 @@ func sysLockedRows(states []sysconfig.FieldState) []sysconfig.Row {
 		v := st.Value
 		if st.Secret && st.HasValue {
 			v = "***"
+		}
+		if st.Verbatim && v != "" {
+			v = sysCAWords(v) // the number of certificates, not the text
 		}
 		out = append(out, sysconfig.Row{Key: st.Key, Value: v, Secret: st.Secret})
 	}

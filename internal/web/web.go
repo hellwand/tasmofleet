@@ -238,6 +238,10 @@ type Deps struct {
 	Version        string
 	DecoderVersion string
 	MQTT           func() string // "connected", "disconnected" or "disabled"
+	// MQTTConnectError is why the live MQTT client could not connect, for the Broker card of the settings page (#856): the
+	// classified reason of its latest failed attempt (mqttbus.ErrCertUntrusted, mqttbus.ErrCertName, ...), nil while
+	// connected or when MQTT is off. nil func: the card shows no cause.
+	MQTTConnectError func() error
 	// MQTTStatus is the broker connection for the status bar; nil shows nothing about it.
 	MQTTStatus func() BrokerInfo
 	// ScheduledBackup is the scheduled backup run for the status bar; nil shows nothing about it.

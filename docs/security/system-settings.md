@@ -29,6 +29,22 @@ Lesson from TasmoAdmin: it wrote all of `$_POST` into its config file. Here a we
 
 Residual: device passwords are bound to the address only at edit time (S12, inventory); a persisted binding in the devices table would need a schema change outside this work package.
 
+## The MQTT CA certificate and the broker password (#856)
+
+`MQTT_CA` is a lock setting like `LOG_LEVEL`: set in the container environment it wins over a stored row and locks the
+page field (a stored row stays and applies again once the variable is gone; it is never imported as a legacy value).
+Otherwise an admin edits it on System, Settings, MQTT and it is stored as a plain row (certificates are public). Validation
+is `config.CABundle`, the reader the TLS client uses too (`mqttbus.CAPool`), so the page cannot save what the client
+refuses: certificates only, no private key anywhere in the text (refused, never echoed, kept out of the form draft in
+`sessionStorage`), at most 64 KiB. The audit log and a save's result name the bundle by a short hash. The stored
+`MQTT_PASSWORD` is bound to `brokerTarget` for a plain broker and to `brokerTarget|ca=<SHA-256 of the certificates>` for a
+TLS broker with a CA: a changed CA (or a CA added to, or removed from, a TLS broker that has a stored password) refuses the
+save until the admin types the password again, removes it with Reset to default, or ticks the keep option, which rebinds it;
+the keep option is the one a changed broker already has, so no second dialog exists. An environment CA that changes
+between starts gives the existing "entered for ..., the target is now ..." notice and the same way out. The connection
+test sends the stored password only when the target it would use equals the stored one, so a CA typed into the form
+and not saved gets no stored password.
+
 ## Live or restart
 
 Live (no restart): device networks (shared network set), the MQTT broker (a `mqttbus.Switch` moves the subscribers of health, discovery, updates and the console to the new connection; a disabled bus puts devices back on HTTP polling), backup retention and schedule (the audit retention and the minimum age of a backup are typed and shown in whole days on the page; the stored value and the environment keep their duration form, such as `8760h`, and a value that is not whole days is shown as stored, never rounded), update parallelism / OtaUrl restore / relay state age, poll interval and telemetry period, the policy live-read interval, the scheduled scan, MQTT discovery, metric labels, audit retention and the policy rules. Restart required: the firmware group (`FIRMWARE_BASE_URL`, sources, single-source, refresh interval: the firmware cache, the device-facing listener and the OTA routes are built at start) and the sign-in settings; the page shows the banner "Restart the TasmoFleet container" until the running process holds the stored value: it lists each pending setting with the running and the stored value (a secret only says that a new value is stored, #1114), and the setting's label row carries one "Needs restart" badge, in the warning tone while its stored value waits. While the mode is editable, the Sign-in mode card names the mode the running process uses ("In use now: …", from the start snapshot, never from the choice picked or the value saved), so it stays true between Save and the restart. The scheduled scan obeys the networks in force now.

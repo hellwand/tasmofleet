@@ -5,9 +5,13 @@
 //     trusted proxies, the data directory, ...) come from the environment or
 //     the env file only. The page lists them read-only; no web session can
 //     change them, so a stolen session can never weaken authentication.
-//   - Operational settings (the Fields below) may be edited by an admin. A
-//     value is stored in SQLite and applies unless the operator set the same
-//     key in the environment, which locks it.
+//   - Operational settings (the Fields below) may be edited by an admin and are
+//     stored in SQLite. Two kinds, set by the tag in package config. A ui:"true"
+//     setting is no longer read from the environment: a value still set there is
+//     imported once at the first start (importLegacy) and then ignored. A
+//     ui:"lock" setting (the sign-in settings, LOG_LEVEL, UI_MODE, METRICS_TOKEN,
+//     MQTT_CA) applies from the environment when the operator set it there, which
+//     wins over a stored value and locks the field; otherwise the page edits it.
 //
 // Validation is the validation of package config (the same parsers and the
 // same cross-field checks as at start), so the UI and the environment cannot
@@ -79,8 +83,11 @@ type Field struct {
 	Choices []string
 	// Enum, if set, lists the only valid values (shown as a select).
 	Enum []string
-	// Multiline marks lists shown in a textarea.
+	// Multiline marks lists shown in a textarea: the posted text is split on newline, comma and space.
 	Multiline bool
+	// Verbatim marks a text shown in a textarea and kept as typed (line ends LF, the ends trimmed, never split): a
+	// PEM bundle, where a space or a comma is part of the text.
+	Verbatim bool
 	// Bool marks true/false settings (shown as a select).
 	Bool bool
 }
@@ -137,6 +144,8 @@ var fields = []Field{
 
 	{Key: "MQTT_URL", Group: GroupMQTT, Label: "Broker URL", Apply: Live,
 		Help: "tcp://host:1883 or ssl://host:8883 (TLS). Empty turns MQTT off; changes apply at once. Put the user name and password in the fields below, not in the URL."},
+	{Key: "MQTT_CA", Group: GroupMQTT, Label: "CA certificate", Apply: Live, Verbatim: true,
+		Help: "Only needed when the broker's certificate comes from your own CA. Paste that CA's certificate (BEGIN CERTIFICATE), never its key. Public CAs are always trusted. A value set in the environment locks this field."},
 	{Key: "MQTT_USER", Group: GroupMQTT, Label: "User", Apply: Live, Help: "Leave empty if the broker needs no login."},
 	{Key: "MQTT_PASSWORD", Group: GroupMQTT, Label: "Password", Apply: Live, Secret: true,
 		Help: "Write-only. Leave empty to keep the stored password."},

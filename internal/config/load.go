@@ -105,7 +105,7 @@ func Load(environ []string) (Config, error) {
 		} else if f.Tag.Get("ui") == "lock" {
 			c.Locked[key] = true
 		}
-		if err := setField(rv.Field(i), strings.TrimSpace(val)); err != nil {
+		if err := setField(rv.Field(i), fieldText(key, val)); err != nil {
 			return Config{}, &KeyError{Key: key, Err: err}
 		}
 	}
@@ -302,6 +302,15 @@ func setField(v reflect.Value, s string) error {
 	return nil
 }
 
+// fieldText is the text setField parses for key: trimmed, and for MQTT_CA with LF line ends (a pasted bundle from a
+// browser or a Windows file carries CRLF; the text is stored and compared as LF).
+func fieldText(key, val string) string {
+	if key == "MQTT_CA" {
+		return NormalizeCA(val)
+	}
+	return strings.TrimSpace(val)
+}
+
 func splitList(s string) []string {
 	var out []string
 	for item := range strings.SplitSeq(s, ",") {
@@ -422,6 +431,11 @@ func (c Config) validateOperational(bad func(key, msg string)) {
 	if c.MQTTURL != "" {
 		if _, err := ParseBrokerURL(c.MQTTURL); err != nil {
 			bad("MQTT_URL", "must be a broker URL such as tcp://host:1883 or ssl://host:8883")
+		}
+	}
+	if strings.TrimSpace(c.MQTTCA) != "" {
+		if _, err := CABundle(c.MQTTCA); err != nil {
+			bad("MQTT_CA", err.Error())
 		}
 	}
 	if c.PollInterval < time.Second {

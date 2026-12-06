@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/simulator"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
+	"github.com/hellwand/tasmofleet/internal/testutil/capem"
 )
 
 type memSettings struct {
@@ -155,11 +157,7 @@ func TestMQTTFollowsTheSettingsPageLive(t *testing.T) {
 	if a.sw.Enabled() {
 		t.Fatal("no broker configured: MQTT is off")
 	}
-	a.svc.Sys.Subscribe(func(e sysconfig.Event) {
-		if slices.Contains(e.Keys, "MQTT_URL") {
-			a.connectMQTT(t.Context(), e.New)
-		}
-	})
+	a.followMQTT(t.Context())
 	if _, err := a.svc.Sys.Apply(t.Context(), sysconfig.Request{Actor: "t", Values: map[string]string{"MQTT_URL": br.URL()}}); err != nil {
 		t.Fatal(err)
 	}
@@ -250,5 +248,43 @@ func TestBuilderFollowsTheSettingsPageLive(t *testing.T) {
 	apply(map[string]string{"BUILDER_URL": ""}, "BUILDER_TOKEN")
 	if a.builder.Enabled() {
 		t.Fatal("clearing the address left the builder on")
+	}
+}
+
+// Why (#856): a broker with the admin's own CA must become reachable the moment the CA is saved on the settings
+// page, without a restart, and until then the Broker card must be able to say why it is not (the certificate is not
+// trusted), not "unreachable". The test runs the production reconnect (followMQTT), a real TLS broker on loopback
+// and a real saved setting.
+func TestSavedCAConnectsAPrivateTLSBrokerWithoutARestart(t *testing.T) {
+	url, caPEM := capem.TLSBroker(t)
+	a := liveRuntime(t)
+	a.bgContext = t.Context()
+	a.svc.Std = metrics.NewStandard(metrics.NewRegistry(), "test", false)
+	a.mqttKnown = newKnownIndex()
+	a.sw = mqttbus.NewSwitch()
+	a.bus = a.sw
+	a.broker = newBrokerWatch(a.sw, nil)
+	t.Cleanup(func() { a.sw.Replace(nil, nil) }) // disconnect before the broker closes
+	a.connectMQTT(t.Context(), a.svc.Sys.Snapshot())
+	a.followMQTT(t.Context())
+	if _, err := a.svc.Sys.Apply(t.Context(), sysconfig.Request{Actor: "t", Values: map[string]string{"MQTT_URL": url}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return errors.Is(a.mqttConnectError(), mqttbus.ErrCertUntrusted) }, "the card must be able to name the untrusted certificate")
+	if a.sw.Connected() {
+		t.Fatal("a broker whose certificate nobody trusts must not connect")
+	}
+	if _, err := a.svc.Sys.Apply(t.Context(), sysconfig.Request{Actor: "t", Values: map[string]string{"MQTT_CA": caPEM}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return a.sw.Connected() }, "the saved CA must connect the broker without a restart")
+	if err := a.mqttConnectError(); err != nil {
+		t.Fatalf("a connected broker has no cause, got %v", err)
+	}
+	if _, err := a.svc.Sys.Apply(t.Context(), sysconfig.Request{Actor: "t", Values: map[string]string{"MQTT_URL": ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.mqttConnectError(); err != nil {
+		t.Fatalf("with MQTT off there is no cause, got %v", err)
 	}
 }

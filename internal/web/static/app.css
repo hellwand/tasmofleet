@@ -11744,6 +11744,30 @@ a.bk-namelink:hover {
   display: block;
   margin-left: calc(var(--sp-16) + var(--sp-10));
 }
+/* The certificates the MQTT CA field holds, one line each: name and expiry. Under the textarea (before the help) and as
+   the value of the locked row. A name is sans 500 (design system: names are not values to compare) (#856). */
+.ca-certs {
+  margin: var(--sp-6) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-meta);
+  color: var(--color-text-2);
+}
+.ca-certs li + li {
+  margin-top: var(--sp-2);
+}
+.ca-name {
+  font-weight: 500;
+  color: var(--color-text);
+}
+.sf-ro > .ca-certs {
+  margin: 0;
+}
+/* The reason under the keep option takes the whole row, like the option itself (.sbody > .sopt); otherwise the next
+   field (User) would move up beside it. */
+.sbody > .bkeep + .ufield-help {
+  grid-column: 1 / -1;
+}
 /* System, MQTT without a broker: the one line in place of the broker ACL notice (#1078) */
 .sys-mqtt-off,
 .sys-also {

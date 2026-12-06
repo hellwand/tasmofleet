@@ -3,9 +3,10 @@ package mqttbus
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"strings"
+
+	"github.com/hellwand/tasmofleet/internal/config"
 )
 
 // ErrCertUntrusted is what the connection test and the live client report when the broker's certificate does not
@@ -23,51 +24,22 @@ func (e *certNameError) Error() string { return "the broker's certificate is not
 
 func (e *certNameError) Is(target error) bool { return target == ErrCertName }
 
-var errPrivateKey = errors.New("the CA bundle holds a private key; paste only the CA certificate (BEGIN CERTIFICATE)")
-
-// CAPool returns the system pool plus every certificate of the PEM bundle. It fails when the text holds no
-// certificate, when it holds a private key anywhere in the text (a pasted key must never be accepted or kept, even one
-// that pem.Decode cannot frame: no END line, a mismatched END line, lower case), when it holds another kind of block,
-// when a PEM block is incomplete, or when a certificate cannot be parsed. The errors never repeat the input. On a host without a system pool
-// (a minimal container image) the bundle alone forms the pool: the user's own CA is all a private broker needs.
+// CAPool returns the system pool plus every certificate of the PEM bundle. What a bundle may hold is decided by
+// config.CABundle, the same reader the MQTT_CA setting is validated with, so the page cannot accept text the client
+// refuses: no certificate, a private key anywhere, another kind of block, a cut-off or unreadable certificate, or text
+// over 64 KiB. The errors never repeat the input. On a host without a system pool (a minimal container image) the
+// bundle alone forms the pool: the user's own CA is all a private broker needs.
 func CAPool(pemText string) (*x509.CertPool, error) {
-	// pem.Decode silently skips a block it cannot frame, so the loop below would never see a truncated or mislabelled
-	// key; refuse the whole text on the marker alone.
-	if strings.Contains(strings.ToUpper(pemText), "PRIVATE KEY") {
-		return nil, errPrivateKey
+	certs, err := config.CABundle(pemText)
+	if err != nil {
+		return nil, err
 	}
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
+	pool, serr := x509.SystemCertPool()
+	if serr != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
-	added := 0
-	rest := []byte(pemText)
-	for {
-		var blk *pem.Block
-		blk, rest = pem.Decode(rest)
-		if blk == nil {
-			break
-		}
-		if strings.Contains(blk.Type, "PRIVATE KEY") {
-			return nil, errPrivateKey
-		}
-		if blk.Type != "CERTIFICATE" {
-			return nil, errors.New("the CA bundle may only hold certificates (BEGIN CERTIFICATE blocks)")
-		}
-		cert, err := x509.ParseCertificate(blk.Bytes)
-		if err != nil {
-			return nil, errors.New("a certificate in the CA bundle cannot be read")
-		}
-		pool.AddCert(cert)
-		added++
-	}
-	// A block pem.Decode could not frame (no END line) is skipped without a trace; a BEGIN line without a decoded
-	// block means a cut-off certificate, which would otherwise surface later as ErrCertUntrusted.
-	if strings.Count(pemText, "-----BEGIN") != added {
-		return nil, errors.New("the CA bundle holds an incomplete PEM block")
-	}
-	if added == 0 {
-		return nil, errors.New("the CA bundle holds no certificate (BEGIN CERTIFICATE)")
+	for _, c := range certs {
+		pool.AddCert(c)
 	}
 	return pool, nil
 }

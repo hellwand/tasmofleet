@@ -407,14 +407,29 @@ func (a *runtime) startMQTT(ctx context.Context) error {
 	a.mqttCmd = mqttcmd.New(a.bus, mqttcmd.Options{Known: a.mqttKnown.Known})
 	a.goBG("mqtt-known-index", func() error { return a.runKnownIndex(ctx) })
 	a.connectMQTT(ctx, a.cfg)
+	a.followMQTT(ctx)
+	return nil
+}
+
+// mqttKeys are the settings the broker connection is built from: a change of any of them reconnects.
+var mqttKeys = []string{"MQTT_URL", "MQTT_USER", "MQTT_PASSWORD", "MQTT_FULLTOPIC", "MQTT_CA"}
+
+// followMQTT reconnects the bus switch when a setting of mqttKeys changes on the settings page.
+func (a *runtime) followMQTT(ctx context.Context) {
 	a.svc.Sys.Subscribe(func(e sysconfig.Event) {
-		for _, k := range []string{"MQTT_URL", "MQTT_USER", "MQTT_PASSWORD", "MQTT_FULLTOPIC"} {
-			if slices.Contains(e.Keys, k) {
-				a.connectMQTT(ctx, e.New)
-				return
-			}
+		if slices.ContainsFunc(mqttKeys, func(k string) bool { return slices.Contains(e.Keys, k) }) {
+			a.connectMQTT(ctx, e.New)
 		}
 	})
+}
+
+// mqttConnectError is why the live MQTT client could not connect, for the Broker card on the settings page: the
+// classified reason of its latest failed attempt, nil while connected, before a first failure and while MQTT is off
+// (the switch answers for the current connection only, so a reconnect starts clean).
+func (a *runtime) mqttConnectError() error {
+	if ce, ok := a.bus.(mqttbus.ConnectErrorer); ok {
+		return ce.LastConnectError()
+	}
 	return nil
 }
 
@@ -431,7 +446,7 @@ func (a *runtime) connectMQTT(ctx context.Context, cfg config.Config) {
 		BrokerURL: cfg.MQTTURL, Username: cfg.MQTTUser, Password: cfg.MQTTPassword, FullTopic: cfg.MQTTFullTopic,
 		Prefixes: mqttPrefixes, Known: a.mqttKnown.Known,
 		OnDropped: func(reason string) { a.svc.Std.MQTTDropped.With(reason).Inc() },
-		AllowAddr: runtimeBrokerAddrAllowed,
+		AllowAddr: runtimeBrokerAddrAllowed, CACerts: cfg.MQTTCA,
 	})
 	if err != nil {
 		cancel()
@@ -827,6 +842,7 @@ func (a *runtime) webDeps(guard web.Guard, rows []web.KV) web.Deps {
 		deps.RefreshFailure = a.brokerHost.outcomes.Failure // why the last background refresh failed (#818)
 	}
 	deps.MQTTBroker = a.svc.Broker
+	deps.MQTTConnectError = a.mqttConnectError
 	deps.FirmwareChecked = a.followAfterManualCheck
 	// What the device page says of the firmware a device runs now (#1328): the same overlay backups, the policy and the
 	// network read follow, not the stored variant (an identity read from limited firmware is never stored, #558).

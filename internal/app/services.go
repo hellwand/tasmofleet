@@ -153,7 +153,7 @@ func openServices(cfg config.Config, log *slog.Logger, version string, importLeg
 			return auth.CheckIssuer(ctx, issuer, brokerAddrAllowed)
 		},
 		TestMQTT: func(ctx context.Context, p sysconfig.MQTTParams) error {
-			return mqttbus.Probe(ctx, mqttbus.Options{BrokerURL: p.URL, Username: p.User, Password: p.Password, AllowAddr: brokerAddrAllowed})
+			return mqttbus.Probe(ctx, mqttbus.Options{BrokerURL: p.URL, Username: p.User, Password: p.Password, AllowAddr: brokerAddrAllowed, CACerts: p.CA})
 		},
 	})
 	if err != nil {

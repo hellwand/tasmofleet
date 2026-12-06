@@ -381,6 +381,71 @@ test("keep-password option survives a refused save with a new broker", async ({ 
   }
 });
 
+// Throwaway CA certificates (made with openssl for the mockup of #856, never used for anything): two blocks, a comment
+// line with a comma and spaces between them, which only a text kept as typed (not a split list) preserves.
+const CA_BUNDLE =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBXjCCAQSgAwIBAgIUBcx+5045lh3mYFxb9breLq5PWSUwCgYIKoZIzj0EAwIw\n" +
+  "GzEZMBcGA1UEAwwQSG9tZSBMYWIgUm9vdCBDQTAeFw0yNjEyMDYxOTE0NDNaFw0y\n" +
+  "OTEyMDUxOTE0NDNaMBsxGTAXBgNVBAMMEEhvbWUgTGFiIE1RVFQgQ0EwWTATBgcq\n" +
+  "hkjOPQIBBggqhkjOPQMBBwNCAAQF4w7NVYnD9SnLZyXKl3Q9sEEW3XSQ7lMerbJ9\n" +
+  "xt6YSO7Ess4B6tDm4Ey/S/I6ePT/BQedva47p1Zo2eB+MfENoyYwJDASBgNVHRMB\n" +
+  "Af8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBBjAKBggqhkjOPQQDAgNIADBFAiBz\n" +
+  "vZiVvN996PwSxzV23AeMLxFcn78uZVhACfNP3bVQdQIhAPFKF10qOQKLSNLmKMDO\n" +
+  "OHoU40v/XeZKhdH5q44vQPJC\n" +
+  "-----END CERTIFICATE-----\n" +
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBajCCARCgAwIBAgIUamMBzrbYUaIqfJlUWxwvfYCpiXowCgYIKoZIzj0EAwIw\n" +
+  "GzEZMBcGA1UEAwwQSG9tZSBMYWIgUm9vdCBDQTAeFw0yNjEyMDYxOTE0NDNaFw0z\n" +
+  "NjEyMDMxOTE0NDNaMBsxGTAXBgNVBAMMEEhvbWUgTGFiIFJvb3QgQ0EwWTATBgcq\n" +
+  "hkjOPQIBBggqhkjOPQMBBwNCAARNGKhUHomUHvy11nZBM3RMg7NFzBqJNQ54pUgy\n" +
+  "FhT7vU630PkgeJxaasyvbqvHEb9M1Dwfet0kuzlPNt7zAEG3ozIwMDAdBgNVHQ4E\n" +
+  "FgQU4/5BDhfusnu83d96O5kVl7ltUU8wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjO\n" +
+  "PQQDAgNIADBFAiBBoSMOQHYGXvss8CDf+GdzVbwMOaZ78ysuMxAJr4t5QwIhAJcj\n" +
+  "0RWfyQM0kSGXF6C5qN1SjvdpKpordcmFiiy/wJFb\n" +
+  "-----END CERTIFICATE-----\n";
+const CA_TEXT = CA_BUNDLE.replace("-----END CERTIFICATE-----\n-----BEGIN", "-----END CERTIFICATE-----\n# the second one, home lab\n-----BEGIN").trim();
+
+// Why (#856): a CA bundle must come back from the page exactly as it was typed (so it can be edited), the field only
+// exists for a TLS broker, and a private key pasted by mistake must be refused without coming back in the page or in
+// the form draft the browser keeps for a step-up.
+test("the MQTT CA certificate round-trips, follows the TLS switch and never keeps a pasted key", async ({ page }) => {
+  const own = await startApp({
+    env: { TASMOFLEET_AUTH_MODE: "header", TASMOFLEET_TRUSTED_PROXIES: "127.0.0.1/32", TASMOFLEET_ADMIN_GROUPS: "adm" },
+  });
+  try {
+    await page.setExtraHTTPHeaders(admin);
+    await page.goto(own.url + "/settings/system?tab=mqtt");
+    const ca = page.locator("textarea[name='v.MQTT_CA']");
+    await expect(ca).toBeHidden(); // no TLS broker yet: nothing to trust
+    await page.locator("input[name='mqtt.host']").fill("127.0.0.1");
+    await page.locator("input[name='mqtt.port']").fill("8883");
+    await page.locator("#f-mqtt-tls").evaluate((el) => (el as HTMLInputElement).click());
+    await expect(ca).toBeVisible();
+    await ca.fill(CA_TEXT);
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+    await expect(ca).toHaveValue(CA_TEXT);
+    await expect(page.locator("ul.ca-certs li")).toHaveText([/^Home Lab MQTT CA, valid until /, /^Home Lab Root CA, valid until /]);
+
+    // a private key: refused, the saved bundle stays in the field, the key is nowhere
+    const key = "-----BEGIN PRIVATE KEY-----\nU0VDUkVUTUFSS0VS\n-----END PRIVATE KEY-----";
+    await ca.fill(key);
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.locator("[data-key='MQTT_CA'] .ufield-err")).toContainText("not saved: the text holds a private key");
+    await expect(ca).toHaveValue(CA_TEXT);
+    expect(await page.content()).not.toContain("U0VDUkVUTUFSS0VS");
+    expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain("U0VDUkVUTUFSS0VS");
+    expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain("MQTT_CA");
+
+    // switching TLS off hides the field again; the bundle stays saved
+    await page.locator("#f-mqtt-tls").evaluate((el) => (el as HTMLInputElement).click());
+    await expect(ca).toBeHidden();
+  } finally {
+    await own.stop();
+  }
+});
+
 // Why (#409): the Backups tab moved to Devices -> Backups; Settings has no Backups tab.
 test("Settings has no Backups tab any more", async ({ page }) => {
   await page.setExtraHTTPHeaders(admin);

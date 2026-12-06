@@ -188,8 +188,8 @@ func New(ctx context.Context, o Options) (*Service, error) {
 			continue
 		}
 		now := secretTargets[k](svc.cur)
-		skipped[k] = fmt.Errorf("the stored secret was entered for %s, the target is now %s; enter it again", orNone(bound), orNone(now))
-		o.Log.Warn("stored secret not used: its target changed", "component", "sysconfig", "key", k, "bound_to", bound, "now", now)
+		skipped[k] = fmt.Errorf("the stored secret was entered for %s, the target is now %s; enter it again", orNone(targetText(bound)), orNone(targetText(now)))
+		o.Log.Warn("stored secret not used: its target changed", "component", "sysconfig", "key", k, "bound_to", targetText(bound), "now", targetText(now))
 	}
 	svc.start = svc.effective(svc.cur)
 	return svc, nil
@@ -205,7 +205,7 @@ func orNone(s string) string {
 // secretTargets names, for each stored secret, the target it belongs to: the
 // broker for the MQTT password, the identity provider for the OIDC client secret.
 var secretTargets = map[string]func(config.Config) string{
-	"MQTT_PASSWORD":      func(c config.Config) string { return brokerTarget(c.MQTTURL) },
+	"MQTT_PASSWORD":      mqttPasswordTarget,
 	"OIDC_CLIENT_SECRET": func(c config.Config) string { return hostPort(c.OIDCIssuer) },
 	// The notification secrets go only where they were entered (#249): to the webhook address as
 	// stored (any change of scheme, host, port, path or query drops the secret), to the mail
@@ -271,15 +271,59 @@ func (s *Service) bindSecrets(c config.Config) config.Config {
 // boundTarget is the target a stored secret is compared with. A broker row
 // written before brokerTarget existed (the environment import kept the URL's
 // own spelling: mqtt://, tls://, mqtts://) is read as the broker it names, so it
-// stays bound without a migration. A target that is no broker URL is compared as
-// it is, never as "" (which would match a configuration with no broker).
+// stays bound without a migration; the CA part of a target (caSuffix) is split off
+// first and put back, so a row bound with a CA compares equal only under the same
+// CA and a row without one stays bound while no CA is set. A target that is no
+// broker URL is compared as it is, never as "" (which would match a
+// configuration with no broker).
 func boundTarget(key, target string) string {
 	if key == "MQTT_PASSWORD" {
-		if t := brokerTarget(target); t != "" {
+		broker, ca, hasCA := strings.Cut(target, caSuffix)
+		if t := brokerTarget(broker); t != "" {
+			if hasCA {
+				return t + caSuffix + ca
+			}
 			return t
 		}
 	}
 	return target
+}
+
+// caSuffix joins the broker and the CA in the target of the MQTT password.
+const caSuffix = "|ca="
+
+// mqttPasswordTarget is what the stored MQTT password is bound to: the broker (brokerTarget) and, for a TLS broker with
+// a CA certificate set, the fingerprint of that CA (#856). A CA decides which server can pass as the broker, so a
+// changed CA must not silently inherit the password: it asks to enter it again, remove it or keep it. The
+// fingerprint is the SHA-256 of the certificates themselves (config.CAFingerprint), not of the text, so a comment or
+// blank line in the bundle asks for nothing. No CA, or a plain tcp:// broker (where a CA does nothing), gives exactly
+// brokerTarget: rows stored before this setting existed stay bound.
+func mqttPasswordTarget(c config.Config) string {
+	t := brokerTarget(c.MQTTURL)
+	if strings.HasPrefix(t, "ssl://") {
+		if fp := config.CAFingerprint(c.MQTTCA); fp != "" {
+			return t + caSuffix + fp
+		}
+	}
+	return t
+}
+
+// targetText words a target for a person: the CA fingerprint is not shown, only that a CA belongs to the target.
+func targetText(t string) string {
+	broker, _, hasCA := strings.Cut(t, caSuffix)
+	if hasCA {
+		return broker + " with its CA certificate"
+	}
+	return t
+}
+
+// caDigest is how the audit log and the result of a save name a CA bundle: a short hash, never the text.
+func caDigest(v string) string {
+	fp := config.CAFingerprint(v)
+	if fp == "" {
+		return ""
+	}
+	return "sha256:" + fp[:16]
 }
 
 // effective is the configuration the running process uses: a feature whose
@@ -356,7 +400,7 @@ func shownValue(f Field, c config.Config) string {
 		return ""
 	}
 	val, _ := config.Format(c, f.Key)
-	if f.Key == "NOTIFY_WEBHOOK_URL" {
+	if f.Key == "NOTIFY_WEBHOOK_URL" || f.Verbatim {
 		return val
 	}
 	return netaddr.RedactURL(val)
@@ -593,6 +637,9 @@ func (s *Service) apply(ctx context.Context, req Request) (Result, *Event, error
 	for k, msg := range uiChecks(cand, changed) {
 		addBad(bad, k, msg)
 	}
+	if m, ok := bad["MQTT_CA"]; ok {
+		bad["MQTT_CA"] = "not saved: " + m // the page's own lead; the reasons of config.CABundle do not carry it
+	}
 	if len(bad) > 0 {
 		return Result{}, nil, &ValidationError{Fields: bad}
 	}
@@ -618,7 +665,11 @@ func (s *Service) apply(ctx context.Context, req Request) (Result, *Event, error
 			continue
 		}
 		if !typed && !slices.Contains(req.Clear, key) {
-			return Result{}, nil, &ValidationError{Fields: map[string]string{key: "enter the secret again, remove it, or keep it for the new target"}}
+			msg := "enter the secret again, remove it, or keep it for the new target"
+			if key == "MQTT_PASSWORD" && brokerTarget(s.cur.MQTTURL) == brokerTarget(cand.MQTTURL) {
+				msg = "the CA changed: enter the password again, remove it with Reset to default, or keep it for the new CA" // only the CA part of the target differs
+			}
+			return Result{}, nil, &ValidationError{Fields: map[string]string{key: msg}}
 		}
 	}
 
@@ -650,6 +701,8 @@ func (s *Service) apply(ctx context.Context, req Request) (Result, *Event, error
 			shownOld, shownNew = maskSecret(oldV), maskSecret(newV)
 		} else if f.Key == "MQTT_USER" {
 			shownOld, shownNew = oldV, newV
+		} else if f.Verbatim {
+			shownOld, shownNew = caDigest(oldV), caDigest(newV) // a hash, not up to 64 KiB of PEM in every audit row
 		}
 		audited = append(audited, map[string]any{"key": k, "old": shownOld, "new": shownNew})
 		res.Changes = append(res.Changes, Change{Key: k, Old: shownOld, New: shownNew})
@@ -750,11 +803,14 @@ func maskSecret(v string) string {
 }
 
 // MQTTParams are the broker settings a connection test uses.
-type MQTTParams struct{ URL, User, Password, FullTopic string }
+// CA is the PEM bundle trusted for an ssl:// broker in addition to the system pool (empty: the system pool only).
+type MQTTParams struct{ URL, User, Password, FullTopic, CA string }
 
 // TestRequest is one "test connection" click. Values holds the form's
 // MQTT_URL, MQTT_USER and MQTT_FULLTOPIC; an empty or missing field uses the
-// current value. The password is always the stored one: it is write-only.
+// current value. MQTT_CA, when present, is the CA text of the form, saved or not
+// (empty: no CA); it is ignored while the environment sets the CA. The password
+// is always the stored one: it is write-only.
 type TestRequest struct {
 	Actor  string
 	Via    string
@@ -764,6 +820,8 @@ type TestRequest struct {
 	Password string
 	StepUp   StepUp
 	Audit    audit.Recorder
+	// InSetup says the test is run by the setup wizard, which has no CA field: the cause names where to add one.
+	InSetup bool
 }
 
 // Errors of TestMQTT.
@@ -792,6 +850,11 @@ func (s *Service) TestMQTT(ctx context.Context, req TestRequest) (string, error)
 			return "", &ValidationError{Fields: map[string]string{k: config.KeyErrors(err)[k]}}
 		}
 	}
+	if v, typed := req.Values["MQTT_CA"]; typed && !cur.IsLocked("MQTT_CA") {
+		if err := config.Set(&cand, "MQTT_CA", v); err != nil {
+			return "", &ValidationError{Fields: map[string]string{"MQTT_CA": config.KeyErrors(err)["MQTT_CA"]}}
+		}
+	}
 	if err := config.Validate(cand); err != nil {
 		return "", &ValidationError{Fields: config.KeyErrors(err)}
 	}
@@ -801,10 +864,11 @@ func (s *Service) TestMQTT(ctx context.Context, req TestRequest) (string, error)
 	if cand.MQTTURL == "" {
 		return "", &ValidationError{Fields: map[string]string{"MQTT_URL": "enter a broker URL to test"}}
 	}
-	// The stored password goes only to the broker that is configured now,
-	// same scheme, host and port. Any other target needs a typed password.
+	// The stored password goes only to the target it was entered for: the broker that is configured now (same
+	// scheme, host and port) and, for a TLS broker, the CA that was saved with it: a typed CA, saved or not,
+	// decides which server can pass as the broker. Any other target needs a typed password.
 	password := req.Password
-	if password == "" && sameBroker(cur.MQTTURL, cand.MQTTURL) {
+	if password == "" && mqttPasswordTarget(cur) != "" && mqttPasswordTarget(cur) == mqttPasswordTarget(cand) {
 		password = cur.MQTTPassword
 	}
 	if !s.testMu.TryLock() {
@@ -816,7 +880,7 @@ func (s *Service) TestMQTT(ctx context.Context, req TestRequest) (string, error)
 	} else {
 		s.lastTest = now
 	}
-	p := MQTTParams{URL: cand.MQTTURL, User: cand.MQTTUser, Password: password, FullTopic: cand.MQTTFullTopic}
+	p := MQTTParams{URL: cand.MQTTURL, User: cand.MQTTUser, Password: password, FullTopic: cand.MQTTFullTopic, CA: cand.MQTTCA}
 	err := s.test(ctx, p)
 	msg, result := "connected to "+brokerTarget(p.URL), "ok" // the target has no user information: brokerTarget keeps scheme, host and port only
 	if p.User != "" {
@@ -824,12 +888,19 @@ func (s *Service) TestMQTT(ctx context.Context, req TestRequest) (string, error)
 	}
 	if err != nil {
 		text := err.Error()
+		if cause := ConnectCause(err, p.URL, p.CA != "", req.InSetup); cause != "" {
+			text = lowerFirst(cause)
+		}
 		if p.Password != "" {
 			text = strings.ReplaceAll(text, p.Password, "***")
 		}
 		msg, result = "failed: "+text, "failed"
 	}
-	d, _ := json.Marshal(withVia(map[string]any{"url": netaddr.RedactURL(p.URL), "host": brokerTarget(p.URL), "user": p.User, "stored_password": password != "" && req.Password == ""}, req.Via))
+	detail := map[string]any{"url": netaddr.RedactURL(p.URL), "host": brokerTarget(p.URL), "user": p.User, "stored_password": password != "" && req.Password == ""}
+	if p.CA != "" {
+		detail["ca"] = caDigest(p.CA) // a hash, never the text
+	}
+	d, _ := json.Marshal(withVia(detail, req.Via))
 	s.rec(req.Audit).Record(ctx, model.AuditEvent{Actor: req.Actor, Action: "sysconfig.mqtt_test", Target: "settings:system", Detail: string(d), Result: result})
 	return msg, nil
 }
@@ -872,12 +943,6 @@ func brokerTarget(raw string) string {
 		scheme = "ssl"
 	}
 	return scheme + "://" + strings.ToLower(b.Host) + ":" + strconv.Itoa(b.Port)
-}
-
-// sameBroker reports whether two broker URLs name the same transport, host and port.
-func sameBroker(a, b string) bool {
-	x := brokerTarget(a)
-	return x != "" && x == brokerTarget(b)
 }
 
 // importLegacy moves operational settings that are still set in the environment

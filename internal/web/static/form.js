@@ -179,7 +179,9 @@
     openFolds = [];
   });
   // Typed values survive a step-up. A form[data-keep-draft] saves its plain
-  // fields to sessionStorage when it is submitted (passwords are never kept)
+  // fields to sessionStorage when it is submitted (passwords and any field
+  // marked data-no-draft, such as the MQTT CA text where a private key may be
+  // pasted by mistake, are never kept)
   // and puts them back when the page is opened with ?restore=1, the address the
   // step-up returns to. Any other visit drops the draft. Without storage the
   // form works as before, minus the restore.
@@ -201,7 +203,12 @@
         var d = JSON.parse(raw);
         Object.keys(d).forEach(function (name) {
           var f = form.elements[name];
-          if (!f || f.type === "password" || f.type === "hidden") {
+          if (
+            !f ||
+            f.type === "password" ||
+            f.type === "hidden" ||
+            (f.hasAttribute && f.hasAttribute("data-no-draft"))
+          ) {
             return;
           }
           if (f.type === "checkbox") {
@@ -249,6 +256,7 @@
         if (
           !f.name ||
           f.type === "password" ||
+          f.hasAttribute("data-no-draft") ||
           f.type === "hidden" ||
           f.type === "submit" ||
           f.type === "button" ||

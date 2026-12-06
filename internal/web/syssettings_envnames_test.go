@@ -8,10 +8,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hellwand/tasmofleet/internal/config"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
+	"github.com/hellwand/tasmofleet/internal/testutil/capem"
 )
 
 var htmlTag = regexp.MustCompile(`<[^>]*>`)
@@ -55,11 +57,11 @@ func sysEnvStored(t *testing.T, rows map[string]store.SystemSetting, extraEnv ..
 func TestSettingsPageNamesVariablesOnlyWithThePrefix(t *testing.T) {
 	var env []string
 	for _, k := range config.Keys() {
-		if k.Lock && !k.Secret && k.Key != "AUTH_MODE" {
+		if k.Lock && !k.Secret && k.Key != "AUTH_MODE" && k.Key != "MQTT_CA" { // MQTT_CA is checked on its own: its value must be a certificate
 			env = append(env, "TASMOFLEET_"+k.Key+"=x-"+strings.ToLower(k.Key))
 		}
 	}
-	env = append(env, "TASMOFLEET_OIDC_CLIENT_SECRET=fake-env-secret-719", "TASMOFLEET_METRICS_TOKEN=fake-env-token-719",
+	env = append(env, "TASMOFLEET_MQTT_CA="+capem.New(t, "Home Lab CA", time.Time{}), "TASMOFLEET_OIDC_CLIENT_SECRET=fake-env-secret-719", "TASMOFLEET_METRICS_TOKEN=fake-env-token-719",
 		"TASMOFLEET_OIDC_ISSUER=https://idp.example/", "TASMOFLEET_LOG_LEVEL=info", "TASMOFLEET_UI_MODE=full")
 	e := sysEnvStored(t, map[string]store.SystemSetting{}, env...)
 	_, page := e.do(t, "GET", "/settings/system", "admin", nil)

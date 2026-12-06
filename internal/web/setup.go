@@ -197,7 +197,7 @@ func (h *handler) setupMQTTTest(w http.ResponseWriter, r *http.Request) {
 			test[k] = v
 		}
 	}
-	msg, err := h.d.SysConfig.TestMQTT(r.Context(), sysconfig.TestRequest{Actor: actor(r), Values: test, Password: values["MQTT_PASSWORD"], StepUp: h.sysStepUp(r), Audit: h.d.Recorder})
+	msg, err := h.d.SysConfig.TestMQTT(r.Context(), sysconfig.TestRequest{Actor: actor(r), Values: test, Password: values["MQTT_PASSWORD"], StepUp: h.sysStepUp(r), Audit: h.d.Recorder, InSetup: true})
 	switch {
 	case err == nil:
 		p.MQTTResult = msg

@@ -43,6 +43,24 @@ Setting names are given without the `TASMOFLEET_` prefix, which the environment 
 - What TasmoFleet shows and stores is masked as before, whatever the transport: the audit log and the console
   history hold only `cmdpolicy.Redacted` text, and replies pass `cmdpolicy.ScrubReply` (T7; command-policy L1, L2).
 
+## Who TasmoFleet trusts as the broker (#856)
+
+This is TasmoFleet's own connection to the broker (the live client and the admin's connection test), not a device
+write, so it adds no HTTP exception to the transport rule. For an `ssl://` broker the certificate is checked against the
+system's CAs plus the bundle in `MQTT_CA` (System, Settings, MQTT, CA certificate, or a multi-line container variable),
+and always against the broker host; there is no switch that turns the check off. A CA decides which server can pass as
+the broker, so the stored MQTT password is bound to the broker **and** to the certificates of that CA (a SHA-256 over
+the certificates, so a comment in the text asks for nothing): a changed CA asks the admin to type the password again,
+remove it, or keep it for the new CA, and the connection test sends the stored password only under the saved CA, never
+under one that is only typed into the form. With no CA, or for a plain `tcp://` broker (where a CA does nothing), the
+target is exactly the broker, so rows stored before the setting existed stay bound. The bundle takes certificates only:
+text with a private key anywhere is refused, never stored and never shown back, and an invalid stored row is skipped, so
+the client runs without it and the password bound to that CA is not used. A certificate that is not from a trusted CA, or
+not valid for the host, is named as such on the Broker card and in the test result; both name only the configured host,
+never what the server's certificate says. Residual risk: whoever may save settings can add a CA, and with it a server that
+presents a certificate from that CA for the broker host can read what TasmoFleet sends the broker; the password is
+withheld until the admin keeps or types it for that CA, and the change is audited (the CA by a hash, never its text).
+
 ## Backups and restores over MQTT (#607)
 
 Since #607 every backup (scheduled, before an update, manual, bulk, and the safety and check backups of a restore)

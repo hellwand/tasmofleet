@@ -16,8 +16,8 @@ import (
 // Config is the complete runtime configuration. Fields tagged ui:"true" are
 // operational settings edited on the system settings page and stored in the
 // database; the environment is no longer a source for them (see Legacy).
-// Fields tagged ui:"lock" are the sign-in settings: editable on the page unless
-// the environment sets them (then the environment wins and the field is locked).
+// Fields tagged ui:"lock" (the sign-in settings, LOG_LEVEL, UI_MODE, METRICS_TOKEN, MQTT_CA) are editable on the
+// page unless the environment sets them (then the environment wins and the field is locked).
 // All other fields are bootstrap and security settings: environment or env file
 // only, shown read-only in the UI.
 type Config struct {
@@ -117,6 +117,10 @@ type Config struct {
 	MQTTUser      string `env:"MQTT_USER" ui:"true"`
 	MQTTPassword  string `env:"MQTT_PASSWORD" ui:"true" secret:"true"`
 	MQTTFullTopic string `env:"MQTT_FULLTOPIC" ui:"true" default:"%prefix%/%topic%/"`
+	// MQTTCA is a PEM bundle of CA certificates trusted for an ssl:// broker in addition to the system pool (#856). A lock
+	// field, not ui:"true": a multi-line value is a container-variable block and must keep winning over a stored row
+	// instead of being imported once and then ignored. Not a secret (certificates are public). Validated by CABundle.
+	MQTTCA string `env:"MQTT_CA" ui:"lock"`
 	// MQTTACLWarningHidden is the broker (host:port and user, see web.aclBinding) whose red ACL warning an admin hid
 	// (#880, #962); the warning stays away only while it is still that broker. Written by the checkbox on System, MQTT,
 	// not by hand. It was MQTT_ACL_CONFIRMED until 0.41 (migration 0051 moved the stored value).

@@ -30,8 +30,12 @@ const ProbeTimeout = 8 * time.Second
 // Which addresses may be tried is decided by o.AllowAddr (the caller passes
 // the device client's rule: no loopback, link-local, NAT64, v4-compatible,
 // metadata, multicast or unspecified addresses). Without it nothing is tried.
-// The errors are deliberately coarse so the test cannot be used to map the
-// network; the detail goes to the log.
+// The errors stay coarse about the network, so the test cannot be used to map
+// it; the detail goes to the log. They do name two causes for the configured
+// broker, because the test is admin-only and the host is the one the admin
+// typed: a certificate that does not chain to a trusted CA (ErrCertUntrusted)
+// and a certificate that is not valid for the host (ErrCertName, naming only
+// that host). Never the certificate's contents (subject, issuer, names).
 func Probe(ctx context.Context, o Options) error {
 	if o.AllowAddr == nil {
 		return errors.New("connection tests are not available")

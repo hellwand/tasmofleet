@@ -74,7 +74,7 @@ var sysLayout = []sysTabDef{
 		{ID: "scan", Title: "Network scan", Stack: 2, Keys: []string{"DISCOVERY_SCAN", "DISCOVERY_SCAN_INTERVAL", "DISCOVERY_SCAN_CIDRS"}},
 	}},
 	{"mqtt", "MQTT", []int{2, 1}, []sysCardDef{
-		{ID: "broker", Title: "Broker", Note: "Changes apply at once.", Stack: 0, Keys: []string{"MQTT_URL", "MQTT_USER", "MQTT_PASSWORD", "MQTT_ACL_WARNING_HIDDEN"}},
+		{ID: "broker", Title: "Broker", Note: "Changes apply at once.", Stack: 0, Keys: []string{"MQTT_URL", "MQTT_CA", "MQTT_USER", "MQTT_PASSWORD", "MQTT_ACL_WARNING_HIDDEN"}},
 		{ID: "topics", Title: "Topics", Stack: 1, Keys: []string{"MQTT_FULLTOPIC"}},
 		{ID: "topiccheck", Title: "Topic check", Note: "Whether a command to one device's topic can reach another device. Only reads what TasmoFleet stored; sends nothing.", Stack: 1},
 		{ID: "devicepasswords", Title: "Device MQTT passwords", Note: "TasmoFleet needs each device's MQTT password to back up and restore over MQTT.", Stack: 0, Keys: []string{"MQTT_PASSWORD_FROM_BACKUPS"}},
@@ -378,6 +378,9 @@ func sysRuleOn(rule string, rows map[string]sysRow) bool {
 
 // ruleOn reads a data-depends rule for the values this page shows, over every row of every tab.
 func (p sysPage) ruleOn(rule string) bool {
+	if rule == sysTLSRule {
+		return p.MQTT.TLS // the broker row's switch has no row of its own: the page's broker parts say what it shows
+	}
 	rows := map[string]sysRow{}
 	var walk func(rs []sysRow)
 	walk = func(rs []sysRow) {
@@ -635,6 +638,7 @@ var sysCopies = map[string]sysCopy{
 	"DEVICE_DEFAULT_PASSWORD": {Help: "Stored, never shown. Prefills new devices.", Width: "half", Info: "Prefilled as the web password when you add a device or accept a discovered one (user admin). Each device keeps its own copy; you can still change it per device."},
 
 	"MQTT_URL":                {Width: "full"},
+	"MQTT_CA":                 {Help: caHelp, Info: caInfo, Width: "full"}, // drawn by sysInput (a text kept as typed) in a group that follows the TLS switch of the broker row
 	"MQTT_USER":               {Help: "Empty if the broker needs no login.", Width: "half"},
 	"MQTT_PASSWORD":           {Help: "Write-only. Empty keeps it.", Width: "half"},
 	"MQTT_ACL_WARNING_HIDDEN": {Width: "full"}, // drawn by sysACLHide: its hint is the field's Help, whole
@@ -820,3 +824,7 @@ func sysModeButton(next string) string {
 	}
 	return "Switch to Full mode"
 }
+
+// sysTLSRule is the data-depends rule of what only matters for a TLS broker (the CA certificate): the name of the
+// broker row's TLS switch, which sysform.js reads like every other control.
+const sysTLSRule = "mqtt.tls"

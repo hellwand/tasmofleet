@@ -104,9 +104,15 @@
     }
   });
 
-  // ---- broker changed: keep the stored password ----
-  // The option only matters while host or port differ from the stored value (defaultValue).
+  // ---- broker or CA changed: keep the stored password ----
+  // The option only matters while host or port differ from the stored value (defaultValue), or the CA certificate
+  // differs from the saved text (data-sys-stored of the CA field): a new trust anchor changes which server can pass as
+  // the broker (#856). The words say which of the two changed; the reason under the option shows for a CA change.
   var keep = form.querySelector("[data-broker-keep]");
+  var keepWhy = keep && keep.nextElementSibling;
+  if (keepWhy && !keepWhy.hasAttribute("data-keep-why")) {
+    keepWhy = null;
+  }
   function brokerKeep() {
     if (!keep) {
       return;
@@ -114,15 +120,38 @@
     var host = form.elements["mqtt.host"];
     var port = form.elements["mqtt.port"];
     var box = keep.querySelector("input");
+    var ca = form.elements["v.MQTT_CA"];
+    var caWrap = ca && ca.closest("[data-sys-stored]");
     // Compare with the broker that is SAVED (data attributes), not with what the page loaded with:
     // after a refused save the page shows the new broker, and the server still wants the choice.
-    var changed =
+    var brokerChanged =
       (host && host.value !== keep.getAttribute("data-stored-host")) ||
       (port && port.value !== keep.getAttribute("data-stored-port"));
+    var tls = form.elements["mqtt.tls"];
+    // a CA does nothing for a plain tcp:// broker, so it asks nothing there
+    var caChanged = !!(
+      caWrap &&
+      (!tls || tls.checked) &&
+      ca.value !== caWrap.getAttribute("data-sys-stored")
+    );
+    var changed = brokerChanged || caChanged;
     if (box.defaultChecked) {
       changed = true; // ticked in the save that is shown again: never hide or untick it
     }
     keep.hidden = !changed;
+    var forBroker = keep.querySelector("[data-keep-broker]");
+    var forCA = keep.querySelector("[data-keep-ca]");
+    if (forBroker && forCA) {
+      forBroker.hidden = caChanged && !brokerChanged;
+      forCA.hidden = !(caChanged && !brokerChanged);
+    }
+    if (keepWhy) {
+      keepWhy.hidden = !(changed && caChanged);
+      var named = keepWhy.querySelector("[data-keep-host]");
+      if (named && host) {
+        named.textContent = host.value;
+      }
+    }
     if (!changed) {
       box.checked = false;
     }

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hellwand/tasmofleet/internal/config"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
@@ -262,6 +263,9 @@ templ sysCardView(p sysPage, c sysCard) {
 		default:
 			if len(c.Rows) > 0 || c.ID == "mqttdiscovery" || c.ID == "notify-message" || c.ID == "notify-browser" || (c.ID == "notify-push" && p.Notify.Push.On) {
 				@ui.SettingsCard(sysCardData(p, c)) {
+					if c.ID == "broker" && p.MQTT.Cause != "" {
+						@sysBrokerCause(p.MQTT)
+					}
 					if c.ID == "mqttdiscovery" {
 						@sysDiscoveryCard(p)
 					}
@@ -462,6 +466,8 @@ templ sysRowView(p sysPage, row sysRow) {
 			@sysViewOnly(row)
 		case row.Key == "MQTT_URL" && p.MQTT.Legacy == "":
 			@sysBroker(p, row)
+		case row.Key == "MQTT_CA":
+			@sysCARow(p, row)
 		case row.Key == "MQTT_ACL_WARNING_HIDDEN":
 			@sysACLHide(p, row)
 		case row.Bool:
@@ -544,6 +550,8 @@ templ sysInput(row sysRow) {
 						<option value={ o } selected?={ o == row.Posted }>{ sysEnumLabel(row.Key, o) }</option>
 					}
 				</select>
+			case row.Verbatim:
+				@sysCAInput(row)
 			case row.Multiline:
 				<textarea name={ row.InputName() } id={ ui.SettingControlID(row.Key) } class="mono" rows="3" maxlength="2048" placeholder={ sysPlaceholder(row) } { sysDescribe(row)... }>{ row.Posted }</textarea>
 			default:
@@ -597,6 +605,10 @@ templ sysLocked(row sysRow) {
 			<div class="sf-ro mono">{ sysSetWord(row.HasValue) }</div>
 		} else if row.Key == "AUTH_MODE" {
 			<div class="sf-ro">{ sysAuthModeWords(row.Value) }</div>
+		} else if row.Verbatim {
+			<div class="sf-ro">
+				@sysCAList("", caCertsOf(row.Value, time.Now()))
+			</div>
 		} else {
 			<div class="sf-ro mono">{ sysValueText(row.Key, row.Value) }</div>
 		}
@@ -625,7 +637,49 @@ templ sysBroker(p sysPage, row sysRow) {
 	@brokerFields(brokerFieldsData{Host: p.MQTT.Host, Port: p.MQTT.Port, TLS: p.MQTT.TLS, Err: row.Err, CanReset: row.Source == "stored", Attrs: sysDescribe(row),
 		HasStored: true, StoredHost: p.MQTT.StoredHost, StoredPort: p.MQTT.StoredPort, StoredTLS: p.MQTT.StoredTLS})
 	if p.MQTT.HasPassword {
-		<label class="ucheck sopt bkeep" data-broker-keep data-stored-host={ p.MQTT.StoredHost } data-stored-port={ p.MQTT.StoredPort }><input type="checkbox" name="reuse.MQTT_PASSWORD" value="1" checked?={ p.MQTT.KeepTicked }/><span>Broker changed: keep the stored password for the new broker</span></label>
+		<label class="ucheck sopt bkeep" data-broker-keep data-stored-host={ p.MQTT.StoredHost } data-stored-port={ p.MQTT.StoredPort }>
+			<input type="checkbox" name="reuse.MQTT_PASSWORD" value="1" checked?={ p.MQTT.KeepTicked }/>
+			<span data-keep-broker hidden?={ p.MQTT.CAOnly }>{ caKeepBroker }</span>
+			<span data-keep-ca hidden?={ !p.MQTT.CAOnly }>{ caKeepCA }</span>
+		</label>
+		<small class="ufield-help" data-keep-why hidden?={ !p.MQTT.CAChanged }>{ caKeepReason }<span data-keep-host>{ p.MQTT.CAKeepHost }</span> would get the password.</small>
+	}
+}
+
+// sysBrokerCause is the status block on top of the Broker card while the live client cannot connect: why, in words
+// that say what to do. The same sentences as the connection test's (sysconfig.ConnectCause); nothing the broker sent.
+templ sysBrokerCause(m sysMQTT) {
+	<div class="sys-status">
+		<span class="sys-status-dot t-danger" aria-hidden="true"></span>
+		<div class="sys-status-text"><b>Not connected</b> <span>{ m.Cause }</span></div>
+	</div>
+}
+
+// sysCARow is the CA certificate of the Broker card: only a TLS broker has one, so it follows the TLS switch of the
+// broker row like the scan fields follow theirs. A refused text keeps it in view, so a message is never hidden.
+templ sysCARow(p sysPage, row sysRow) {
+	{{ off := !p.MQTT.TLS && row.Err == "" }}
+	<div class={ "dep", "dep-hide", templ.KV("is-off", off) } data-depends={ sysTLSRule } inert?={ off }>
+		@sysInput(row)
+	</div>
+}
+
+// sysCAInput is the CA certificate as typed (a textarea, no splitting), with the certificates the text holds under it.
+// The text never enters the form draft (data-no-draft, form.js): a private key pasted by mistake must not come back.
+templ sysCAInput(row sysRow) {
+	{{ certs := caCertsOf(row.Posted, time.Now()) }}
+	<textarea name={ row.InputName() } id={ ui.SettingControlID(row.Key) } class="mono" rows="4" maxlength="65536" spellcheck="false" autocomplete="off" data-no-draft placeholder="-----BEGIN CERTIFICATE-----" { sysCADescribe(row, len(certs) > 0)... }>{ row.Posted }</textarea>
+	@sysCAList(sysCertsID(row.Key), certs)
+}
+
+// sysCAList is one line per certificate, in bundle order: its name and when it expires.
+templ sysCAList(id string, certs []caCert) {
+	if len(certs) > 0 {
+		<ul class="ca-certs" if id != "" { id={ id } } aria-label={ caListLabel }>
+			for _, c := range certs {
+				<li><span class="ca-name">{ c.Name }</span>{ ", " + c.Lead + " " }<time { ui.StampAttrs(c.NotAfter, ui.StampDate)... }>{ ui.StampText(c.NotAfter, ui.StampDate) }</time></li>
+			}
+		</ul>
 	}
 }
 
