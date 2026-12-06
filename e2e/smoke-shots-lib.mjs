@@ -19,7 +19,7 @@ export const PAGES = [
   { name: "settings-system", path: "/settings/system" },
 ];
 
-/** VIEWPORT is the owner's viewport (docs/dev/ui-review.md). */
+/** VIEWPORT is the review width of docs/dev/ui-review.md (1280 px), not the owner's window (e2e/support/saved-layout.ts). */
 export const VIEWPORT = { width: 1280, height: 800 };
 
 export const PASSWORD_HELP =

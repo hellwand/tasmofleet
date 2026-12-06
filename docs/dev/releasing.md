@@ -6,13 +6,13 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
 
 - **SemVer** from v0.1.0: new features or visible behaviour -> minor (`0.x.0`); bug fixes
   and small changes only -> patch (`0.x.y`). Breaking changes are allowed before 1.0 but
-  must be listed in `CHANGELOG.md`.
+  must go into a changelog fragment with section Breaking (the release commit assembles it into `CHANGELOG.md`).
 - `CHANGELOG.md` has one section per version with the subsections Upgrade notes: action may be required, Upgrade notes, Added, Changed, Fixed,
   Removed, Breaking and Security (in that order, empty ones omitted). **A change never edits `CHANGELOG.md`**
   (#527): it adds a fragment `changes/unreleased/<issue>-<slug>.md`, so parallel PRs do not conflict there.
   Format (see `changes/README.md`): front matter `section: Fixed` (one of the sections above), then the line
   exactly as it should read, credits inside it. Several fragments per issue are fine; the file name only orders
-  the lines. A line must not start with `- `.
+  the lines (the issue number prefix is a convention, not checked). A line must not start with `- `.
 - **What's new reads a headline from every line** (#1108): the page shows one headline per change and keeps the full
   line behind a "Details" fold per release (the last 5 releases; the full changelog on GitHub has the rest). The
   headline is the bold lead of the line, else its first clause (to the first `: `, `; ` or `. ` outside code, quotes
@@ -27,8 +27,11 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
   change a filter, a rule or a setting does not belong there. A test keeps the assembler's section list and the page's
   titles in step.
 - **The changelog fragment gate** (`pr.yml`, part of `required`): every PR validates its fragments; a PR that
-  changes more than docs must add a fragment, or be the release commit, or carry `changelog: skip - <reason>`
-  on a line of its PR body (nothing user-visible; the placeholder `<reason>` does not count). Renovate PRs
+  touches any path outside the docs-only list of the job `changes` in `pr.yml` (the `case` pattern near its start) must add a
+  fragment, or be the release commit, or carry `changelog: skip - <reason>` on a line of its PR body (nothing
+  user-visible; the placeholder `<reason>` does not count). Most user docs count as code there: `docs/*.md`,
+  `docs/security`, `docs/spec` and `.github` files need a fragment or a skip line too; only `docs/dev`,
+  `docs/research`, `docs/runbooks`, `docs/design`, `site`, the root docs and `changes/` do not. Renovate PRs
   (`renovate[bot]`) are exempt. The gate also fails on a `## Unreleased` section in `CHANGELOG.md`.
 - **The release commit assembles**: `make changelog-assemble CL_VERSION=X.Y.Z [NAME="Name"] [DATE=YYYY-MM-DD]`
   writes `## X.Y.Z "Name" (date)` above the newest section and deletes the fragments, BEFORE the tag is set;
@@ -65,18 +68,19 @@ remembers to renew it, and the project page showed the UI of 0.28.0 next to a de
 
 ## Release process
 
-- **The release commit rides in the merge train** (#556): it is the last commit of the release's train (or of
-  the single PR when there is no train), so one `required` run on its tip, one fast-forward and one `main.yml` run cover
-  the release. A separate release PR only when the release has nothing else to merge. When a PR's tip adds a new
-  `## X.Y.Z` section, its CI runs the tag's guards (`make release-pr-check BASE=origin/main`: `changelog-check` and
-  `migration-guard`); run it locally before pushing a train. There is no media refresh step: the screenshots are
+- **The train lands first, the release commit follows in its own PR**: the merge train
+  ([pull-requests](pull-requests.md#merge-train)) goes in with one `required` run on its tip and one fast-forward. The
+  release commit then goes into its own release PR with only that commit on top of `main`: one `required` run, one
+  fast-forward, one `main.yml` run, then the tag. A release with nothing else to merge is that single PR. When a PR's tip
+  adds a new `## X.Y.Z` section, its CI runs the tag's guards (`make release-pr-check BASE=origin/main`:
+  `changelog-check` and `migration-guard`); run it locally before pushing the release PR. There is no media refresh step: the screenshots are
   build output (see "Screenshots and the update animation" above). Then wait for `main.yml` on the pushed head and
   set the tag on that head.
 - **Release names**: every minor release is named after a lighthouse. The release commit takes the next
   free name from `docs/release-names.md` and marks it assigned there; the heading is
   `## 0.21.0 "Name" (YYYY-MM-DD)`. Patch releases repeat their minor's name. Tags stay `vX.Y.Z`. The
   GitHub release title is `TasmoFleet X.Y.Z "Name"` (derived from the heading by
-  `make changelog-title`), and announcements and forum posts use the same form. Old sections without a
+  `make changelog-title`), and announcements and forum posts (when the maintainer asks for one) use the same form. Old sections without a
   name stay valid.
 - **Patch releases (X.Y.Z with Z>0) never add or change a database migration; a schema change
   always means a new minor version.** The tag build enforces it (`make migration-guard`).
@@ -116,7 +120,7 @@ remembers to renew it, and the project page showed the UI of 0.28.0 next to a de
 - **Smoke check after the deploy** (the live instance runs the new image): the numbers are not enough (version,
   schema version, devices online, every page answers 200), because a page can answer 200 and still be broken (0.36.0:
   layout defects on pages that answered 200 were found by the owner, not by the release: #805, #806, #811). The
-  person or agent releasing also opens these pages in a browser that is signed in, at the owner's viewport (1280 px wide, as in [ui-review](ui-review.md)), takes a
+  person or agent releasing also opens these pages in a browser that is signed in, at 1280 px wide (the review width of [ui-review](ui-review.md)), takes a
   screenshot of each and looks at every one:
   - Devices list: `/devices`
   - one device: `/devices/<id>` (a device that is online)
@@ -152,19 +156,21 @@ remembers to renew it, and the project page showed the UI of 0.28.0 next to a de
 - **Close the release's milestone** (`X.Y` for a minor, the minor's milestone for its patches) once the announcement
   is out and nothing in it is open: move leftover issues to the next milestone, then
   `gh api -X PATCH repos/hellwand/tasmofleet/milestones/<number> -f state=closed` (0.38.0 stayed open for a day because
-  this step was not written down). Closing it is part of "the release is done".
+  this step was not written down). Closing it is part of "the release is done". A milestone that gets more patch waves
+  stays open until its last wave; then the leftovers move to the next milestone and the milestone is closed.
 - **Unraid users run `:latest` from the Community Applications template**
   ([nofuturekid/unraid-templates](https://github.com/nofuturekid/unraid-templates), `templates/tasmofleet.xml`).
   With every release:
   - add the release to the template's `<Changes>` block;
-  - edit the first post of the [Unraid support thread](https://forums.unraid.net/topic/201022-support-tasmofleet/)
-    (current release line, links, setup notes that are still true). No reply post per release; only a
-    release users have to act on (template, port or variable change, a manual upgrade step) also gets a
-    reply post, upgrade notes first, because only replies notify the thread's followers;
   - a release that changes ports, variables or anything else in the template ships the template change
     in the same moment the image becomes `:latest`. An existing install keeps its saved template, so such a
     release must also keep existing installs working without edits, or say exactly what to change, at the
-    top of the CHANGELOG section, the announcement, the template `<Changes>` and the forum post.
+    top of the CHANGELOG section, the announcement and the template `<Changes>`;
+  - a port or variable change also updates the repository's own templates `deploy/unraid/tasmofleet.xml` (and
+    `deploy/unraid/tasmofleet-builder.xml` where it applies) in the same release; they are separate files from the
+    Community Applications template and drift unless both change;
+  - the [Unraid support thread](https://forums.unraid.net/topic/201022-support-tasmofleet/) is edited only when the
+    maintainer asks for it; no forum step is part of a release (frequent updates there read as spam).
   - **The template's screenshots link the Pages pictures** (`https://hellwand.github.io/tasmofleet/assets/<name>`,
     the names in "Screenshots and the update animation"), never a tag: until 0.37.0 each release pinned them to
     `v<X.Y.Z>/docs/media/`, which no longer exists from 0.38.0 on. The 0.38.0 release switches the four

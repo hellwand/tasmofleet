@@ -31,13 +31,13 @@ Tools are pinned in `tools/go.mod` and run via `go tool -modfile=tools/go.mod <t
 unexported function that no main package reaches, which golangci-lint's `unused` does not see for exported names. A helper that only a test
 needs lives in a `_test.go` file; a test kit or seam is listed in `tools/deadcode-allow.txt` as `<regexp> # <reason>` (the regexp is matched
 against `<import path> <function>`, anchored with `^` and `$`). An entry that matches nothing fails too, so the list cannot go stale. The call
-graph starts at the four mains of `./...` (server, catalogue generator, dev environment, revert helper): code only the dev environment or the
-revert helper reaches counts as live.
+graph starts at the mains of `./...` (server, firmware builder and its probe, catalogue generator, dev environment, revert helper): code only the dev environment,
+the revert helper or the builder reaches counts as live.
 Run a single package's tests with `go test ./internal/fwselect/ -run TestGuard -v`.
 `make quick` runs fmt-check, vet, golangci-lint and the tests (the integration tests only when their package is affected) on the packages
 changed since `origin/main`, uncommitted and untracked files included, and on every package that imports them; a changed file outside every package
-(docs, assets, deploy, tools, a `testdata/`) makes it run everything, because tests read such files. It skips templ-check, scripts-test,
-shards-check, migration-append-only, vuln and build: `make check` stays the gate before every commit.
+(docs, assets, deploy, tools, a `testdata/`) makes it run everything, because tests read such files. It skips everything else of `make check` (deadcode, agent-refs,
+changelog-fragments-check, templ-check, scripts-test, shards-check, migration-append-only, vuln and build): `make check` stays the gate before every commit.
 Parallelism follows the machine: `JOBS` defaults to `nproc` (`GOFLAGS=-p=$(JOBS)`),
 mutation workers to `nproc/2`, Playwright workers to `E2E_WORKERS` (default 6). Locally the Makefile runs tools under `nice -n 15`; CI sets `NICE=` (empty). Override
 with e.g. `make check JOBS=4`. The Makefile exports `GOFLAGS` with `-trimpath` as well (#1573): the package directory is then not part of the go build
@@ -47,8 +47,11 @@ package directory, use `os.Getwd()` and relative paths. `make test` and `make in
 (unchanged packages report `(cached)`); `TESTFLAGS=-count=1` forces a fresh run. `make integration` runs only
 the packages that have `//go:build integration` test files (found at run time, anywhere in the module); only `_test.go` files may carry the tag.
 `make check` runs `shards-check` only after a change to the Makefile, `tools/`, a `go.mod` or the package list (CI runs it every time).
-**Before you push** (builders): `make check`; when you changed a `SAFETY` package, also `make safety BASE=origin/main`; for every fix
-`make revert-check BASE=origin/main` (it takes seconds and is what the PR's `revert check` job runs).
+**Before you push** (builders): `make check`; when you changed a package listed in `SAFETY` (Makefile), also `make safety BASE=origin/main`; for every change to Go code (fix or feature)
+`make revert-check BASE=origin/main` (it takes seconds and is what the PR's `revert check` job runs; a pure refactor opts out, see below).
+Agent builders in the coordinator's build workflow run only the fast gates locally (`make templ-check vet quick CHANGED_BASE=<base>`): the PR's
+`required` run is their gate, and `make safety`, the e2e layout guards (`tablet-guards`, `ui-pages`, `pinned-overlap`) and the final screenshots run once after the merge or in the
+train nightly. Everyone else keeps `make check` before each commit.
 `make diff-cover` runs the tests of the changed SAFETY packages once with a coverprofile (integration-tagged tests included) and fails
 for every line you added or changed in a non-test Go file of a SAFETY package that no test of that package executes; comments,
 declarations and braces carry no code and are not checked. `make revert-check` copies the tree to a scratch directory, puts the production
@@ -71,7 +74,7 @@ the job reads both from the API when it runs, so after adding it re-run the job.
 `REVERT_CHECK_SKIP="<reason>"`. Both gates diff against the merge base with `BASE` (default `origin/main`), uncommitted and untracked files included.
 Mutation testing is not part of any PR (#555, the maintainer finds it makes PRs wait and rarely catches anything):
 `make mutation-changed BASE=<ref>` mutates only the lines this branch changed since the merge base in the MUTATION packages it touched, and
-`make mutation` every package whole (the weekly full run, a report until the keep-or-drop decision at the end of November 2026).
+`make mutation` every package whole (the weekly full run with its gate; a failing week opens an issue, see [ci-tiers](ci-tiers.md)).
 Any changed test or data file of a package (or an untracked source file in it) mutates that package whole, so weakened tests
 cannot hide behind a small code change. On the changed lines a mutant no test reaches counts as lived. Fewer than 10 decided mutants
 on the changed lines (`MUTATION_DIFF_MIN`) are too few for a percentage: such a diff passes with at most one lived mutant but needs a

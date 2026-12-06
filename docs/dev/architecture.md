@@ -76,8 +76,9 @@ internal/deps            build-tagged file pinning third-party modules in go.mod
   `forbidigo`, a source test in `internal/web/ui`).
 - Consumers depend on interfaces (`store.DeviceStore`, `tasmota.Client`, `ota.DeviceAPI`, ...),
   never on concrete types from another package. Fakes live in the consumer's `_test.go`.
-- Device network access goes only through `tasmota.Client` with a `tasmota.Target`
-  built from an inventory device. Firmware downloads go only through `firmware`
+- Device network access goes only through `tasmota.Client` (HTTP, with a `tasmota.Target`
+  built from an inventory device) or `mqttcmd` (MQTT), chosen by the transport router (`transport.Choose`);
+  never a direct path that skips the router's write rule. Firmware downloads go only through `firmware`
   sources. Nothing else makes outbound HTTP requests (the notification webhook sender in `notify`, the Web Push sender in `notify` (#610: HTTPS
   POSTs to the push service of each browser an admin subscribed, Google FCM, Mozilla autopush, Apple, Microsoft; justified in spec 14.5,
   details in `docs/security/web-push.md`), OIDC discovery and the SSO connection test in

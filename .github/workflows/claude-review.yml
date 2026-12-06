@@ -178,7 +178,8 @@ jobs:
                No findings and no questions: "No issues found." plus what was checked.
 
             Flag only issues this PR introduces, most important first:
-            - Safety rules 1 to 6 of CLAUDE.md: any code path that bypasses `fwselect.Guard` before `OtaUrl`/`Upgrade`,
+            - Safety rules 1 to 6 of CLAUDE.md: any code path that bypasses `fwselect.Guard` before `OtaUrl`/`Upgrade` (the
+              exceptions are listed in rule 1 of docs/dev/safety-rules.md: `restore_ota_url`, console and bulk commands),
               sends `Status 0` from automated code, retries `Upgrade 1` blindly, lets device credentials reach the
               browser, logs, errors or audit details, weakens the account and step-up rules, or trusts forwarded headers
               from outside `TRUSTED_PROXIES`.
@@ -191,7 +192,8 @@ jobs:
               or keep forever, a rate limit that repeated or alternating input defeats, a wait that new input pushes
               back for good. Walk through a sequence of events, not just one call.
             - Hard rules of CLAUDE.md that no tool enforces: a test that cannot fail when the business rule changes or does
-              not say why the behaviour matters, network beyond loopback in tests, `t.Skip` without an issue reference,
+              not say why the behaviour matters, network beyond loopback in tests, `t.Skip` without an issue reference (a skip for a
+              missing environment or platform precondition that names the reason and fails in CI where it matters is allowed),
               changes to a contract (`internal/model`, another package's exported API) or a package outside the PR's scope,
               a new dependency without a justification in the spec, backward-compatibility shims, package boundary
               violations, a hand-edited `*_templ.go`, a changed migration in `internal/store/migrations/`, non-English text.

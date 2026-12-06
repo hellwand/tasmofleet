@@ -18,7 +18,8 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md). Read the parts
 - **Minimal dependencies.** The allowed modules are listed in the spec ("Dependencies").
   Adding one needs a written justification in the spec in the same change.
 - **Fail loud.** Never report "done" or "tests pass" if anything was skipped. No
-  `t.Skip` without an issue reference. No ignored errors (`_ =` only with a comment
+  `t.Skip` without an issue reference, except a skip for a missing environment or platform precondition that names the
+  reason (for example `DECODER_PATH not set`) and is turned into a failure in CI where it matters (`REQUIRE_DECODER`). No ignored errors (`_ =` only with a comment
   saying why).
 - **Match conventions.** gofmt, `log/slog` for logging, `errors.Is/As`, context on every
   I/O call, table tests, `t.TempDir()` for files.

@@ -23,8 +23,9 @@ means nothing stops you: you have to know it. The full working rules are in
   the changes still uncommitted they printed "no safety package changed" and exited 0. Once `main` had moved, they selected too many packages.
 - **Rule:** gates diff against the merge base and include the working tree and
   untracked files.
-- **Enforced:** `tools/pr-diff.sh` (shared by the diff-based targets); covered by
-  `scripts/*.test.mjs`.
+- **Enforced:** `tools/changed-files.sh` (`safety-race`, `mutation-changed`, `quick`, `e2e-core`) and
+  `tools/pr-diff.sh` (`diff-cover`, `revert-check`), both against the merge base plus the working tree;
+  covered by `scripts/pr-gates.test.mjs`.
 
 ### Tag set on a commit that was not green yet
 
@@ -533,10 +534,10 @@ means nothing stops you: you have to know it. The full working rules are in
   (a list that needed a manual line per release). A minor release could edit a
   shipped migration and nothing failed; existing installs would silently keep the
   old schema.
-- **Rule:** never edit, rename or delete a migration that exists at the newest
-  `vX.Y.Z` tag; add a new file.
+- **Rule:** never edit, rename or delete a merged migration; add a new file.
 - **Enforced:** `make migration-append-only` (in `make check`, job `migrations` in
-  `pr.yml`, tag job `guards`). It needs the tags (`git fetch --tags`).
+  `pr.yml`, tag job `guards`), but only for files that exist at the newest `vX.Y.Z` tag; a merged,
+  unreleased file is convention. It needs the tags (`git fetch --tags`).
 
 ### Screenshots deleted while a template still linked them (#423)
 
