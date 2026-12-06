@@ -68,13 +68,36 @@ func reasonText(raw json.RawMessage) string {
 	return ""
 }
 
+// uptimeDropped says whether an uptime that fell from prev to sec is a restart and not jitter. The one place the
+// rule lives: noteUptime (the restart check) and noteBootAt (the shown restart instant) both ask it.
+func uptimeDropped(prev, sec int64) bool { return sec+uptimeDropSlack < prev }
+
+// noteBootAt runs under s.mu with a new UptimeSec reading taken at `at`, before ds.h.UptimeSec is overwritten, and
+// keeps the restart instant ds.h.BootAt (#1601). The instant is the reading time minus the uptime, taken once: the
+// uptime is whole seconds and a poll and a STATE of one moment arrive out of order, so recomputing it on every read
+// would move it by seconds although nothing restarted. It is replaced when the uptime fell beyond uptimeDropSlack
+// (a restart), or when the new estimate is more than bootSameWindow away (a restart missed while the device was
+// silent whose new run is already longer, a clock step, other hardware under the same record). A slow poll, whose
+// answer is up to pollTimeout old, stays inside the window. A late answer produced before a restart and applied
+// after the new run's first STATE sends it back to the old boot; the next STATE has a drop and puts it right.
+// It does not depend on s.d.Stability: the display needs the instant with or without the restart log.
+func (s *Service) noteBootAt(ds *devState, sec int64, at time.Time) {
+	if sec < 0 {
+		return
+	}
+	est := at.Add(-time.Duration(sec) * time.Second)
+	if ds.h.BootAt.IsZero() || uptimeDropped(ds.h.UptimeSec, sec) || est.Sub(ds.h.BootAt).Abs() > bootSameWindow {
+		ds.h.BootAt = est
+	}
+}
+
 // noteUptime runs under s.mu with a new UptimeSec reading and flags the checks it implies.
 func (s *Service) noteUptime(ds *devState, sec int64) {
 	if s.d.Stability == nil {
 		return
 	}
 	switch {
-	case ds.uptimeKnown && sec+uptimeDropSlack < ds.lastUptime:
+	case ds.uptimeKnown && uptimeDropped(ds.lastUptime, sec):
 		ds.dropUptime = ds.lastUptime
 		ds.check, ds.checkTries, ds.checkAfter = checkDrop, 0, time.Time{}
 	case !ds.uptimeKnown && !ds.baselined:
@@ -207,7 +230,6 @@ func (s *Service) checkBoot(ctx context.Context, id model.DeviceID) {
 		}
 		return
 	}
-	now := s.d.Clock.Now()
 	s.mu.Lock()
 	ds = s.devs[id]
 	if ds == nil {
@@ -216,7 +238,11 @@ func (s *Service) checkBoot(ctx context.Context, id model.DeviceID) {
 	}
 	ds.check = ""
 	prm := env.StatusPRM
-	bootAt := now.Add(-time.Duration(ds.h.UptimeSec) * time.Second)
+	bootAt := ds.h.BootAt // the instant of the reading, not of this answer (#1601)
+	if bootAt.IsZero() {
+		s.mu.Unlock() // no valid uptime was ever read (a negative one is ignored): there is no restart to place
+		return
+	}
 	if kind == checkDrop && !ds.lastBootAt.IsZero() && bootAt.Sub(ds.lastBootAt).Abs() <= bootSameWindow {
 		s.mu.Unlock() // the device's own INFO3 told us about this restart already
 		return

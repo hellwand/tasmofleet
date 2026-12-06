@@ -169,13 +169,10 @@ func powerRank(p powerCell) int {
 	return rank
 }
 
-// restartAt is when the device last restarted, as far as its report tells.
-func restartAt(h model.Health) time.Time {
-	if h.UptimeSec <= 0 || h.LastSeen.IsZero() {
-		return time.Time{}
-	}
-	return h.LastSeen.Add(-time.Duration(h.UptimeSec) * time.Second)
-}
+// restartAt is when the device last restarted, as far as its report tells: the instant the health tracker keeps
+// (model.Health.BootAt), zero while unknown. It is not worked out from LastSeen here: that moves with every message,
+// so the column would creep between two STATEs and the order and the "N min ago" text would flip (#1601).
+func restartAt(h model.Health) time.Time { return h.BootAt }
 
 // sortDevices orders rows by spec. A row without a value for the column (no
 // uptime reported, unknown firmware) goes last in both directions; ties keep

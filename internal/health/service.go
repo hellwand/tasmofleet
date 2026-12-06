@@ -761,7 +761,7 @@ func (s *Service) handle(m mqttbus.Message, live bool) {
 			}
 		}
 	case mqttbus.KindState, mqttbus.KindResult:
-		s.applyJSON(ds, m.Payload, m.Kind == mqttbus.KindState, false)
+		s.applyJSON(ds, m.Payload, m.Kind == mqttbus.KindState, false, now)
 	case mqttbus.KindPower:
 		state := strings.ToUpper(strings.TrimSpace(string(m.Payload)))
 		if !validPowerState(state) {
@@ -843,7 +843,7 @@ func validPowerState(v string) bool {
 // applyJSON merges POWERn, Wifi.RSSI and UptimeSec from a STATE/RESULT
 // payload. Unparsable payloads still count as a sign of life.
 // skipPower leaves the power state as it is (a stale poll, see NotePower).
-func (s *Service) applyJSON(ds *devState, payload []byte, telemetry, skipPower bool) {
+func (s *Service) applyJSON(ds *devState, payload []byte, telemetry, skipPower bool, now time.Time) {
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(payload, &raw) != nil {
 		return
@@ -871,6 +871,7 @@ func (s *Service) applyJSON(ds *devState, payload []byte, telemetry, skipPower b
 		return
 	}
 	if doc.UptimeSec != nil {
+		s.noteBootAt(ds, *doc.UptimeSec, now)
 		ds.h.UptimeSec = *doc.UptimeSec
 		ds.hasSnap = true
 		s.noteUptime(ds, *doc.UptimeSec)
@@ -985,7 +986,7 @@ func (s *Service) poll(ctx context.Context, id model.DeviceID, reach bool) {
 		}
 		ds.minimal = res.minimal
 		if !res.minimal {
-			s.applyJSON(ds, res.sts, true, ds.powerGen != powerGen)
+			s.applyJSON(ds, res.sts, true, ds.powerGen != powerGen, now)
 		}
 		ds.refusedAt, ds.refusedSince = time.Time{}, time.Time{}
 		if reach {
