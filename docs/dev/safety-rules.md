@@ -38,3 +38,9 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
    it, and before 2026.10.2 it has no `panel_admin` check either, so a non-admin Home Assistant user can
    claim `system-admin` and is admitted. TasmoFleet does not check the Supervisor version yet: ingress
    must not be offered in a published app until a version gate refuses older Supervisors.
+
+`internal/builder` is in `SAFETY` (#895, #896) because it carries secrets and makes firmware (rules 1 and 4). Build
+profiles, with their Wi-Fi and MQTT passwords, and the builder token go only to `BUILDER_URL`, which an admin sets
+with step-up; the connection rules are in [architecture.md](architecture.md) (outbound HTTP) and the package doc of
+`internal/builder`. A built image enters only through `firmware.Custom.AddCustom`, which refuses an image for another
+chip family than the profile's, and from there it passes `fwselect.Guard` like an upload (rule 1).

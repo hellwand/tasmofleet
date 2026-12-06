@@ -24,5 +24,8 @@ moved route without a saved address (a button, a page nobody bookmarks) still ge
   field. New settings get a UI/DB setting, not a new environment variable.
 - **Proportionate security (home-lab tool)**: keep the basics (CSRF, authz, no secrets in
   logs/HTML, chip-family guard, secrets only to their bound target). Step-up only for
-  local account management and auth/SSO changes (not for restore, 2026-10-20). Reviews: fix High/Medium,
+  local account management, auth/SSO settings, settings that decide where a secret goes (the firmware builder
+  address `BUILDER_URL`), Reset settings and the snapshot download: the `StepUpAlways` fields in
+  `internal/sysconfig/fields.go`, `sysconfig.Service.Reset`, `internal/web/snapshots.go`. Not for restore or import
+  (2026-10-20). Reviews: fix High/Medium,
   document Low/Info as residual risk, no review loops.

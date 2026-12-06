@@ -8,6 +8,7 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
 cmd/tasmofleet            CLI: serve, user, sessions, settings, import, healthcheck, version
 cmd/tasmofleet-devenv     simulator fleet + embedded MQTT broker + mock OIDC, for e2e/dev
 cmd/tasmofleet-builder    optional firmware builder: env, startup, shutdown of internal/builderd (stdlib only, its own container)
+cmd/tasmofleet-catalogue  generates the internal/tasmotacmd catalogues from a Tasmota source tree (local files only; `make catalogue` fetches the pinned tarball)
 cmd/tasmofleet-revertapi   CI tool of the revert check: rewrites a scratch copy to "behaviour reverted, API kept" (stdlib only, not part of the build or the image)
 internal/model            plain domain types (leaf package, stdlib only)
 internal/config           env + file configuration (TASMOFLEET_*)
@@ -26,6 +27,7 @@ internal/builder          TasmoFleet's side of the builder: build profiles (seal
 internal/ota              PURE state machine (machine.go) + engine (engine.go)
 internal/mqttbus          optional MQTT connection (paho), topic decoding
 internal/mqttcmd          commands over MQTT: publish, reply correlation, one in flight per device (SAFETY)
+internal/transport        HTTP or MQTT per operation and the write rule (transport.Choose); choose*.go PURE; SAFETY
 internal/health           health tracker (MQTT + HTTP poll fallback), restart and Wi-Fi history
 internal/stability        PURE: boot loop / weak Wi-Fi verdict and RestartReason wording (#325)
 internal/events           in-process pub/sub for SSE
@@ -35,8 +37,11 @@ internal/devlock          per-device operation lock (restore, OTA, backup)
 internal/datalock         one server per data directory: flock on <DATA_DIR>/tasmofleet.lock, taken by serve only (#1552)
 internal/tasmoadmin       TasmoAdmin devices.csv / MyConfig.json parsers
 internal/backup           .dmp + snapshot + decoded JSON backups, retention, Decoder
+internal/snapshot         consistent copies of TasmoFleet's own database (VACUUM INTO): admin download, scheduled copies, pruning
+internal/schedule         PURE: weekdays and a time of day on the wall clock, shared by timed jobs (scheduled backups, #601)
 internal/restore          restore a stored .dmp onto a device, Replace device
 internal/settings         curated device settings (one validated command per field)
+internal/templates        GPIO templates of the Policy page (#327): fleet reads, grouping, preview, hand-off of the apply to the OTA engine; decisions in internal/policy
 internal/sysconfig        System settings in the database, policy rule versions
 internal/importer         web import of TasmoAdmin data
 internal/changelog        CHANGELOG.md parser for the What's new page
@@ -55,12 +60,11 @@ internal/testutil/redactguard  a client wrapper that masks replies like the rout
 internal/testutil/flipdns     a loopback DNS server whose answer changes after the first lookup, and a host behind each address (#1461)
 internal/discovery, policy   MQTT-first and scan discovery; policy rules and outcomes
 internal/notify              webhook, SMTP and Web Push notifications for finished updates, failed scheduled backups and snapshots (#249, #610; spec 14.5)
-internal/deps            build-tagged file pinning third-party modules in go.mod (maintainer only)
 ```
 
 ## Package boundaries (enforced by depguard in `.golangci.yml`)
 
-- `internal/model` imports only the standard library.
+- `internal/model` imports no other internal package (depguard); standard library only is convention.
 - `internal/fwselect`, `internal/cmdpolicy` and `internal/ota/machine*.go` are pure: no `net`, `os`, `database/sql`.
   They take data and return decisions. These are the safety-critical parts; they are in
   the weekly mutation run and their changed lines are gated by diff coverage in every PR.
@@ -68,6 +72,8 @@ internal/deps            build-tagged file pinning third-party modules in go.mod
   versions with it.
 - `internal/tasmotacmd` (and its `extract`) is pure too (same depguard rule) but not under mutation testing
   or in `SAFETY`.
+- `internal/transport/choose*.go` is pure too (same depguard rule); the whole `internal/transport` package is in
+  `SAFETY` and under mutation testing.
 - Only `internal/store` imports `database/sql` / `modernc.org/sqlite`.
 - Production code never imports `internal/simulator`, `internal/testutil/...` or the
   embedded MQTT broker.

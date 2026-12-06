@@ -40,7 +40,7 @@ type StepUpRule int
 // Step-up rules.
 const (
 	StepUpNever  StepUpRule = iota
-	StepUpAlways            // any change: the settings that decide who signs in or with which rights
+	StepUpAlways            // any change: the settings that decide who signs in, with which rights, or where a secret is sent
 )
 
 // Group is the section of the page a field is shown in.
