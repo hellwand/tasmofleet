@@ -308,11 +308,10 @@ func (s *Service) profileSubmit(w http.ResponseWriter, r *http.Request) {
 func (s *Service) nameSubmit(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	ci := s.resolve(r)
-	if ci.p.Method == ModeLocal || s.o.Directory == nil {
-		s.o.Pages.Message(w, r, http.StatusForbidden, MessageData{
-			BasePath: httpx.BasePath(ctx), Title: "Not available",
-			Text: "Local accounts set their name in the profile form.",
-		})
+	// Only SSO and header users choose a name here: local accounts use the profile form, a Home Assistant
+	// user's name comes from Home Assistant (#1605), and any other sign-in method is refused.
+	if (ci.p.Method != ModeOIDC && ci.p.Method != ModeHeader) || s.o.Directory == nil {
+		s.notAvailable(w, r, refusalFor(ci.p, "Local accounts set their name in the profile form."))
 		return
 	}
 	typed := r.PostFormValue("display_name")

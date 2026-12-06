@@ -157,8 +157,12 @@ func TestIngressListenerNextToTheDirectOne(t *testing.T) {
 	if r := call(t, supervisor, http.MethodPost, in+"/account/name", url.Values{"display_name": {"Anna"}}, haHeaders); r.code != http.StatusForbidden || r.loc != "" {
 		t.Errorf("ingress POST without token: %d %q, want 403", r.code, r.loc)
 	}
-	if r := call(t, supervisor, http.MethodPost, in+"/account/name", url.Values{"display_name": {"Anna"}, "csrf": {m[1]}}, haHeaders); r.code != http.StatusSeeOther {
-		t.Errorf("ingress POST with the token: %d, want 303", r.code)
+	// With the token the request passes the CSRF check and reaches the account route, which refuses a Home
+	// Assistant user itself (#1605): the name comes from Home Assistant. Its text, not the CSRF refusal, proves
+	// the token was accepted.
+	if r := call(t, supervisor, http.MethodPost, in+"/account/name", url.Values{"display_name": {"Anna"}, "csrf": {m[1]}}, haHeaders); r.code != http.StatusForbidden ||
+		!strings.Contains(r.body, "your name, your role and your sign-in come from Home Assistant") {
+		t.Errorf("ingress POST with the token: %d %s, want 403 from the account route", r.code, r.body)
 	}
 	if n := loops() - before; n != 2 {
 		t.Errorf("%d background loops running, want 2 (metrics, retention): startBackground must run once for both listeners", n)

@@ -141,14 +141,30 @@ func (s *Service) MountPaths() []string {
 		"/account/profile", "/account/name", "/users", "/users/", "/setup/account"}
 }
 
+// ingressAccountText answers every account change of a Home Assistant user (ingress, #1605): name, role and
+// sign-in belong to Home Assistant, and there is no session or password to confirm a change with.
+const ingressAccountText = "Inside Home Assistant, accounts cannot be changed here: your name, your role and your sign-in come from Home Assistant, under Settings › People."
+
+// refusalFor is the text of an account refusal for p: ingressAccountText for a Home Assistant user, else
+// other. It is the one place that picks the Home Assistant sentence for localOnly, nameSubmit, steppedOr
+// and stepUpSubmit.
+func refusalFor(p model.Principal, other string) string {
+	if p.Method == ModeIngress {
+		return ingressAccountText
+	}
+	return other
+}
+
+// notAvailable answers a refused account change with a short message page (403).
+func (s *Service) notAvailable(w http.ResponseWriter, r *http.Request, text string) {
+	s.o.Pages.Message(w, r, http.StatusForbidden, MessageData{BasePath: httpx.BasePath(r.Context()), Title: "Not available", Text: text})
+}
+
 // localOnly refuses principals that are not local accounts.
 func (s *Service) localOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if p, _ := FromContext(r.Context()); p.Method != "local" {
-			s.o.Pages.Message(w, r, http.StatusForbidden, MessageData{
-				BasePath: httpx.BasePath(r.Context()), Title: "Not available",
-				Text: "Only local accounts are managed here. Your identity comes from the identity provider.",
-			})
+			s.notAvailable(w, r, refusalFor(p, "Only local accounts are managed here. Your identity comes from the identity provider."))
 			return
 		}
 		next(w, r)
@@ -453,7 +469,7 @@ func (s *Service) stepUpSubmit(w http.ResponseWriter, r *http.Request) {
 	fromAdd := r.PostFormValue("next") == stepUpNextAddPage
 	if ci.p.Method != ModeLocal {
 		s.record(r, ci.p.Subject, "account.stepup", "denied: password step-up needs a local account ("+ci.p.Method+")", nil)
-		s.renderUsers(w, r, http.StatusForbidden, "", "A password confirmation is only available for local accounts.")
+		s.renderUsers(w, r, http.StatusForbidden, "", refusalFor(ci.p, "A password confirmation is only available for local accounts."))
 		return
 	}
 	ok, limited := s.verifyCurrent(r, ci.p.Name, r.PostFormValue("current"))
@@ -506,7 +522,7 @@ func (s *Service) steppedOr(w http.ResponseWriter, r *http.Request, refused func
 	if !s.steppedUp(ci) {
 		msg := "Confirm your identity to change users."
 		if stepUpKindOf(ci.p) == "" {
-			msg = "Behind a header-authenticating proxy this page is view only: there is nothing to confirm with. Sign in as a local or SSO administrator to change users."
+			msg = refusalFor(ci.p, "Behind a header-authenticating proxy this page is view only: there is nothing to confirm with. Sign in as a local or SSO administrator to change users.")
 		}
 		s.record(r, ci.p.Subject, "account.manage", "denied: step-up required", nil)
 		refused(w, r, http.StatusForbidden, msg)

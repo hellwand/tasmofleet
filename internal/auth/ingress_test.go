@@ -22,7 +22,8 @@ import (
 var supervisor = netip.MustParseAddr("172.30.32.2")
 
 // ingressChain is what package app mounts on the ingress listener, reduced to auth: Ingress, the
-// CSRF check and a few routes (an operator page, an admin action, the health check).
+// CSRF check, the account and Users routes on IngressMountPaths (as app.ingressHandler mounts them) and a
+// few routes (an operator page, an admin action, the health check).
 func ingressChain(t *testing.T, e *env) http.Handler {
 	t.Helper()
 	csrf, err := httpx.NewCSRF(e.svc)
@@ -34,6 +35,10 @@ func ingressChain(t *testing.T, e *env) http.Handler {
 		_, _ = fmt.Fprintf(w, "ok subject=%s role=%s method=%s name=%s", p.Subject, roleName(p.Role), p.Method, p.Name) // test response
 	})
 	mux := http.NewServeMux()
+	routes := e.svc.Routes()
+	for _, p := range e.svc.IngressMountPaths() {
+		mux.Handle(p, routes)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") }) // test response
 	mux.Handle("GET /viewer", e.svc.Require(model.RoleOperator)(show))
 	mux.Handle("POST /admin-action", e.svc.Require(model.RoleAdmin)(show))
