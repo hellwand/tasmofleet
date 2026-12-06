@@ -302,9 +302,13 @@ Four things differ from the file, and each one leaves an open broker when it is 
 
 Set up: `mosquitto.conf` loads the plugin instead of `password_file` and `acl_file` (the path of the plugin differs by
 distribution), `mosquitto_ctrl dynsec init` writes the file with the first login, and you run the blocks below as that
-admin. The connection options (`-h BROKER -p 8883 -u admin -P ...`, and `--cafile` for TLS: `mosquitto_ctrl` warns that
-passwords cross the network in clear without it) go between `mosquitto_ctrl` and `dynsec`, or into the file `-o` names;
-the lines below leave them out. `createClient` asks for the password; give each login its own strong one.
+admin. The listener below is plain. Put the connection options into `~/.config/mosquitto_ctrl`, one per line (`-h
+localhost`, `-p 1883`, `-u admin`, `-P <password>`), and `chmod 600` it. `mosquitto_ctrl` reads that file by default, so
+the lines below run as they stand. Delete the file when you are done. Do not put `-P` on the command line: it leaves the
+admin's password in the shell history and the process list. Run them on the broker host itself: `mosquitto_ctrl` warns
+that passwords cross the network in clear without TLS, so from another machine use a TLS listener (certfile, keyfile)
+and put `--cafile` into the same file. `createClient` asks for the password; give each login its own strong one.
+Quote the `#` as the lines do: an unquoted `#` starts a comment in a shell.
 
 ```text
 listener 1883
@@ -328,8 +332,8 @@ mosquitto_ctrl dynsec setDefaultACLAccess publishClientReceive deny
 mosquitto_ctrl dynsec setDefaultACLAccess subscribe deny
 
 # The admin of init reads everything; keep only $CONTROL/dynamic-security/#.
-mosquitto_ctrl dynsec removeRoleACL admin publishClientReceive #
-mosquitto_ctrl dynsec removeRoleACL admin subscribePattern #
+mosquitto_ctrl dynsec removeRoleACL admin publishClientReceive '#'
+mosquitto_ctrl dynsec removeRoleACL admin subscribePattern '#'
 
 # TasmoFleet: sends commands, reads what the devices answer and report.
 mosquitto_ctrl dynsec createRole tasmofleet

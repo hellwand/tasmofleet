@@ -206,6 +206,38 @@ var dynSecBlocks = map[string][]string{
 	"dynsec-strict": {"dynsec", "dynsec-strict"},
 }
 
+// shellFields splits a line the way sh does for the lines of the guide: a word that starts with an unquoted # begins a
+// comment, and single quotes group a word and vanish. A reader pastes these lines into a shell, so a `#` that is
+// not quoted would reach the tool as nothing at all; splitting on white space alone cannot see that.
+func shellFields(line string) []string {
+	var fields []string
+	var word strings.Builder
+	inWord, quoted := false, false
+	for _, r := range line {
+		switch {
+		case r == '\'':
+			quoted, inWord = !quoted, true
+		case quoted:
+			word.WriteRune(r)
+		case r == ' ' || r == '\t':
+			if inWord {
+				fields = append(fields, word.String())
+				word.Reset()
+				inWord = false
+			}
+		case r == '#' && !inWord:
+			return fields
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		fields = append(fields, word.String())
+	}
+	return fields
+}
+
 func guideDynSec(t *testing.T, variant string) *dynGuide {
 	t.Helper()
 	// what `dynsec init` leaves: send and subscribe closed, receive and unsubscribe open
@@ -215,12 +247,16 @@ func guideDynSec(t *testing.T, variant string) *dynGuide {
 	}
 	for _, info := range dynSecBlocks[variant] {
 		for line := range strings.SplitSeq(guideBlock(t, info), "\n") {
-			f := strings.Fields(line)
-			if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			f := shellFields(line)
+			if len(f) == 0 {
 				continue
 			}
 			if len(f) < 3 || f[0] != ctrlTool || f[1] != "dynsec" {
 				t.Fatalf("%s: %q is not a `%s dynsec ...` line", info, line, ctrlTool)
+			}
+			// the same set as tools/mqtt-acl-check.sh refuses; keep the two lists in step
+			if strings.ContainsAny(line, "\"\\;&|$`<>()") {
+				t.Fatalf("%s: %q: shellFields reads plain words and single quotes only; this is shell syntax", info, line)
 			}
 			args := f[3:]
 			switch f[2] {
@@ -230,6 +266,9 @@ func guideDynSec(t *testing.T, variant string) *dynGuide {
 				}
 				g.defaults[args[0]] = args[1] == "allow"
 			case "createRole":
+				if len(args) < 1 {
+					t.Fatalf("%s: bad line %q", info, line)
+				}
 				g.roles[args[0]] = nil
 			case "addRoleACL":
 				if len(args) < 4 || (args[3] != "allow" && args[3] != "deny") {
@@ -243,10 +282,19 @@ func guideDynSec(t *testing.T, variant string) *dynGuide {
 				}
 				g.roles[args[0]] = append(g.roles[args[0]], a)
 			case "removeRoleACL":
+				if len(args) != 3 {
+					t.Fatalf("%s: bad line %q: removeRoleACL wants ROLE TYPE TOPIC", info, line)
+				}
 				g.removed[args[0]] = append(g.removed[args[0]], args[1]+" "+args[2])
 			case "createClient":
+				if len(args) < 1 {
+					t.Fatalf("%s: bad line %q", info, line)
+				}
 				g.clients[args[0]] = nil
 			case "addClientRole":
+				if len(args) < 2 {
+					t.Fatalf("%s: bad line %q", info, line)
+				}
 				g.clients[args[0]] = append(g.clients[args[0]], args[1])
 			default:
 				t.Fatalf("%s: unknown command in %q", info, line)

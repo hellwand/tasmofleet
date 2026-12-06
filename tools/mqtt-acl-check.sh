@@ -99,9 +99,10 @@ start_broker() { # start_broker <acl file>: the doc's rules plus one test-only u
 }
 
 # start_dynsec <info string>...: a broker with the Dynamic Security plugin, set up with the mosquitto_ctrl lines of
-# the doc's blocks, run through mosquitto_ctrl as they stand. mosquitto_ctrl answers "Error: ..." and still exits 0, so
-# the output is what is checked. Added here, not by the doc: the admin's connection options (a file for -o), the
-# passwords (createClient asks for one), and two clients for the cases: `witness` (sees and sends everything) and
+# the doc's blocks, run through mosquitto_ctrl as they stand. mosquitto_ctrl does not report every failure the same way
+# (an unknown subcommand exits 13 without "Error", a missing role prints "Error" and exits 0), so a line fails on a
+# non-zero exit status or on "Error" in the output. Added here, not by the doc: the admin's connection options (a file
+# for -o), the passwords (createClient asks for one), and two clients for the cases: `witness` (sees and sends everything) and
 # `other` (a login that exists and has no role).
 dynsec_plugin=${MOSQUITTO_DYNSEC_PLUGIN:-}
 if [ -z "$dynsec_plugin" ]; then
@@ -110,9 +111,14 @@ if [ -z "$dynsec_plugin" ]; then
 	done
 fi
 ctrl() { mosquitto_ctrl -o "$tmp/ctrl.conf" "$@" 2>&1 | grep -v -e '^Warning: You are running mosquitto_ctrl without encryption' -e '^This means all of the configuration changes' -e '^$' || true; }
-ctrl_fails() { # ctrl_fails <what> <output>: prints and counts an Error answer
+ctrl_fails() { # ctrl_fails <what> <output>: prints and counts a failed line (output ends in rc=N; N != 0, or Error)
 	case $2 in *Error*)
 		bad "$1: $2"
+		return 1
+		;;
+	esac
+	case $(printf '%s\n' "$2" | tail -n 1) in rc=0) ;; *)
+		bad "$1: ${2:-no output}"
 		return 1
 		;;
 	esac
@@ -144,28 +150,34 @@ start_dynsec() {
 	for info in "$@"; do
 		while IFS= read -r line; do
 			case $line in "" | "#"*) continue ;; esac
-			set -f
-			# shellcheck disable=SC2086 # word splitting is the point: a doc line holds no quotes
-			set -- $line
-			set +f
-			[ "$1" = mosquitto_ctrl ] || {
+			# the line runs through a shell, as a reader pastes it: an unquoted # would start a comment there
+			case $line in "mosquitto_ctrl dynsec createClient "*) cmd="$line -p $(printf '%s' "$line" | awk '{print $4}')-pw" ;; *) cmd=$line ;; esac
+			case $cmd in mosquitto_ctrl\ *) ;; *)
 				bad "$info: not a mosquitto_ctrl line: $line"
 				continue
-			}
-			shift
-			if [ "$2" = createClient ]; then set -- "$@" -p "$3-pw"; fi
-			out=$(ctrl "$@")
+				;;
+			esac
+			# the guide's own file runs through sh -c: refuse anything that is more than one plain command
+			# (the same set as strings.ContainsAny in internal/mqttbus/aclguide_test.go; keep the two in step)
+			case $line in *[\;\&\|\$\`\<\>\(\)\"\\]*)
+				bad "$info: shell syntax in a guide line: $line"
+				continue
+				;;
+			esac
+			out=$(sh -c 'mosquitto_ctrl() { command timeout 10 mosquitto_ctrl -o "$0" "$@" 2>&1; }; '"$cmd"'; echo "rc=$?"' "$tmp/ctrl.conf" | grep -v -e '^Warning: You are running mosquitto_ctrl without encryption' -e '^This means all of the configuration changes' -e '^$' || true)
 			ctrl_fails "$line" "$out" || true
 		done <"$tmp/$info"
 	done
 	# the two clients that only the cases use (not part of the doc)
-	for c in 'createRole witness' 'addRoleACL witness publishClientSend # allow' 'addRoleACL witness publishClientReceive # allow' 'addRoleACL witness subscribePattern # allow' 'createClient witness -p witness-pw' 'addClientRole witness witness' 'createClient other -p other-pw'; do
+	for c in 'createRole witness' 'addRoleACL witness publishClientSend \# allow' 'addRoleACL witness publishClientReceive \# allow' 'addRoleACL witness subscribePattern \# allow' 'createClient witness -p witness-pw' 'addClientRole witness witness' 'createClient other -p other-pw'; do
 		set -f
 		# shellcheck disable=SC2086
-		out=$(ctrl dynsec $c)
+		out=$(sh -c 'timeout 10 mosquitto_ctrl -o "$0" dynsec '"$c"'; echo "rc=$?"' "$tmp/ctrl.conf" 2>&1 | grep -v -e '^Warning: You are running mosquitto_ctrl without encryption' -e '^This means all of the configuration changes' -e '^$' || true)
 		set +f
 		ctrl_fails "$c" "$out" || true
 	done
+	# the doc's lines trim the admin: it must still get answers from $CONTROL, or every later command goes unanswered
+	timeout 10 mosquitto_ctrl -o "$tmp/ctrl.conf" dynsec getDefaultACLAccess 2>&1 | grep -q publishClientReceive || bad "admin gets no answer from \$CONTROL after the guide's lines"
 }
 
 # delivers <publisher> <subscriber> <filter> <topic>: "yes" when what <publisher> sends to <topic> reaches
