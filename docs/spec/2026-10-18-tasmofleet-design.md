@@ -1694,7 +1694,11 @@ Submit.
   for the stability history (#325): the device's tele/INFO3 (RestartReason, BootCount), or an uptime
   that fell by more than 30 s between two readings followed by one `Status 1` read through the router, MQTT first
   (#839; never Status 0; three tries, then given up), and once per device the last restart from `Status 1` when
-  none is stored. It also stores one Wi-Fi sample per device and clock hour. The verdict (Stable,
+  none is stored. The restart instant the UI shows ("Last restart", its sort) is `model.Health.BootAt`, kept by the
+  tracker and never worked out from the last-seen time (#1601): the reading time minus the uptime, taken at the
+  first reading and replaced only when the uptime fell by more than 30 s or the new estimate is more than 45 s
+  (`bootSameWindow`) away; it is in memory only, and the stored row of an uptime drop carries the same instant.
+  It also stores one Wi-Fi sample per device and clock hour. The verdict (Stable,
   Boot loop: 3 counted restarts in 1 h or 6 in 24 h, Weak Wi-Fi: average below -75 dBm over 24 h or 10
   reconnects since boot) is the pure package `internal/stability`. Every live INFO3 is one restart (it comes
   once per boot; Tasmota raises BootCount only after 10 s of uptime, so a fast loop repeats it and BootCount

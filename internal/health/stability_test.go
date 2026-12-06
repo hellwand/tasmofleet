@@ -391,3 +391,144 @@ func TestARefusedWebPasswordDoesNotStopTheRestartCheckThroughTheRouter(t *testin
 		t.Fatalf("restarts stored: %+v, want the one read through the router", got)
 	}
 }
+
+// bootAtOf is the restart instant the tracker publishes for device 1.
+func bootAtOf(h *harness) time.Time { return h.svc.Get(1).BootAt }
+
+// wantBootAt fails unless the published restart instant is exactly want (a zero BootAt never matches).
+func wantBootAt(t *testing.T, h *harness, want time.Time, when string) {
+	t.Helper()
+	if got := bootAtOf(h); got.IsZero() || !got.Equal(want) {
+		t.Fatalf("%s: BootAt %v, want %v", when, got, want)
+	}
+}
+
+// Why (#1601): the uptime is whole seconds, so "reading time minus uptime" moves by up to a second with every
+// reading. The restart column sorts on it and the text says "restarted N min ago": an instant that creeps lets the
+// order and the text flip at minute edges although the device did not restart. It is taken once and kept.
+func TestTheRestartInstantStaysPutUnderOneSecondJitter(t *testing.T) {
+	h, _, _ := stabilityHarness(t, true, mqttDev(1, "plug"))
+	h.listen()
+	t0 := h.clk.Now()
+	want := t0.Add(-900 * time.Second)
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":900}`, false)
+	wantBootAt(t, h, want, "first reading")
+	// every reading is 300 s later; the device's whole-second counter lags by up to a second
+	for i, up := range []int{1199, 1500, 1799, 2100} {
+		h.advance(300 * time.Second)
+		h.bus.emit(mqttbus.KindState, "plug", "STATE", fmt.Sprintf(`{"UptimeSec":%d}`, up), false)
+		wantBootAt(t, h, want, fmt.Sprintf("reading %d (uptime %d)", i+2, up))
+	}
+}
+
+// Why (#1601): an HTTP poll and an MQTT STATE of the same moment arrive out of order, a few seconds apart. The
+// older, lower reading must not drag the restart instant back and forth.
+func TestAnOutOfOrderReadingDoesNotMoveTheRestartInstant(t *testing.T) {
+	h, _, _ := stabilityHarness(t, true, mqttDev(1, "plug"))
+	h.listen()
+	want := h.clk.Now().Add(-4000 * time.Second)
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":4000}`, false)
+	h.advance(10 * time.Second)
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":4010}`, false)
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":4007}`, false) // 3 s older, arrives later
+	wantBootAt(t, h, want, "after the late reading")
+}
+
+// Why (#1601): sticky must not mean stuck. A restart (the uptime fell by more than the slack) or an estimate that
+// moved by more than the window (a restart missed while the device was silent, whose new run is already longer than
+// the old one) is a new restart instant. Every boundary is pinned: the slack and the window are strict.
+func TestARealRestartMovesTheRestartInstant(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		sec   int
+		moved bool
+	}{
+		{"a drop of exactly the slack (30 s) is jitter", 3970, false},
+		{"a drop of 31 s is a restart", 3969, true},
+		{"a drop to a fresh boot", 5, true},
+		{"an estimate 44 s earlier is still the same run", 4044, false},
+		{"an estimate 46 s earlier (no drop) is a new instant", 4046, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, _, _ := stabilityHarness(t, true, mqttDev(1, "plug"))
+			h.listen()
+			t0 := h.clk.Now()
+			h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":4000}`, false)
+			h.bus.emit(mqttbus.KindState, "plug", "STATE", fmt.Sprintf(`{"UptimeSec":%d}`, c.sec), false)
+			want := t0.Add(-4000 * time.Second)
+			if c.moved {
+				want = t0.Add(-time.Duration(c.sec) * time.Second)
+			}
+			wantBootAt(t, h, want, c.name)
+		})
+	}
+}
+
+// Why (#1601): the window exists for the missed restart: the device restarted while it was silent and its new run
+// is already longer than the gap, so the uptime did not fall, but the estimate lands LATER than the stored instant.
+// A one-sided window (earlier only) would keep showing the old boot for ever.
+func TestAnEstimateLaterThanTheStoredInstantFollowsTheWindow(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		sec   int
+		moved bool
+	}{
+		{"a restart missed while silent (estimate 900 s later) is a new instant", 4100, true},
+		{"an estimate 44 s later is still the same run", 4956, false},
+		{"an estimate 46 s later (no drop) is a new instant", 4954, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, _, _ := stabilityHarness(t, true, mqttDev(1, "plug"))
+			h.listen()
+			t0 := h.clk.Now()
+			h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":4000}`, false)
+			h.advance(1000 * time.Second)
+			h.bus.emit(mqttbus.KindState, "plug", "STATE", fmt.Sprintf(`{"UptimeSec":%d}`, c.sec), false)
+			want := t0.Add(-4000 * time.Second)
+			if c.moved {
+				want = h.clk.Now().Add(-time.Duration(c.sec) * time.Second)
+			}
+			wantBootAt(t, h, want, c.name)
+		})
+	}
+}
+
+// Why (#1601): the restart instant is a property of the reports, not of how often the device is heard. Messages
+// that carry no uptime (a sensor, a power change, the will) move LastSeen only; they must leave it alone, or the
+// column creeps by up to one telemetry period and jumps back at the next STATE.
+func TestMessagesWithoutAnUptimeDoNotMoveTheRestartInstant(t *testing.T) {
+	h, _, _ := stabilityHarness(t, true, mqttDev(1, "plug"))
+	h.listen()
+	want := h.clk.Now().Add(-900 * time.Second)
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":900}`, false)
+	h.advance(120 * time.Second)
+	h.bus.emit(mqttbus.KindPower, "plug", "POWER", "ON", false)
+	h.bus.emit(mqttbus.KindResult, "plug", "RESULT", `{"POWER":"OFF"}`, false)
+	wantBootAt(t, h, want, "after a power message and a RESULT")
+}
+
+// Why (#1601): the stored restart row and the shown restart instant are one fact and must agree. The row used to be
+// the time of the Status 1 answer minus the last uptime reading, late by the time since that reading (minutes when
+// the Status 1 is retried); it is now the instant of the reading itself.
+func TestAStoredRestartIsTheInstantOfTheReading(t *testing.T) {
+	h, sd, fs := stabilityHarness(t, false, httpDev(1))
+	h.svc.reload(h.ctx, h.clk.Now())
+	h.step() // baseline reading
+	h.step() // baseline Status 1
+	sd.set(func(d *stabilityDevice) { d.uptime, d.bootCount = 20, 42 })
+	h.advance(6 * time.Minute)
+	seen := h.clk.Now()
+	h.step() // the poll sees the drop
+	h.advance(2 * time.Minute)
+	h.step() // Status 1 is answered two minutes after the reading
+	got := fs.all()
+	if len(got) != 2 {
+		t.Fatalf("restarts stored: %+v, want baseline + the new one", got)
+	}
+	if want := seen.Add(-20 * time.Second); !got[1].At.Equal(want) {
+		t.Fatalf("restart row At %v, want the reading's instant %v", got[1].At, want)
+	}
+	if !bootAtOf(h).Equal(got[1].At) {
+		t.Fatalf("shown restart %v and stored restart %v differ", bootAtOf(h), got[1].At)
+	}
+}

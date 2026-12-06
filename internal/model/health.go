@@ -42,7 +42,11 @@ type Health struct {
 	HTTPRefusedSince time.Time
 	LWT              string // "Online", "Offline" or "" when no MQTT
 	UptimeSec        int64
-	RSSI             int // Wifi.RSSI percentage from STATE, 0 if unknown
+	// BootAt is when the device last restarted, as the health tracker keeps it: the reading time minus its UptimeSec,
+	// taken at the first reading and replaced only when the uptime fell or the estimate moved far (#1601). Zero when
+	// unknown. In memory only, like UptimeSec; the first reading after a start sets it again.
+	BootAt time.Time
+	RSSI   int // Wifi.RSSI percentage from STATE, 0 if unknown
 	// SignalDBm is Wifi.Signal from STATE/Status 11 (0 = not reported). LinkCount is Wifi.LinkCount,
 	// how often the device connected to its access point since it started (0 = not reported).
 	SignalDBm int
