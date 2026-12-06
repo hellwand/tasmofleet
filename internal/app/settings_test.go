@@ -13,10 +13,11 @@ import (
 	"github.com/hellwand/tasmofleet/internal/settings"
 )
 
-// Why: the shipped example is what users deploy; it must parse with the
-// same checks the server applies at start, and carry the ESP32 exception.
+// Why: a policy file in the current format (expected, level) must parse with
+// the same checks the server applies at start, and the flash-wear policy with
+// its ESP32 exception must find a fleet that follows it compliant.
 func TestPolicyExampleParses(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/unraid/policy.example.json")
+	raw, err := os.ReadFile("testdata/policy-flash-wear.json")
 	if err != nil {
 		t.Fatal(err)
 	}

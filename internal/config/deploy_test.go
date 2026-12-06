@@ -44,6 +44,89 @@ func TestUnraidTemplateLoads(t *testing.T) {
 	}
 }
 
+// Why: the Public URL is the host of the setup link the first start logs, a
+// name in the self-signed certificate and, through WebUI, the target of the
+// Unraid WebUI button. An example host there sends a local install's first
+// sign-in to a domain that is not the user's. Only single sign-on needs it,
+// so the template leaves it empty and optional, and WebUI points at the
+// container with the scheme its own defaults serve (taken from Load, not
+// a second copy of the rule).
+func TestUnraidTemplateLeavesPublicURLEmpty(t *testing.T) {
+	data, err := os.ReadFile("../../deploy/unraid/tasmofleet.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		WebUI   string `xml:"WebUI"`
+		Configs []struct {
+			Type     string `xml:"Type,attr"`
+			Target   string `xml:"Target,attr"`
+			Required string `xml:"Required,attr"`
+			Value    string `xml:",chardata"`
+		} `xml:"Config"`
+	}
+	if err := xml.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"TASMOFLEET_DATA_DIR=" + t.TempDir(), "TASMOFLEET_CONFIG_FILE=/dev/null"}
+	found := false
+	for _, e := range c.Configs {
+		v := strings.TrimSpace(e.Value)
+		if e.Target == "TASMOFLEET_PUBLIC_URL" {
+			found = true
+			if v != "" {
+				t.Errorf("Public URL is prefilled with %q: a local install would log its setup link on that host", v)
+			}
+			if e.Required == "true" {
+				t.Errorf("Public URL is marked required; only AUTH_MODE=oidc needs it")
+			}
+		}
+		if e.Type == "Variable" && v != "" {
+			env = append(env, e.Target+"="+v)
+		}
+	}
+	if !found {
+		t.Fatal("the template has no TASMOFLEET_PUBLIC_URL field")
+	}
+	cfg, err := Load(env)
+	if err != nil {
+		t.Fatalf("template defaults do not load: %v", err)
+	}
+	scheme := "http"
+	if cfg.TLSCertFile != "" || cfg.TLSSelfSigned {
+		scheme = "https"
+	}
+	if want := scheme + "://[IP]:[PORT:8080]/"; strings.TrimSpace(c.WebUI) != want {
+		t.Errorf("WebUI = %q, want %q: the template defaults serve %s on 8080", c.WebUI, want, scheme)
+	}
+}
+
+// Why: Community Applications puts the template icon on its own rounded tile,
+// so the transparent corners of icon-512.png showed as grey corners. Both
+// Unraid templates use the full-bleed unraid-icon.png made for this, and the
+// file must exist, or the template shows a broken image.
+func TestUnraidTemplatesUseFullBleedIcon(t *testing.T) {
+	const want = "https://raw.githubusercontent.com/hellwand/tasmofleet/main/assets/branding/unraid-icon.png"
+	if _, err := os.Stat("../../assets/branding/unraid-icon.png"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tasmofleet.xml", "tasmofleet-builder.xml"} {
+		data, err := os.ReadFile("../../deploy/unraid/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c struct {
+			Icon string `xml:"Icon"`
+		}
+		if err := xml.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(c.Icon); got != want {
+			t.Errorf("%s: Icon = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // Why: an install from the repo template (instead of Community Apps) must not
 // inherit a proxy trust or container IP that belongs to somebody else's network.
 func TestUnraidTemplateHasNoPrefilledNetworkValues(t *testing.T) {
@@ -73,9 +156,10 @@ func TestUnraidTemplateHasNoPrefilledNetworkValues(t *testing.T) {
 
 // Why: whoever pastes a provider guide's variable block into the container
 // configuration must get single sign-on from it. Load reads only names that
-// start with TASMOFLEET_ from the environment and drops every other name
-// without a message (#706: the guide printed short names, the reporter's client
-// secret variable was ignored and he could still type the secret on the page).
+// start with TASMOFLEET_ from the environment and ignores every other name
+// (#706: the guide printed short names, the reporter's client secret variable
+// was ignored and he could still type the secret on the page). Since #721 a
+// sign-in name without the prefix gets a start warning; other names get none.
 // Every provider guide has the same block, so each is checked the same way (#722).
 func TestProviderGuideBlocksLoadAsContainerEnvironment(t *testing.T) {
 	for _, guide := range []string{"authentik", "keycloak"} {
@@ -129,8 +213,9 @@ func TestProviderGuideBlocksLoadAsContainerEnvironment(t *testing.T) {
 	}
 }
 
-// Why: Load drops an environment variable without the TASMOFLEET_ prefix
-// silently, so a guide that prints a bare key tells the reader to set something
+// Why: Load ignores an environment variable without the TASMOFLEET_ prefix
+// (a sign-in name gets a start warning, #721; other names are ignored
+// silently), so a guide that prints a bare key tells the reader to set something
 // that has no effect (#706). The prefix is optional only in the env file, which
 // the guides must say in words ("the same keys without the prefix"), not by
 // printing a bare key.

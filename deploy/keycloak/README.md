@@ -33,7 +33,7 @@ Open Clients, "Create client".
 | Authentication flow             | Standard flow on; Direct access grants off, everything else off                                                                |
 | Require PKCE, PKCE Method       | On, `S256` (tasmofleet always sends `S256`)                                                                                    |
 | Valid redirect URIs             | `https://tasmofleet.example.com/oidc/callback` (`TASMOFLEET_PUBLIC_URL`, the base path, `/oidc/callback`)                                     |
-| Valid post logout redirect URIs | `https://tasmofleet.example.com/` (the value of `TASMOFLEET_OIDC_POST_LOGOUT_URL`; by default `TASMOFLEET_PUBLIC_URL` plus the base path) |
+| Valid post logout redirect URIs | `https://tasmofleet.example.com/` (the value of `TASMOFLEET_OIDC_POST_LOGOUT_URL`; by default `TASMOFLEET_PUBLIC_URL` plus the base path and a trailing `/`) |
 
 The client secret is on the tab "Credentials". The realm's default signing key is RS256, which
 tasmofleet needs; leave it as it is.
@@ -118,7 +118,8 @@ test Keycloak on `127.0.0.1` shows that message on the page while sign-in itself
 network address passes.
 
 Every variable in the container environment needs the `TASMOFLEET_` prefix: a name without it
-is ignored, without any message. The same keys without the prefix are valid only as lines in
+is ignored. For the sign-in variables of this guide, the start log warns and names the variable
+that works; other names are ignored silently. The same keys without the prefix are valid only as lines in
 the env file `/data/tasmofleet.env`. See [configuration](../../docs/configuration.md).
 
 Each setting has one source, the page or the container configuration, never both. A value from

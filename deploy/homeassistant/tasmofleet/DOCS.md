@@ -5,7 +5,8 @@ a compliance view, safe firmware updates (single devices or in bulk) and fleet-w
 
 **Status: experimental.** TasmoFleet opens from the Home Assistant sidebar and signs in with your Home Assistant
 user. The MQTT broker, the firmware address and the device networks are not filled in for you, and the
-Supervisor integration (an app repository, update notices) is not there yet; those come later (#444, #209).
+Supervisor integration (an app repository, update notices) is not there yet; those come later
+([#444](https://github.com/hellwand/tasmofleet/issues/444), [#209](https://github.com/hellwand/tasmofleet/issues/209)).
 
 ## Open the web interface
 
@@ -39,9 +40,10 @@ The sidebar is the way in. If you also want to reach TasmoFleet without Home Ass
 network or from a script:
 
 1. On the app's **Network** tab enter a host port (for example `8080`) for `8080/tcp` and save, then restart the app.
-2. Open the app's **Log** and take the one-time setup link of the first local administrator `admin` (or sign in as
-   `admin` with the option `initial_admin_password` and change the password). Browse to
-   `https://<your Home Assistant host>:8080`; the certificate is self-signed, so the browser warns once.
+2. Open the app's **Log** and use the one-time setup link of the first local administrator `admin`; it is printed on
+   every start until a password is set. The log shows a path such as `/setup/account?token=...`. Open
+   `https://<your Home Assistant host>:<host port>` followed by that path. The certificate is self-signed, so the
+   browser warns once. The option `initial_admin_password` helps only if you set it before the app's first start.
 3. This way in has TasmoFleet's **own accounts**; Home Assistant users get no access through it.
 
 With the port off, the listener still runs inside the container: it is reachable on Home Assistant's internal
@@ -55,7 +57,7 @@ Settings live in TasmoFleet's own database (System settings page), not in this a
   you set them.
 - **Firmware base URL**: the address the devices use to reach the firmware server, for example
   `http://192.168.1.10:8081` (the Home Assistant host and the host port above, not `localhost`).
-  The firmware server starts once this is set; restart the app if it does not answer afterwards.
+  The firmware server starts after the next restart of the app. Restart it after you save the firmware base URL.
 - **MQTT** (optional): enter your broker (for example the Mosquitto app) by hand. It is not looked up
   automatically yet.
 
@@ -68,7 +70,7 @@ Settings live in TasmoFleet's own database (System settings page), not in this a
 
 ## What is still manual
 
-- The device networks, the firmware base URL and the MQTT broker (see below) are entered by hand.
+- The device networks, the firmware base URL and the MQTT broker (see First setup above) are entered by hand.
 - Backups of the app are cold (below); a database snapshot while the app runs follows with the Supervisor integration.
 - The app is not published: install it from a local folder (a copy of this folder next to your other local apps).
 

@@ -13,7 +13,7 @@ func dev(id model.DeviceID, name string, fam model.ChipFamily, tags ...string) m
 	return model.Device{ID: id, Name: name, Tags: tags, Identity: model.Identity{Family: fam}}
 }
 
-// flashWear mirrors deploy/unraid/policy.example.json: the flash-wear policy with
+// flashWear mirrors internal/app/testdata/policy-flash-wear.json: the flash-wear policy with
 // the ESP32 exception for SetOption0.
 var flashWear = []Rule{
 	{Command: "PowerOnState", Want: "0"},

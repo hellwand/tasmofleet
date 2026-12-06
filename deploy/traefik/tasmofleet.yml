@@ -1,8 +1,14 @@
 # Example Traefik v3 dynamic configuration (file provider) for tasmofleet.
 # example values: single entrypoint "websecure", container at 192.168.1.10.
-# OIDC mode (AUTH_MODE=oidc): tasmofleet does the login itself, so no
-# forward-auth middleware is attached. The firmware server (port 80) is
+# OIDC mode (TASMOFLEET_AUTH_MODE=oidc): tasmofleet does the login itself, so
+# no forward-auth middleware is attached. The firmware server (port 80) is
 # NOT proxied: devices talk to it directly on the container IP.
+# Set TASMOFLEET_TRUSTED_PROXIES to the Traefik host in every mode: tasmofleet
+# then serves plain HTTP on 8080 and trusts the forwarded headers. Without
+# TASMOFLEET_TRUSTED_PROXIES, a certificate or TASMOFLEET_ALLOW_INSECURE_HTTP,
+# the UI on 8080 serves HTTPS with a self-signed certificate, and the http://
+# backend below fails. The names need the TASMOFLEET_ prefix: a name without it
+# is ignored.
 http:
   routers:
     tasmofleet:
@@ -11,8 +17,8 @@ http:
         - websecure
       service: tasmofleet
       tls: {}
-      # Header mode (AUTH_MODE=header): add the Authentik outpost middleware
-      # below and set TRUSTED_PROXIES to the Traefik host.
+      # Header mode (TASMOFLEET_AUTH_MODE=header): add the Authentik outpost
+      # middleware below.
       # middlewares:
       #   - authentik
 

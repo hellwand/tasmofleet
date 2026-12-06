@@ -27,7 +27,7 @@ A user in none of the groups gets a 403 page and no session.
 
 tasmofleet also requests `offline_access` to get a refresh token. If the provider does not
 issue one, sessions are capped to the re-check interval (`TASMOFLEET_OIDC_RECHECK`, 15 minutes) and the
-start log says so; select the `offline_access` scope mapping on the provider.
+log says so once, at the first sign-in without a refresh token; select the `offline_access` scope mapping on the provider.
 
 Providers created through the API need `grant_types` set explicitly to
 `authorization_code` and `refresh_token`; the UI does this for you.
@@ -56,7 +56,8 @@ TASMOFLEET_OPERATOR_GROUPS=Tasmofleet Users
 ```
 
 Every variable in the container environment needs the `TASMOFLEET_` prefix: a name without it
-is ignored, without any message. The same keys without the prefix are valid only as lines in
+is ignored. For the sign-in variables of this guide, the start log warns and names the variable
+that works; other names are ignored silently. The same keys without the prefix are valid only as lines in
 the env file `/data/tasmofleet.env`. See [configuration](../../docs/configuration.md).
 
 Each setting has one source, the page or the container configuration, never both. A value from
