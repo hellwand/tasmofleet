@@ -16,10 +16,13 @@ Third-party components:
   BSD-3-Clause) and their dependencies.
 
 - decode-config (GNU LGPL-3.0, https://github.com/tasmota/decode-config).
-  The container image ships the unmodified upstream release binary
-  (/usr/local/bin/decode-config). tasmofleet runs it as a separate program
-  and does not link against it. Its source code and license are available
-  at the URL above. Build the image with --build-arg WITH_DECODER=false to
+  The amd64 container image ships the unmodified upstream release binary
+  (/usr/local/bin/decode-config); the arm64 image ships an unofficial build
+  of upstream v16.0.0 plus the merged aarch64 change tasmota/decode-config#127.
+  tasmofleet runs it as a separate program and does not link against it. The
+  source code and license are available at the URL above; the source of the
+  arm64 build is at https://github.com/nofuturekid/tasmota-decode-config
+  (tag v16.0.0-arm64). Build the image with --build-arg WITH_DECODER=false to
   omit it.
 
 - Tasmota (GNU GPL-3.0, https://github.com/arendst/Tasmota) is not part of

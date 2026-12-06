@@ -57,8 +57,8 @@ Built on a home fleet of a few dozen devices, as an alternative to
   hardware, a chip-family mismatch, safeboot images and a variant change you did not choose.
 - **MQTT, optional**: live state and pages that update without reloading; without MQTT every
   feature works over HTTP polling.
-- **Notifications** by webhook (for example Home Assistant) or email when an update finishes or a
-  scheduled backup or snapshot fails.
+- **Notifications** by webhook (generic, Home Assistant, ntfy, Gotify), email or browser push when an
+  update finishes or did not start, or a scheduled backup or snapshot fails.
 - **Sign-in** with OIDC single sign-on, trusted forward-auth headers or local accounts; roles and an
   audit log of every change.
 - **Nothing changes on a device on its own**: background work only reads. See
@@ -82,16 +82,17 @@ docker run -d --name tasmofleet \
 docker logs tasmofleet 2>&1 | grep -o '/setup/account?token=[^"]*'
 ```
 
-1. Open the setup link: `https://<host>:8443` followed by the `/setup/account?token=...` path printed once
-   at start in the TasmoFleet log (`docker logs tasmofleet`; on Unraid, open the container's log). Accept
+1. Open the setup link: `https://<host>:8443` followed by the `/setup/account?token=...` path printed in the
+   TasmoFleet log (`docker logs tasmofleet`; on Unraid, open the container's log). Every start prints a new link until
+   the admin password is set; only the link from the latest start works. Accept
    the self-signed certificate and set the admin password.
 2. In the setup, enter your MQTT broker first (devices then report at once and changes go over MQTT
    first; HTTP is the fallback), then your device networks, and choose **Finish setup**.
 3. On the empty Devices page, open **Add devices** and add your devices.
 4. Under **Device backups**, choose **Back up all now** to take the first backup.
 
-TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, TasmoFleet backup, the Audit log
-and the Sign-in and Advanced settings, Full shows everything. An installation that runs the setup starts in Simple
+TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, GPIO templates, the firmware Builder, TasmoFleet
+backup, the Audit log and the Sign-in and Advanced settings tabs, Full shows everything. An installation that runs the setup starts in Simple
 (an upgrade stays in Full), and one button under Settings, General switches between them; nothing is lost, and every
 page still opens by its address.
 
@@ -124,8 +125,9 @@ The setup link is then in `docker compose logs tasmofleet`. Images are on Docker
 **Unraid**: install **TasmoFleet** from Community Applications (search for it in the Apps tab).
 A manual template is in [deploy/unraid/tasmofleet.xml](deploy/unraid/tasmofleet.xml).
 
-**Home Assistant app**: experimental and not published yet (no sidebar entry, no Home Assistant
-sign-in). The app and its documentation are in
+**Home Assistant app**: experimental and not published yet. It opens from the Home Assistant sidebar and
+signs in Home Assistant administrators; the direct port is off by default. It needs Supervisor 2026.10.4 or
+later. The app and its documentation are in
 [deploy/homeassistant/tasmofleet](deploy/homeassistant/tasmofleet/DOCS.md).
 
 ## MQTT and the broker ACL
@@ -141,8 +143,8 @@ sign-in). The app and its documentation are in
 ## Backing up TasmoFleet
 
 Back up the whole data directory (the `/data` volume): it holds the database and the device
-backups. System, Snapshots downloads a consistent database snapshot, and scheduled snapshots are
-possible. How to take, schedule and restore them:
+backups. System, TasmoFleet backup downloads a consistent database snapshot (shown in Full mode; Simple
+hides the menu entry, the page still opens by its address), and scheduled snapshots are possible. How to take, schedule and restore them:
 [docs/backing-up.md](docs/backing-up.md).
 
 ## Documentation

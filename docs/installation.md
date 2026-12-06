@@ -6,7 +6,7 @@ The short version is in the [README](../README.md#quick-start-docker); this page
 
 The image is published to two registries under the same tags (`latest`, `X.Y.Z` and `edge`, the
 current `main`): `nofuturekid/tasmofleet` on Docker Hub and `ghcr.io/hellwand/tasmofleet`. Use
-either name; to pull from ghcr.io instead, put `ghcr.io/` in front of the image name.
+either name. For ghcr.io write `ghcr.io/hellwand/tasmofleet` in place of `nofuturekid/tasmofleet`.
 
 Every tag is a multi-arch image: `linux/amd64` and `linux/arm64` (Raspberry Pi 4/5 and other 64-bit
 ARM boards). Docker picks the right one. Both include the backup decoder
@@ -23,8 +23,8 @@ Open `https://<host>:8443` followed by the printed `/setup/account?token=...` pa
 self-signed certificate, set the admin password and follow the setup. The link is valid until
 the admin has a password; each start prints a fresh one until then.
 
-TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, TasmoFleet backup, the Audit log
-and the Sign-in and Advanced settings, Full shows everything. An installation that runs the setup starts in Simple
+TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, GPIO templates, the firmware Builder, TasmoFleet
+backup, the Audit log and the Sign-in and Advanced settings tabs, Full shows everything. An installation that runs the setup starts in Simple
 (an upgrade stays in Full), and one button under Settings, General switches between them; nothing is lost, and every
 page still opens by its address. `TASMOFLEET_UI_MODE` (`simple` or `full`) fixes the mode instead
 ([configuration](configuration.md)).
@@ -67,8 +67,9 @@ directory. Set `TZ` (e.g. `Europe/Berlin`) to get local time instead of UTC
 With Compose, the setup link is in `docker compose logs tasmofleet`.
 
 **Unraid**: a template is in [deploy/unraid/tasmofleet.xml](../deploy/unraid/tasmofleet.xml) (copy
-it to `/boot/config/plugins/dockerMan/templates-user/`); it runs plain HTTP behind a reverse
-proxy with its own IP on `br0` (UI on port 8080, firmware on port 80 of that IP). The Community
+it to `/boot/config/plugins/dockerMan/templates-user/`); it is meant to run behind a reverse
+proxy with its own IP on `br0` (UI on port 8080, firmware on port 80 of that IP). Fill in Trusted proxies with
+the proxy address to get plain HTTP; left empty, the UI serves a self-signed certificate. The Community
 Applications template uses the `bridge` network instead, with the port mappings as the only
 place for ports. Upgrading an existing install: [docs/upgrading.md](upgrading.md).
 

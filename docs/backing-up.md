@@ -1,7 +1,7 @@
 # Backing up TasmoFleet
 
-Back up the whole data directory (the `/data` volume): it holds the database and the device
-configuration backups (`.dmp`). Before every database migration TasmoFleet writes a copy next
+Back up the whole data directory (`/data` in the container, `/var/lib/tasmofleet` for a native install): it holds
+the database and the device configuration backups (`.dmp` and `.files.tar`). Before every database migration TasmoFleet writes a copy next
 to the database, `<db>.pre-<N>` (the newest three are kept), so an upgrade can be undone.
 
 **System, TasmoFleet backup** (admins only, after a password confirmation, or a sign-in at your identity provider; a proxy-header sign-in ticks a checkbox instead) downloads
@@ -23,11 +23,13 @@ not against a dead disk: keep a copy elsewhere.
 
 To restore (there is no restore button on purpose):
 
-1. Stop the container.
-2. Replace `/data/tasmofleet.db` with the snapshot (or a `tasmofleet.db.pre-<N>` copy) and delete
+1. Stop TasmoFleet (the container, or `sudo systemctl stop tasmofleet`). Below, `<data dir>` is the data directory.
+2. Replace `<data dir>/tasmofleet.db` with the snapshot (or a `tasmofleet.db.pre-<N>` copy) and delete
    `tasmofleet.db-wal` and `tasmofleet.db-shm` next to it. From a `.tar`, unpack `tasmofleet.db`
-   and `secret.key` into `/data`.
-3. Make sure `/data/secret.key` is the one from the same time, then start the container. A
+   and `secret.key` into `<data dir>`. On a native install, give the files back to the service user
+   (`sudo chown tasmofleet:tasmofleet <data dir>/tasmofleet.db <data dir>/secret.key`), or copy them with
+   `sudo -u tasmofleet`; otherwise the service cannot write its database.
+3. Make sure `<data dir>/secret.key` is the one from the same time, then start TasmoFleet. A
    snapshot from an older version is migrated at start; one from a newer version is refused.
 
 The Web Push key (the key TasmoFleet signs browser notifications with) is in the database, sealed with

@@ -1,4 +1,10 @@
-# Upgrading to 0.17
+# Upgrading
+
+Every release lists what to do in the Upgrade notes and Breaking sections of
+[CHANGELOG.md](../CHANGELOG.md) (and on its GitHub release). Read them for every version you skip.
+Below are the two upgrades that needed a longer guide.
+
+## Upgrading to 0.17
 
 **Action may be required.** From 0.17 the UI listens on **container port 8080 in every mode** (it
 was 8443 in the zero-configuration TLS mode), and `TASMOFLEET_TLS_SELF_SIGNED` is gone (TLS
@@ -8,7 +14,7 @@ unchanged; installs that relied on the old automatic `:8443` do not. Find yours 
 Background: [#152](https://github.com/hellwand/tasmofleet/issues/152). The full variable
 reference is [configuration.md](configuration.md).
 
-## What happens if you do nothing
+### What happens if you do nothing
 
 | Your install                                                                                                                                                                                                                                                                              | After pulling 0.17                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -21,7 +27,7 @@ reference is [configuration.md](configuration.md).
 
 Everything else (data, users, settings, the firmware port 80) is untouched.
 
-## Steps
+### Steps
 
 **Unraid (Community Applications).** An existing container keeps the values you saved; the changed
 template does not rewrite them, so nothing has to be edited. To adopt the new layout (optional):
@@ -46,13 +52,13 @@ and `TASMOFLEET_TLS_SELF_SIGNED` from `environment:`.
 **Reverse proxy.** Upstream stays `http://<container>:8080`. Nothing changes if you already
 run with `TASMOFLEET_TRUSTED_PROXIES`.
 
-## How the scheme is chosen now
+### How the scheme is chosen now
 
 See [How TLS is chosen](configuration.md#how-tls-is-chosen): trusted proxies mean plain HTTP,
 a certificate means TLS with it, `ALLOW_INSECURE_HTTP=true` means plain HTTP, and with none of
 them a self-signed certificate. The port never changes with the mode.
 
-# Upgrading to 0.18: backup file layout
+## Upgrading to 0.18: backup file layout
 
 Backups were stored as `backups/<device-id>/<stamp>-<kind>.<ext>`. From 0.18 they are named after the
 device (hostname, else inventory name): `backups/<hostname>/<stamp>_<hostname>.dmp`, `.snapshot.json`

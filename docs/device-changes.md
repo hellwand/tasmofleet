@@ -15,6 +15,7 @@ the relay state), `PowerOnState 3` (keep the last state) and `SaveData 1` on the
 rule can do that for the fleet (the "Restore power after an outage" template covers `PowerOnState 3`).
 
 There is no read-only mode or view-only role yet: both roles can change devices. Admins can do
-everything; operators can run updates, backups, power toggles, restarts and the allowlisted
-commands, but cannot edit the inventory, restore backups, manage firmware, edit or fix policy,
+everything; operators can run updates, back up one device, switch power and send the allowlisted console
+commands (`Restart 1` among them). The Restart button, bulk restart, bulk backup and bulk commands are admin
+only, and operators cannot edit the inventory, restore backups, manage firmware, edit or fix policy,
 edit settings or manage users.

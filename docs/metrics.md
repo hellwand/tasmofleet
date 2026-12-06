@@ -1,14 +1,17 @@
 # Metrics
 
 `/metrics` serves the Prometheus text format. It is protected by a bearer token when one
-is set (`Authorization: Bearer <token>`). Set it on the settings page (Settings, System,
-Prometheus metrics, "Prometheus access token"; write-only, applies at once), or fix it with
+is set (`Authorization: Bearer <token>`). Set it on the settings page (System, Settings,
+General, Prometheus metrics, "Prometheus access token"; write-only, applies at once), or fix it with
 `TASMOFLEET_METRICS_TOKEN` / `TASMOFLEET_METRICS_TOKEN_FILE`: the variable then wins and the
 field is read-only. Without a token only a scraper on this host that did not come through a
 proxy is served; the per-device gauges do not change this. The metric contract lives in `internal/metrics/metrics.go`
 (`ContractMetrics`); `deploy/grafana/tasmofleet.json` may reference only those names.
 
-## Fleet aggregates (always on)
+The switch **Metrics for Prometheus** in the same card turns `/metrics` off (it then answers 404). A scrape example is in
+[deploy/prometheus](../deploy/prometheus/README.md); `deploy/grafana/tasmofleet.json` is an example dashboard.
+
+## Fleet aggregates (with or without device names)
 
 See the package documentation of `internal/metrics` for the list (`tasmofleet_devices{health}`,
 OTA, firmware, MQTT, HTTP, audit, build info).

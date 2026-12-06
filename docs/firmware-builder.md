@@ -22,7 +22,7 @@ do not. Nothing in the main image changes if you leave it out.
 
 `ghcr.io/hellwand/tasmofleet-builder` and `nofuturekid/tasmofleet-builder`, under the tags `latest`, `X.Y.Z` (the
 release of TasmoFleet it was built with) and `edge` (the current `main`). **linux/amd64 only**: there is no arm64
-image. Home Assistant: there is no builder app (stage 1); run the builder on another amd64 host and give TasmoFleet
+image. Home Assistant: there is no builder app; run the builder on another amd64 host and give TasmoFleet
 its address by IP (`http://<IP of that host>:8095`) or through a TLS reverse proxy (`https://`), see
 [TasmoFleet's side](#tasmofleets-side). Over `http://` the token and the Wi-Fi and MQTT passwords cross your LAN
 unencrypted; use `https://` if the path to that host is not trusted, see [a builder on another host](#a-builder-on-another-host). It is Python 3.13 (Debian slim, pinned by digest), git, PlatformIO Core 6.2.0
@@ -140,10 +140,10 @@ no request is long). Restrict the proxy to the addresses of TasmoFleet as well.
 
 ## Internet
 
-The first build for each chip family downloads the Tasmota sources (a shallow clone of the release tag) and PlatformIO's
-platform and toolchain for that family, from GitHub and the PlatformIO registry. The builder needs outbound HTTPS for
-that, and a build that cannot reach them fails. After that the `/cache` volume holds them; a Tasmota tag the cache has
-not cloned yet is cloned again. Whether a build with a filled cache and no internet works was not tested.
+A build downloads the Tasmota sources (a shallow clone of the release tag) and, once per chip family, PlatformIO's
+platform and toolchain, from GitHub and the PlatformIO registry. The builder needs outbound HTTPS for
+that, and a build that cannot reach them fails. After that the `/cache` volume holds them. The Tasmota sources are
+kept per tag (the two most recently used tags); a new tag, or one that was pruned, is cloned again. Whether a build with a filled cache and no internet works was not tested.
 
 ## CPU, RAM and disk
 
