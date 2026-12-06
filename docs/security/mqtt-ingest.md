@@ -15,16 +15,18 @@ claim below or shows a residual risk worse than stated.
   (`tele/<topic>/LWT`, `stat/<topic>/STATUS*`, `tasmota/discovery/<MAC>/config`).
 - MQTT carries no authenticity. tasmofleet never treats an MQTT message as proof of
   identity or as permission: discovery only creates proposals, and address moves of
-  credentialed devices need an admin (`docs/security/` inventory notes).
+  credentialed devices need an admin ([discovery D8](discovery.md), [system-settings S12](system-settings.md)).
 
 ## Mechanism
 
 1. **Payload cap**: messages over 256 KiB are dropped before any parser
    (`payload_too_large`).
 2. **Bounded topic grammar**: only the suffixes tasmofleet uses are decoded (LWT, STATE,
-   SENSOR, INFO1-3, RESULT, UPGRADE, STATUS + 0-2 digits, POWER + 0-2 digits, discovery
-   config). Everything else is ignored, so one prefix cannot mint unlimited distinct
-   decodable topics.
+   SENSOR, INFO1-3, RESULT, UPGRADE, STATUS + 0-2 digits, POWER + 0-2 digits, FILEDOWNLOAD,
+   FILEUPLOAD, command replies (one upper-case name up to 32 characters that does not end
+   in a digit, #632), discovery config). Everything else is ignored. The number of
+   decodable suffixes is bounded by the name pattern and by the per-key and unknown-pool
+   caps, not by a short list.
 3. **Retained replay cache** (the cache only serves consumers that subscribe after the
    retained burst; live dispatch to handlers never depends on it). Tasmota publishes its
    LWT retained, but the broker clears the flag when it delivers the message live to a

@@ -1,8 +1,11 @@
-# Break-glass login rate limiting
+# Local login rate limiting
 
-Scope: `POST /login/local` (local break-glass admin, spec §15.1). OIDC and
+Scope: `POST /login/local` for every local account (`AUTH_MODE=local`, the default,
+or `LOCAL_LOGIN=true` next to OIDC or header mode, spec §15.1). OIDC and
 trusted-header logins are rate limited by the identity provider or proxy,
 not here. Code: `internal/auth/ratelimit.go`, `internal/auth/local.go`.
+
+Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
 
 Account lifecycle, sessions and revocation are specified in
 `account-lifecycle.md`.
@@ -90,7 +93,8 @@ tiers. Instead they get:
   all of the user's rows and sessions, and rotating the key file revokes all
   cookies.
 - Cookie flags: HttpOnly, SameSite=Strict, and Secure plus the `__Host-`
-  prefix when `PUBLIC_URL` is https.
+  prefix when the request arrived over HTTPS (TasmoFleet's own TLS listener, or
+  `X-Forwarded-Proto` https from a trusted proxy); `PUBLIC_URL` does not decide it.
 
 **Memory and CPU bounds** (A5):
 
@@ -113,7 +117,7 @@ with the same cost, so response time does not reveal which accounts exist
 
 | ID  | Risk                                                                                                                                                              | Why accepted / mitigation                                                                                                                                                                                                                                                |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R1  | A botnet (A3/A4) can keep the username tier saturated. The admin logging in from a **new device** then competes for one attempt per 10 s. | Bounding A3 needs a shared budget, and any shared budget can be spent by an attacker. Mitigations: the device cookie from any earlier login, and the CLI on the host (`user passwd --create --role admin`, local access). OIDC remains the primary login. |
+| R1  | A botnet (A3/A4) can keep the username tier saturated. The admin logging in from a **new device** then competes for one attempt per 10 s. | Bounding A3 needs a shared budget, and any shared budget can be spent by an attacker. Mitigations: the device cookie from any earlier login, and the CLI on the host (`user passwd --create --role admin`, local access). Where OIDC is configured it is unaffected. |
 | R2  | A flood that fills a table (A5) puts new unrecognised clients into the shared overflow bucket, which an attacker can keep throttled.                              | Memory stays bounded. Recognised clients have separate tables. Tables recover once entries expire (at most 1 h). Mitigations as in R1.                                                                                                                                   |
 | R3  | A stolen device cookie skips the global tiers. It is still limited per pair and by the recognised per-user tier (25 per 15 min).                                  | Stealing an HttpOnly cookie needs a compromised browser or host. Revoke with `user passwd` or by rotating `SecretKey`. With a password of at least 12 characters and PBKDF2 at 600 000 iterations, 100 guesses per hour are useless.                              |
 | R4  | A thief of the device cookie can throttle the real admin's recognised tier.                                                                                       | The same compromise as R3. Revocation (password change) restores access.                                                                                                                                                                                                 |

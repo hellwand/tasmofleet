@@ -5,6 +5,8 @@ group, source cache), `internal/builderapi` (wire types, the request validation)
 the client, the profiles it stores, the builds) is in [TasmoFleet side](#tasmofleet-side-895-896) below. How to run the
 image (compose, token, network): [firmware builder](../firmware-builder.md).
 
+Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
+
 The builder is an optional container that runs PlatformIO for a Tasmota tag and a profile (the files
 `user_config_override.h`, `platformio_tasmota_cenv.ini`, `local_ca_descriptor.h`, `local_ca_data.h`). Only
 TasmoFleet calls it, over HTTP with a bearer token. It talks to no device, no MQTT broker and not to TasmoFleet, and
@@ -33,7 +35,7 @@ inside the profile files of the build that is running.
 Code: `internal/builder` (client, service, log redaction, the rebuild for new releases in `releases.go`; a SAFETY
 package), `internal/store/builds.go` (migrations 0055 and 0056), the settings `BUILDER_URL` and `BUILDER_TOKEN` (`internal/config`, `internal/sysconfig`), the wiring in
 `internal/app/builder.go`, the pages `internal/web/builder.go` and `builder.templ` (admin only). TasmoFleet talks to the builder only; no device, no broker. A built image enters the custom
-firmware path, so [custom-firmware.md](custom-firmware.md) (C1 to C11) and the Guard apply to it unchanged.
+firmware path, so [custom-firmware.md](custom-firmware.md) (C1 to C12) and the Guard apply to it unchanged.
 
 | ID  | Threat | Rule | Test |
 | --- | ------ | ---- | ---- |

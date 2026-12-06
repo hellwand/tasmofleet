@@ -5,6 +5,8 @@ firmware update to a device over its MQTT broker instead of its HTTP API (`inter
 `internal/backup`, `internal/restore`, `internal/ota`, spec 5.x, 6.5, 6.6 and 12.4). Findings are judged
 against it: valid if they break a claim below or show a residual risk worse than stated.
 
+Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
+
 > [!CAUTION]
 > **Without an ACL on the broker, every MQTT client can read what TasmoFleet sends through it.** Commands, passwords
 > typed into the console or a setting, and the whole configuration dump of every backed-up or restored device are
@@ -401,10 +403,9 @@ the firmware can send them (T15). `FileDownload`, `FileUpload` and
   Being wrong in any of these needs the device on our broker, HTTP not reaching it (else the GroupTopic reader reads
   it over HTTP) and its GroupTopic equal to the written device's topic.
 - **Low.** The reply scrub masks values by their JSON key name (password, token, SSId, ...) and, since #605, the
-  exact keys `KeyL`, `KeyH` (`ZbConfig`) and `MIKeys` (`MI32Key`/`MI32Keys`); a key under any other name a device
-  answers with reaches the admin who sent the command, over HTTP as over MQTT, as before #605. cmdpolicy, its
-  policy rules, the reply scrub and the backup diff each decide by their own rule what is secret; #809 makes it
-  one rule.
+  exact keys `KeyL`, `KeyH` (`ZbConfig`) and `MIKeys` (`MI32Key`/`MI32Keys`). Since #809 the console, the
+  policy rules, the reply scrub and the backup diff share one secret rule (`cmdpolicy.SecretName`, command-policy P4);
+  a key outside it reaches the admin who sent the command, over HTTP as over MQTT.
 - **Medium, by design.** A write over MQTT is delivered by the broker to every client subscribed to the device's
   topics, and on a usual Tasmota it is plain text on the device's leg (see "What changes compared with HTTP"):
   a password, a key or a login set over MQTT can be read there. Over HTTP the same command crosses the network in

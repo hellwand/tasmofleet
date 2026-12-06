@@ -6,6 +6,8 @@ CLI. Code: `internal/auth/{accounts,accountweb,local,session,service,stepup,boot
 `internal/store/auth.go`, `cmd/tasmofleet/users.go`. Login rate limiting is
 specified separately in `login-rate-limiting.md`.
 
+Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
+
 Review findings are judged against this document. Every claim (L1 to L16) has
 a test.
 
@@ -113,6 +115,6 @@ the upgrade end at the upgrade.
 | A1  | Step-up state is in memory: a restart makes admins re-enter the password.                                                                        | Fails closed; one prompt.                                                                                                          |
 | A2  | A request that was already past `revalidate` when a password changed can still **read** a page; it cannot mutate accounts (L6) or start a new session (L2). | Reads are bounded by the request duration; no state change.                                                                        |
 | A3  | The host CLI acts without an actor. Anyone with shell access to the data directory can also read the database.                                   | Host access is the trust boundary; the CLI is the break-glass path (`user passwd --create --role admin`).                                          |
-| A4  | A session created by a login that verified generation N is valid until generation N+1 appears; there is no per-session "log out everywhere" besides the generation. | `tasmofleet sessions revoke --user` deletes the rows; password change or disable bumps the generation.                              |
+| A4  | A session created by a login that verified generation N is valid until generation N+1 appears; besides the generation, sessions end when their rows are deleted (web, L16; CLI `tasmofleet sessions revoke --user`); that does not revoke device cookies or the password, which only a password change or disable does (L10). | `tasmofleet sessions revoke --user` deletes the rows; password change or disable bumps the generation.                              |
 | A5  | Disabling an account then enabling it does not restore old sessions (generation was bumped).                                                      | Intended.                                                                                                                          |
 | A6  | One process-wide mutex serialises OIDC re-checks.                                                                                                 | Availability only, with a 10 s timeout.                                                                                            |

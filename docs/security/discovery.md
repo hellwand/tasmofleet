@@ -3,6 +3,8 @@
 Scope: `internal/discovery`, `internal/store/discovery.go`, `internal/web/discovery.go`.
 Review findings are judged against this document. Every claim has a test.
 
+Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
+
 ## Model
 
 A **candidate** is a claim from the network: an MQTT message on
@@ -54,7 +56,7 @@ A **version** is a SHA-256 digest (full length) over everything an admin sees an
   password before its MAC is known (as with the health poller, which also sends it to the
   stored address). A device stored without a MAC (import) has nothing to compare and is probed at the
   address the admin set; a person's refresh then binds the reported MAC, an automatic one
-  (reprobe) does not (D8). Minimal firmware answers no Status 5: a refresh of a device with a
+  (reprobe) does not (D15). Minimal firmware answers no Status 5: a refresh of a device with a
   stored MAC that runs it is refused and keeps the stored identity, right after its `Status 2` (which goes
   out with the password if the device asked for one). Low.
 - **Topic table eviction (L2, review of #66).** Past 1024 tracked topics the oldest is

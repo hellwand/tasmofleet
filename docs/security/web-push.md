@@ -5,6 +5,8 @@ key loading, the test push), `internal/store/webpush.go` (migrations 0049 and 00
 routes), `internal/web/syspush.go` (the Settings list, test and remove), `internal/web/static/sw.js` and `push.js` (the
 browser side, #611), `internal/app/notify.go` and `internal/app/cmdbatch.go` (wiring, the owner check). Design: spec 14.5.
 
+Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
+
 Web Push is the first outbound connection that goes to the browser vendors and not to something the admin
 configured: TasmoFleet POSTs each event over HTTPS to the push service of every subscribed browser (Google FCM for
 Chrome and Edge on Android, Mozilla autopush, Apple, Microsoft). The push service sees the TasmoFleet server's

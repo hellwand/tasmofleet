@@ -1,8 +1,9 @@
 # Per-user interface preferences
 
-Scope: `POST /prefs/{key}` and the `user_prefs` table (table column widths and
-hidden columns, page size). Code: `internal/web/tableprefs.go`,
-`internal/store/prefs.go`. A preference is keyed by the principal's subject, so
+Scope: `POST /prefs/{key}` and the `user_prefs` table (the keys `theme`, `news.seen`
+(what is new), `pager` (page size) and `sort.<table>`, plus table column widths and
+hidden columns). Code: `internal/web/tableprefs.go`, `internal/web/shell.go` (theme),
+`internal/web/whatsnew.go` (news.seen), `internal/store/prefs.go`. A preference is keyed by the principal's subject, so
 one user's layout never reaches another. Keys and values are validated by
 package web; nothing in them is secret or acted on by the server beyond
 rendering.
