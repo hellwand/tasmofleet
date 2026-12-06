@@ -180,3 +180,46 @@ func TestSortDevicesByOtaURLAndGroupTopic(t *testing.T) {
 		}
 	}
 }
+
+// Why (#1601): the restart instant used to be worked out on every read as LastSeen minus the uptime. LastSeen moves
+// with every message of the device (a sensor, a power change), the uptime only with a STATE, so two devices that
+// restarted in the same order swapped places and the "Last restart" text jumped while nothing restarted. The column
+// reads the instant the health tracker keeps, so order and text depend on it alone.
+func TestRestartOrderAndTextHoldWhenOnlyLastSeenMoves(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	mk := func(name string, boot, seen time.Time) deviceRow {
+		return deviceRow{
+			Device: model.Device{Name: name},
+			Health: model.Health{State: model.HealthOnline, UptimeSec: 3600, BootAt: boot, LastSeen: seen},
+		}
+	}
+	earlier, later := now.Add(-time.Hour), now.Add(-time.Hour+40*time.Second)
+	for _, step := range []struct {
+		name         string
+		seenZ, seenA time.Time
+	}{
+		{"both heard now", now, now},
+		{"the earlier boot's device is heard 60 s later", now.Add(60 * time.Second), now},
+		{"the later boot's device is heard 60 s later", now, now.Add(60 * time.Second)},
+	} {
+		rows := []deviceRow{mk("a", later, step.seenA), mk("z", earlier, step.seenZ)}
+		sortDevices(rows, tableSort{"restart", "asc"})
+		if got := names(rows); got != "z a " {
+			t.Errorf("%s: restart asc = %q, want the earlier boot first (\"z a \")", step.name, got)
+		}
+		tile := uptimeTile(rows[0].Health, now.Add(5*time.Minute))
+		if !tile.At.Equal(earlier) {
+			t.Errorf("%s: Last restart %v, want %v", step.name, tile.At, earlier)
+		}
+	}
+	// no restart instant yet: the column stays empty and sorts last, even though an uptime is known
+	unknown := deviceRow{Device: model.Device{Name: "0"}, Health: model.Health{State: model.HealthOnline, UptimeSec: 3600, LastSeen: now}}
+	rows := []deviceRow{unknown, mk("a", later, now)}
+	sortDevices(rows, tableSort{"restart", "asc"})
+	if got := names(rows); got != "a 0 " {
+		t.Errorf("restart asc with an unknown instant = %q, want it last", got)
+	}
+	if !uptimeTile(unknown.Health, now).At.IsZero() {
+		t.Error("an unknown restart instant must show no Last restart")
+	}
+}

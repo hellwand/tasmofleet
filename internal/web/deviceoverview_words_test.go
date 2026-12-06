@@ -39,7 +39,7 @@ func healthyWifiDevice(t *testing.T) *env {
 	d.Identity.FWR = model.FWRFacts{Version: "16.0.0(tasmota)", BuildDateTime: "2026-10-16T18:34:59", Core: "2_7_8", SDK: "2.2.2-dev", CPUFrequency: 160, CR: "445/699"}
 	d.Identity.Hardware, d.Identity.FlashSizeKB = "ESP8266EX", 4096
 	e.inv.devs[1] = d
-	e.health[1] = model.Health{DeviceID: 1, State: model.HealthOnline, LastSeen: now, SignalDBm: -56, RSSI: 88, LinkCount: 1, UptimeSec: 3700}
+	e.health[1] = model.Health{DeviceID: 1, State: model.HealthOnline, LastSeen: now, SignalDBm: -56, RSSI: 88, LinkCount: 1, UptimeSec: 3700, BootAt: now.Add(-3700 * time.Second)}
 	return e
 }
 
