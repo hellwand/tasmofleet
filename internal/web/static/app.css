@@ -4304,6 +4304,20 @@ summary.um-btn::-webkit-details-marker {
   color: var(--color-text-3);
   text-align: right;
 }
+/* Where Sign out was, for a person from the Home Assistant sidebar: how they signed in, as text with no action (#443). */
+.um-via {
+  margin: var(--sp-6) 0 0;
+  padding: var(--sp-10) var(--sp-10) var(--sp-6);
+  border-top: var(--hair-w) solid var(--color-border);
+  font-size: var(--fs-small);
+  color: var(--color-text-2);
+}
+.dr-via {
+  margin: 0;
+  padding: var(--sp-10);
+  font-size: var(--fs-small);
+  color: var(--color-text-2);
+}
 .um-menu form,
 .as-body form {
   margin: 0;
@@ -6736,6 +6750,16 @@ body.page-auth main {
   grid-template-columns: 110px minmax(0, 1fr);
   padding: 0;
   border-top: 0;
+}
+/* The line under the facts of a Home Assistant user on the account page (#443). */
+.acct-via {
+  margin: var(--sp-12) 0 0;
+  font-size: var(--fs-small);
+  color: var(--color-text-2);
+}
+/* The banner above the cards of the Sign-in tab (view only). */
+#sec-signin > .banner {
+  margin-bottom: var(--sp-16);
 }
 .acct-form {
   display: flex;

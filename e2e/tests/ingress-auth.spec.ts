@@ -38,14 +38,16 @@ test("a Home Assistant admin opens TasmoFleet from the sidebar", { tag: "@core" 
   await expect(page.getByText("Home Assistant", { exact: true }).first()).toBeVisible();
 });
 
+// Why: the form is the Mode card's switch on Settings: the one account form a Home Assistant user had (the display name)
+// is gone since the sidebar shows no form for a name that Home Assistant sets (#443).
 test("a form posts through the ingress proxy with the browser's own origin headers", { tag: "@core" }, async ({ page }) => {
   await page.setExtraHTTPHeaders(admin);
-  await page.goto(proxyURL + "/account");
-  await expect(page.getByText("Home Assistant", { exact: true })).toBeVisible(); // Sign-in: Home Assistant
-  await page.getByLabel("Display name").fill("Anna from HA");
-  await page.getByRole("button", { name: "Save display name" }).click();
-  await expect(page).toHaveURL(new RegExp(`${ingressPrefix}/account\\?profile=saved$`));
-  await expect(page.getByLabel("Display name")).toHaveValue("Anna from HA");
+  await page.goto(proxyURL + "/settings/system?tab=general");
+  const card = page.locator("#card-uimode");
+  await card.getByRole("button", { name: "Switch to Simple mode" }).click();
+  await expect(page).toHaveURL(new RegExp(`${ingressPrefix}/settings/system`));
+  await expect(page.getByText("Simple mode is on.")).toBeVisible();
+  await expect(page.locator("#card-uimode").getByRole("button", { name: "Switch to Full mode" })).toBeVisible();
 });
 
 test("a Home Assistant user who is not an admin is refused", { tag: "@core" }, async ({ page }) => {

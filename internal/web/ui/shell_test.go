@@ -541,6 +541,24 @@ func TestAccountMenuByMethod(t *testing.T) {
 	}
 }
 
+// Why (#443): Sign out ends a TasmoFleet session, and a person from the Home Assistant sidebar has none (Home Assistant
+// owns it). The shell flag swaps the three Sign out forms for the line that says how the person signed in, so no menu
+// offers a button that ends nothing.
+func TestIngressShellHasNoSignOutButTheLine(t *testing.T) {
+	d := admin()
+	d.UserMethod, d.Ingress = "ingress", true
+	got := render(t, d)
+	if strings.Contains(got, "/logout") || strings.Contains(got, ">Sign out<") {
+		t.Error("an ingress shell still offers Sign out")
+	}
+	if n := strings.Count(got, `>`+IngressSignInLine+`</p>`); n != 3 { // user menu, account sheet, drawer
+		t.Errorf("the sign-in line appears %d times, want 3", n)
+	}
+	if got := render(t, admin()); strings.Count(got, ">Sign out</button>") != 3 || strings.Contains(got, IngressSignInLine) {
+		t.Error("the shell of everybody else changed")
+	}
+}
+
 // Why: D11: the stored choice is rendered on <html> so the first paint has the right theme (no
 // flash); without a choice the page follows the system, and the control says which is active.
 func TestThemeChoiceRendered(t *testing.T) {

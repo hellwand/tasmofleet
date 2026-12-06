@@ -9,6 +9,8 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/hellwand/tasmofleet/internal/auth"
+	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
@@ -20,7 +22,7 @@ const prefTheme = "theme"
 func shellData(v view) ui.ShellData {
 	return ui.ShellData{
 		Title: v.Title, Nav: v.Nav, Path: v.Path, Base: v.Base, CSRF: v.CSRF,
-		UserName: v.User.Name, UserMethod: v.User.Method, RoleName: v.RoleName, IsAdmin: v.IsAdmin,
+		UserName: v.User.Name, UserMethod: v.User.Method, Ingress: viewerIsIngress(v.User), RoleName: v.RoleName, IsAdmin: v.IsAdmin,
 		Flash: v.Flash, Banner: v.Banner, Live: v.Live, EventSeq: v.EventSeq, Theme: v.Theme, News: v.News, Version: v.Version,
 		Transactions: v.Features.Transactions, Firmware: v.Features.Firmware, Builder: v.Features.Builder, Policy: v.Features.Policy, Templates: v.Features.Templates,
 		Discovery: v.Features.Discovery, SysConfig: v.Features.SysConfig, Snapshots: v.Features.Snapshots, Backups: v.Features.Backups,
@@ -28,6 +30,10 @@ func shellData(v view) ui.ShellData {
 		Asset: asset,
 	}
 }
+
+// viewerIsIngress is the one place that says the viewer came in through the Home Assistant sidebar (#443): the
+// shell, the Users pages, the account page and the Sign-in tab all ask it, so none of them compares the method itself.
+func viewerIsIngress(p model.Principal) bool { return p.Method == auth.ModeIngress }
 
 // simpleMode is the one place that says whether this request's views are in Simple mode (#1051). The mode only hides:
 // h.view copies the answer into view.Simple and shellData into ui.ShellData, and the view builders read it from there

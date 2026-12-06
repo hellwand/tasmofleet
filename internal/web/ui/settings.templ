@@ -65,6 +65,7 @@ type SettingFieldData struct {
 	Term              string // the technical name of the setting, drawn small and in mono after the label (the name a provider's own page uses)
 	Help, Info, Err   string
 	Restart, Locked   bool
+	LockBadge         string // the badge of a locked setting; "" is Environment (a setting the container fixes)
 	Pending           bool   // the stored value waits for a restart: the badge turns to the warning tone
 	Notice            string // a second message under the help: a stored value that is ignored, a secret to enter again
 	CanReset          bool
@@ -77,6 +78,14 @@ type SettingFieldData struct {
 	// as unsaved (#1358). A secret and a setting without a control carry none.
 	Stored    string
 	HasStored bool
+}
+
+// lockBadge is the badge a locked setting carries: Environment unless the setting says what fixes it.
+func (d SettingFieldData) lockBadge() string {
+	if d.LockBadge != "" {
+		return d.LockBadge
+	}
+	return "Environment"
 }
 
 // SettingControlID is the id of a setting's control, which its label points to.
@@ -112,7 +121,7 @@ templ SettingField(d SettingFieldData) {
 				}
 				<span class="meta">
 					if d.Locked {
-						@Badge(ToneNeutral, "Environment")
+						@Badge(ToneNeutral, d.lockBadge())
 					} else if d.Pending {
 						@Badge(ToneWarn, "Needs restart")
 					} else if d.Restart {

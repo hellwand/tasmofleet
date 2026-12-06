@@ -148,10 +148,11 @@ func TestIngressListenerNextToTheDirectOne(t *testing.T) {
 		}
 	}
 	// An unsafe request on ingress needs the token of the Home Assistant user; without it 403, not /login.
-	acct := call(t, supervisor, http.MethodGet, in+"/account", nil, haHeaders)
+	// (the token comes from a page with a form: the account page of a Home Assistant user has none since #443)
+	acct := call(t, supervisor, http.MethodGet, in+"/settings/system", nil, haHeaders)
 	m := csrfField.FindStringSubmatch(acct.body)
 	if acct.code != http.StatusOK || m == nil {
-		t.Fatalf("ingress /account: %d, no CSRF token in the page", acct.code)
+		t.Fatalf("ingress /settings/system: %d, no CSRF token in the page", acct.code)
 	}
 	if r := call(t, supervisor, http.MethodPost, in+"/account/name", url.Values{"display_name": {"Anna"}}, haHeaders); r.code != http.StatusForbidden || r.loc != "" {
 		t.Errorf("ingress POST without token: %d %q, want 403", r.code, r.loc)

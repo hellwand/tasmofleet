@@ -3,6 +3,10 @@
 // handlers or the domain; internal/web builds the data and renders the components.
 package ui
 
+// IngressSignInLine is what the account menu, the phone's account sheet and the drawer foot say instead of Sign out
+// for a person who came in through the Home Assistant sidebar (#443).
+const IngressSignInLine = "Signed in through Home Assistant"
+
 // ShellData is what the page shell needs from the request: who is looking, which page is
 // current, which features are on and the notices to show.
 type ShellData struct {
@@ -28,6 +32,9 @@ type ShellData struct {
 	UserMethod string // how the user signed in: "header", "local" or an identity provider
 	RoleName   string
 	IsAdmin    bool
+	// Ingress is set for a person who came in through the Home Assistant sidebar (#443). Home Assistant owns that
+	// session, so the menus draw the line "Signed in through Home Assistant" where Sign out would be.
+	Ingress bool
 
 	Flash    string // confirmation after a redirect ("Saved.")
 	Banner   string // standing notice for admins, e.g. no device networks yet

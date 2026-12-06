@@ -114,6 +114,7 @@ func accountViewOf(v view, d auth.PasswordPageData) accountView {
 		a.Name = v.User.Name
 	}
 	a.SignIn = signInMethod(v.User.Method, d.IdP)
+	a.HA = viewerIsIngress(v.User)
 	return a
 }
 
@@ -149,13 +150,14 @@ func (p *Pages) Users(w http.ResponseWriter, r *http.Request, status int, d auth
 	if d.New {
 		v := p.h.view(r, "Add local user", "users", nil)
 		v.Crumbs = []ui.Crumb{{Label: "Add local user"}}
-		a := userAddView{D: d, StepUp: addUserStepUp(d, p.h.d.Clock.Now())}
+		a := userAddView{D: d, HA: viewerIsIngress(v.User), StepUp: addUserStepUp(d, p.h.d.Clock.Now())}
 		p.h.show(w, r, status, "useradd", v, userAddPage(a))
 		return
 	}
 	v := p.h.view(r, "Users", "users", nil)
 	uv := usersViewOf(d, p.h.d.Clock.Now(), p.h.pr.Text)
 	uv.HideRoles = v.Simple // Simple mode (#1051) leaves out the Roles card
+	uv.HA = viewerIsIngress(v.User)
 	p.h.show(w, r, status, "users", v, usersPage(uv))
 }
 
@@ -209,11 +211,14 @@ func usersViewOf(d auth.UsersPageData, now time.Time, nameOf func(subject string
 				row.Source += " · " + d.IdP
 			}
 		}
-		if longToken.MatchString(username) && len(username) >= 32 {
+		switch {
+		case u.Method == auth.MethodIngress:
+			// no second line (#443): Home Assistant sends no address, and a 32-character id says nothing; the subject is on the Details page
+		case longToken.MatchString(username) && len(username) >= 32:
 			// a raw subject is no label: the address (or a dash) is the line, the subject the tooltip
 			row.SubTitle = username
 			row.Sub = orDash(u.Email)
-		} else {
+		default:
 			// what the name does not say already: the username, the address when there is one
 			var sub []string
 			for _, s := range []string{username, u.Email} {
@@ -360,7 +365,7 @@ func userMenu(d auth.UsersPageData, u auth.UserRow, i int) ([]ui.MenuItem, []ui.
 		it := ui.MenuItem{Label: label, Href: detail, Danger: danger && sep, Sep: sep}
 		switch {
 		case d.ViewOnly:
-			it.Disabled, it.Why = true, "View only behind the proxy"
+			it.Disabled, it.Why = true, viewOnlyWhy
 		case !guard.Allowed:
 			it.Disabled, it.Why = true, strings.TrimSuffix(guard.Reason, ".")
 		case d.NeedStepUp:
@@ -547,6 +552,9 @@ func (p *Pages) UserDetail(w http.ResponseWriter, r *http.Request, status int, d
 	nameOf := p.h.pr.Text
 	u := userDetailViewOf(d, p.h.d.Clock.Now(), nameOf)
 	v := p.h.view(r, u.Title, "users", nil)
+	if u.HAViewer = viewerIsIngress(v.User); u.HAViewer {
+		u.explainDisabled(d.User.Method)
+	}
 	v.Crumbs = []ui.Crumb{{Label: u.Title}}
 	u.HideAudit = v.Simple // Simple mode (#1051) leaves out the Audit log link
 	if u.StepUp != nil {
@@ -608,6 +616,7 @@ type userDetailView struct {
 	Reasons      []reasonGroup     // one line per reason of a disabled action button (reasonID names the line of a button)
 	ReasonIDs    map[string]string // button label -> id of the element that says why it is disabled (a line, or the info banner)
 	Info         string            // the banner of an SSO or proxy user
+	HAViewer     bool              // the viewer came in through the Home Assistant sidebar: no "sign in as a local admin" in the banner (#443)
 	Reactivate   *ui.MenuItem      // the deactivated banner's button
 	Facts        []ui.KVRow
 	Sessions     []sessionView
@@ -644,6 +653,13 @@ func (v userDetailView) banner() (title, text string) {
 	if !v.D.ViewOnly {
 		return "", v.Info
 	}
+	if v.HAViewer {
+		// inside the sidebar nobody signs in at TasmoFleet: the page says where people are managed, not how to sign in (#443)
+		if v.Info == "" { // a local user (the app's seeded admin): there is no sentence of its own, the page still says where people are managed
+			return "View only.", usersViewOnlyText(true)
+		}
+		return "View only.", v.Info
+	}
 	const how = "Sign in as a local or SSO admin to change users."
 	if v.Info == "" {
 		return "View only.", "Behind a header-authenticating proxy there is nothing to confirm a change with. " + how
@@ -656,6 +672,9 @@ func udReasonID(n int) string { return "ud-why-" + strconv.Itoa(n) }
 
 // udInfoID is the id of the info banner of an SSO or proxy user: it says why a button it already explains is off.
 const udInfoID = "ud-info"
+
+// viewOnlyWhy is why every action of a viewer who cannot change users is off.
+const viewOnlyWhy = "View only behind the proxy"
 
 // endHeaderWhy is why End all sessions is off for a proxy user (the info banner of that user says the same).
 const endHeaderWhy = "The proxy signs this user in on every request"
@@ -674,6 +693,34 @@ type sessionView struct {
 type activityView struct {
 	When, At, Action, Summary, Status string
 	Tone                              ui.Tone
+}
+
+// explainDisabled says why each disabled action button is off. A disabled button is explained by the info banner
+// when that says it already (managed elsewhere, signed in by the proxy), else by a line of its own reason, which
+// reads as a sentence. For a Home Assistant viewer the "View only." banner says it for every action: the line
+// "View only behind the proxy" would name a proxy that nobody sees inside the sidebar (#443).
+func (v *userDetailView) explainDisabled(method string) {
+	v.ReasonIDs = map[string]string{}
+	v.Reasons = nil
+	managed := strings.TrimSuffix(v.D.Guards.Role.Reason, ".")
+	var blocked []blockedAction
+	for _, a := range v.Actions {
+		switch {
+		case !a.Disabled || a.Why == "":
+		case v.HAViewer && a.Why == viewOnlyWhy:
+			v.ReasonIDs[a.Label] = udInfoID
+		case v.Info != "" && method != auth.MethodLocal && (a.Why == managed || a.Why == endHeaderWhy || a.Why == endIngressWhy):
+			v.ReasonIDs[a.Label] = udInfoID
+		default:
+			blocked = append(blocked, blockedAction{Label: a.Label, Why: strings.TrimSuffix(a.Why, ".") + "."})
+		}
+	}
+	v.Reasons = groupReasons(blocked)
+	for i, g := range v.Reasons {
+		for _, l := range g.Labels {
+			v.ReasonIDs[l] = udReasonID(i)
+		}
+	}
 }
 
 // userDetailViewOf builds the page. The actions are the list's row menu (userMenu) as buttons, each
@@ -696,7 +743,7 @@ func userDetailViewOf(d auth.UserDetailData, now time.Time, nameOf func(subject 
 	case auth.MethodIngress:
 		v.Method = "Home Assistant"
 		v.Title, v.Avatar = nameOf(u.Subject), nameOf(u.Subject)
-		v.Info = "Signed in by Home Assistant on every request. No password is stored for this user; only Home Assistant administrators can open TasmoFleet."
+		v.Info = "Signed in by Home Assistant on every request. No password is stored for this user; name and administrator status come from Home Assistant."
 	default:
 		v.Method = "SSO"
 		if d.IdP != "" {
@@ -732,26 +779,7 @@ func userDetailViewOf(d auth.UserDetailData, now time.Time, nameOf func(subject 
 	if u.Method == auth.MethodLocal {
 		v.Why = guardText(v.Self, d.Guards)
 	}
-	// A disabled button is explained by the info banner when that says it already (managed elsewhere, signed in by
-	// the proxy), else by a line of its own reason, which reads as a sentence.
-	v.ReasonIDs = map[string]string{}
-	managed := strings.TrimSuffix(d.Guards.Role.Reason, ".")
-	var blocked []blockedAction
-	for _, a := range v.Actions {
-		switch {
-		case !a.Disabled || a.Why == "":
-		case v.Info != "" && u.Method != auth.MethodLocal && (a.Why == managed || a.Why == endHeaderWhy || a.Why == endIngressWhy):
-			v.ReasonIDs[a.Label] = udInfoID
-		default:
-			blocked = append(blocked, blockedAction{Label: a.Label, Why: strings.TrimSuffix(a.Why, ".") + "."})
-		}
-	}
-	v.Reasons = groupReasons(blocked)
-	for i, g := range v.Reasons {
-		for _, l := range g.Labels {
-			v.ReasonIDs[l] = udReasonID(i)
-		}
-	}
+	v.explainDisabled(u.Method)
 	if s := stepUpOf(list, now, "change "+possessive(v.Title)+" account"); s != nil {
 		if s.IdP != "" {
 			s.Fields = []ui.KVRow{{Key: "next", Value: detailPath(u)}}

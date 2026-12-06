@@ -470,7 +470,9 @@ has nothing to close and could not act without JavaScript). The avatar, named Ac
 (`ui.AccountSheet`, `dialog.sheet` under the header): the content of the desktop user menu, one component
 (`accountMenu`) in both places, so they cannot say different things. The account entry has one name, Account, in the user
 menu, the sheet and the drawer; the page it opens says what it holds. The line under the name is the role (Admin,
-Operator) and nothing about how the person signed in. The first thing in the body is the skip link, "Skip to content"
+Operator) and nothing about how the person signed in. An ingress principal (Home Assistant) has no Sign out: its place, in the menu,
+the sheet and the drawer foot, holds the plain line "Signed in through Home Assistant" (`ShellData.Ingress`; `.um-via`, `.dr-via`:
+small text-2 text, no action), because Home Assistant owns the session and a button that ends nothing would only invite a click. The first thing in the body is the skip link, "Skip to content"
 (`.skip`): out of sight until it has focus, then fixed over the header; it leads to `<main id="main" tabindex="-1">`,
 which takes the focus without a ring and is no Tab stop of its own (WCAG 2.4.1).
 

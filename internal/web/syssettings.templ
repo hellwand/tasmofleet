@@ -82,6 +82,9 @@ templ sysSettingsPage(p sysPage) {
 						<p class="ufield-help sys-also">Also here: <a href={ templ.SafeURL(p.Base + fleetPath + "#card-schedule") }>Device backups schedule</a>, <a href={ templ.SafeURL(p.Base + snapPath + "#card-snapshots") }>TasmoFleet backup schedule</a></p>
 					}
 				}
+				if tab.Slug == "signin" && p.SignInViewOnly {
+					@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Title: "View only.", Text: sysSignInViewOnly})
+				}
 				@ui.CardStacks(3) {
 					for si, span := range tab.Spans {
 						@ui.CardStack(span) {
@@ -269,10 +272,13 @@ templ sysCardView(p sysPage, c sysCard) {
 							<small class="ufield-help">Fixed by Tasmota.</small>
 						</div>
 					}
+					if c.ID == "mode" && p.Ingress {
+						@sysIngressRow()
+					}
 					{{ foldRows, plainRows := c.foldRows() }}
 					for _, row := range plainRows {
 						@sysRowView(p, row)
-						if c.ID == "idp" && row.Key == "OIDC_ISSUER" {
+						if c.ID == "idp" && row.Key == "OIDC_ISSUER" && !c.ViewOnly {
 							@sysTestRow("Test sign-in provider", p.Base+sysPath+"/sso-test"+sysTabQuery("signin"), testSignIn, p.SSOResult, ssoTestHelp, sysIssuerFilled)
 						}
 					}
@@ -293,7 +299,7 @@ templ sysCardView(p sysPage, c sysCard) {
 						@sysPasswordsCard(p)
 					}
 					if c.ID == "mode" {
-						<p class="ufield-help">The local admin always works as a fallback. Single sign-on needs the public address, which is set outside the app.</p>
+						<p class="ufield-help">{ sysModeNote(p.Ingress) }</p>
 					}
 					if c.ID == "mqttdiscovery" && p.Discovery.Link {
 						<div class="sys-card-foot">
@@ -452,6 +458,8 @@ templ sysRowView(p sysPage, row sysRow) {
 	switch {
 		case row.Locked:
 			@sysLocked(row)
+		case row.ViewOnly:
+			@sysViewOnly(row)
 		case row.Key == "MQTT_URL" && p.MQTT.Legacy == "":
 			@sysBroker(p, row)
 		case row.Key == "MQTT_ACL_WARNING_HIDDEN":
@@ -592,6 +600,23 @@ templ sysLocked(row sysRow) {
 		} else {
 			<div class="sf-ro mono">{ sysValueText(row.Key, row.Value) }</div>
 		}
+	}
+}
+
+// sysViewOnly is a setting of a card that this viewer cannot confirm a change of (a Home Assistant sidebar admin, #443): its
+// value as plain text, no control and no badge that promises one.
+templ sysViewOnly(row sysRow) {
+	{{ text, mono := sysViewOnlyText(row) }}
+	@ui.SettingField(sysViewOnlyData(row)) {
+		<div class={ "sf-ro", templ.KV("mono", mono) }>{ text }</div>
+	}
+}
+
+// sysIngressRow is the sign-in of the Home Assistant sidebar: fixed by the app, so a read-only row in the markup of a
+// locked setting, with its own badge in place of "Environment" (#443).
+templ sysIngressRow() {
+	@ui.SettingField(ui.SettingFieldData{Key: "INGRESS", Label: sysIngressLabel, Width: "full", Help: sysIngressHelp, Locked: true, LockBadge: sysIngressBadge, Group: true}) {
+		<div class="sf-ro">{ sysIngressValue }</div>
 	}
 }
 

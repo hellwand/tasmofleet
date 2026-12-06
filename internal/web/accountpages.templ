@@ -272,6 +272,9 @@ type accountView struct {
 	Role     string // "Admin", "Operator"
 	SignIn   string // how this user signs in
 	Username string
+	// HA is a person who came in through the Home Assistant sidebar (#443): Home Assistant sets the name, the role and
+	// the password, so the profile is facts only, with no form and no email row.
+	HA bool
 }
 
 templ accountPage(v accountView) {
@@ -284,7 +287,10 @@ templ accountPage(v accountView) {
 	}
 	<div class="acct-grid">
 		@ui.Card("Profile", "") {
-			if v.D.Local {
+			if v.HA {
+				@ui.KV([]ui.KVRow{{Key: "Display name", Value: v.Name}, {Key: "Role", Value: v.Role}, {Key: "Sign-in", Value: v.SignIn}})
+				<p class="acct-via">{ accountHAText }</p>
+			} else if v.D.Local {
 				// the name and email are fields, not a fold: they are what this page is for (#1118)
 				<form class="acct-form" method="post" action={ templ.SafeURL(v.D.BasePath + "/account/profile") }>
 					<input type="hidden" name="csrf" value={ v.D.CSRFToken }/>
@@ -316,6 +322,9 @@ templ accountPage(v accountView) {
 		}
 	</div>
 }
+
+// accountHAText is the line under the facts of a Home Assistant user on the account page (#443).
+const accountHAText = "Your name, your password and whether you are an administrator are set in Home Assistant, under Settings › People."
 
 // nameHelp is the hint under the display name field: what shows when it is left empty.
 func nameHelp(provider string) string {
@@ -356,6 +365,9 @@ type usersView struct {
 	Admins, Operators int
 	// HideRoles leaves out the Roles card (Simple mode, #1051).
 	HideRoles bool
+	// HA is a viewer who came in through the Home Assistant sidebar (#443): the banner says where people are managed
+	// and the Safeguards card, rules for changes nobody there can make, is left out.
+	HA bool
 }
 
 // userRowView is one row: who, role and state, how they sign in, when last, and the menu.
@@ -386,7 +398,7 @@ templ usersPage(v usersView) {
 			@ui.Button(ui.Btn{Label: "Add local user", Kind: "primary", Href: v.D.BasePath + "/users/new"})
 		}
 	}
-	@usersBanners(v.D)
+	@usersBanners(v.D, v.HA)
 	@ui.CardStacks(3) {
 	@ui.CardStack(2) {
 	<section class="ulist users-list" aria-label="Users">
@@ -444,13 +456,15 @@ templ usersPage(v usersView) {
 				</ul>
 			}
 		}
-		@ui.CardOf(ui.CardData{Title: "Safeguards", Class: "users-safe", LabelledBy: "users-safe-h"}) {
-			<ul class="safe-list">
-				<li>Admins can’t remove their own admin role.</li>
-				if confirmEvery(v.D.StepUpKind) != "" {
-					<li>{ confirmEvery(v.D.StepUpKind) }</li>
-				}
-			</ul>
+		if !v.HA {
+			@ui.CardOf(ui.CardData{Title: "Safeguards", Class: "users-safe", LabelledBy: "users-safe-h"}) {
+				<ul class="safe-list">
+					<li>Admins can’t remove their own admin role.</li>
+					if confirmEvery(v.D.StepUpKind) != "" {
+						<li>{ confirmEvery(v.D.StepUpKind) }</li>
+					}
+				</ul>
+			}
 		}
 	}
 	}
@@ -467,7 +481,7 @@ templ usersPage(v usersView) {
 // usersBanners are the notices of the users pages: the result of the last change, an error that
 // belongs to no input (the role has a control but no place for a message, so its error is a banner too), and why
 // changes are not possible here.
-templ usersBanners(d auth.UsersPageData) {
+templ usersBanners(d auth.UsersPageData, ha bool) {
 	if d.Notice != "" {
 		@ui.Banner(ui.BannerData{Tone: ui.ToneOK, Text: d.Notice})
 	}
@@ -475,8 +489,18 @@ templ usersBanners(d auth.UsersPageData) {
 		@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: d.Error, Alert: true})
 	}
 	if d.ViewOnly {
-		@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Title: "View only.", Text: "Behind a header-authenticating proxy there is nothing to confirm a change with. Sign in as a local or SSO admin to change users."})
+		@ui.Banner(ui.BannerData{Tone: ui.ToneAccent, Title: "View only.", Text: usersViewOnlyText(ha)})
 	}
+}
+
+// usersViewOnlyText is why the Users pages cannot change anything for this viewer. Behind a header proxy the answer
+// is to sign in as someone who can confirm; inside the Home Assistant sidebar there is no sign-in at TasmoFleet, so the
+// answer is where people are managed instead (#443).
+func usersViewOnlyText(ha bool) string {
+	if ha {
+		return "A Home Assistant sign-in has nothing to confirm a change with. People who open TasmoFleet from the sidebar are managed in Home Assistant, under Settings › People."
+	}
+	return "Behind a header-authenticating proxy there is nothing to confirm a change with. Sign in as a local or SSO admin to change users."
 }
 
 func roleTone(admin bool) ui.Tone {
@@ -488,13 +512,14 @@ func roleTone(admin bool) ui.Tone {
 
 // userAddView is the add-user page (screens useradd, useradd-v-error).
 type userAddView struct {
+	HA     bool // the viewer came in through the Home Assistant sidebar (#443)
 	D      auth.UsersPageData
 	StepUp *ui.StepUpData
 }
 
 templ userAddPage(v userAddView) {
 	@ui.PageHeader("Add local user", "For people without an SSO account. They change the password at first sign-in.")
-	@usersBanners(auth.UsersPageData{Notice: v.D.Notice, ViewOnly: v.D.ViewOnly, Error: v.D.Error, ErrField: v.D.ErrField})
+	@usersBanners(auth.UsersPageData{Notice: v.D.Notice, ViewOnly: v.D.ViewOnly, Error: v.D.Error, ErrField: v.D.ErrField}, v.HA)
 	if v.D.ViewOnly {
 		// nothing here can be sent: no form to fill in for nothing (#1148)
 		<div>

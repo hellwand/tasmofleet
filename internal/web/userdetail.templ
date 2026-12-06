@@ -66,7 +66,7 @@ templ userDetailPage(v userDetailView) {
 			}
 		</div>
 	}
-	@usersBanners(auth.UsersPageData{Notice: v.D.Notice, Error: v.D.Error, ErrField: v.D.ErrField})
+	@usersBanners(auth.UsersPageData{Notice: v.D.Notice, Error: v.D.Error, ErrField: v.D.ErrField}, v.HAViewer)
 	if v.D.User.Disabled {
 		@ui.Banner(ui.BannerData{Tone: ui.ToneNeutral, Title: "Deactivated.", Text: "Can’t sign in; all sessions were ended.", Class: "ud-off", Action: v.reactivateAction()})
 	}

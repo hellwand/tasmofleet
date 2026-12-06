@@ -43,7 +43,10 @@ type sysTabDef struct {
 type sysCard struct {
 	sysCardDef
 	Rows []sysRow
-	Off  bool // the card's Depends rule does not hold for the configured values: drawn inactive by the server (#1087)
+	// ViewOnly is a card whose settings this viewer cannot confirm a change of (a Home Assistant sidebar admin): its rows
+	// carry ViewOnly, and the card draws no confirm badge and no Test button (#443).
+	ViewOnly bool
+	Off      bool // the card's Depends rule does not hold for the configured values: drawn inactive by the server (#1087)
 }
 
 // sysTab is one tab of the page.
@@ -196,6 +199,65 @@ func sysPlace(key string) (tab, card int) {
 	return sysAdvanced, sysOtherCard
 }
 
+// The words of the Sign-in tab inside the Home Assistant app (#443), in one place. The sidebar sign-in is fixed by the
+// profile (only administrators, always Admin), so it is a read-only row; AUTH_MODE then decides only the direct port.
+const (
+	sysIngressLabel     = "Home Assistant sidebar"
+	sysIngressBadge     = "Home Assistant app"
+	sysIngressValue     = "Home Assistant administrators, as Admin"
+	sysIngressHelp      = "Other Home Assistant users can’t open TasmoFleet. Who is an administrator is set in Home Assistant, under Settings › People."
+	sysDirectPortLabel  = "Direct port"
+	sysDirectPortHelp   = "Only when the app has a port for TasmoFleet’s own web page, which is off unless you set one in the app’s Network settings in Home Assistant."
+	sysRolesNoteIngress = "Single sign-on on the direct port: who becomes an admin or an operator, by group. A Home Assistant sign-in is always Admin."
+	sysSignInViewOnly   = "A Home Assistant sign-in has nothing to confirm a sign-in change with. To change these, open the direct port and sign in as a local admin."
+	sysNotSet           = "Not set"
+	sysSecretStored     = "A value is stored"
+)
+
+// sysModeNote is the closing note of the Sign-in mode card.
+func sysModeNote(ingress bool) string {
+	if ingress {
+		return "On the direct port the local admin always works as a fallback. Single sign-on needs the public address, which is set outside the app."
+	}
+	return "The local admin always works as a fallback. Single sign-on needs the public address, which is set outside the app."
+}
+
+// sysIngressOn says the app runs in Home Assistant: its ingress listener is set (INGRESS_LISTEN, whatever the value; the
+// profile's default and an explicit one read the same). The row comes from the running configuration, so config stays the
+// only source and the answer follows a restart.
+func sysIngressOn(rows []sysconfig.Row) bool {
+	return slices.ContainsFunc(rows, func(r sysconfig.Row) bool { return r.Key == "INGRESS_LISTEN" && r.Value != "" })
+}
+
+// applyHomeAssistant words the Sign-in tab for the Home Assistant app (#443): AUTH_MODE is the direct port, the Roles note
+// says a sidebar sign-in is always Admin, and for a viewer who cannot confirm (SignInViewOnly) the cards that ask to
+// confirm show their values as text.
+func (p *sysPage) applyHomeAssistant() {
+	if !p.Ingress {
+		return
+	}
+	for ti := range p.Tabs {
+		for ci := range p.Tabs[ti].Cards {
+			c := &p.Tabs[ti].Cards[ci]
+			if c.ID == "roles" {
+				c.Note = sysRolesNoteIngress
+			}
+			c.ViewOnly = p.SignInViewOnly && c.StepUp
+			for ri := range c.Rows {
+				markHomeAssistant(&c.Rows[ri], c.ViewOnly)
+			}
+		}
+	}
+}
+
+// markHomeAssistant sets the flags of a row and the rows hung under it.
+func markHomeAssistant(r *sysRow, viewOnly bool) {
+	r.Direct, r.ViewOnly = r.Key == "AUTH_MODE", viewOnly
+	for i := range r.Deps {
+		markHomeAssistant(&r.Deps[i], viewOnly)
+	}
+}
+
 // sysTabsOf fills the layout with the rows. A setting that depends on a switch (sysFieldCopy.Dep)
 // hangs under that switch when both sit in the same card.
 func sysTabsOf(rows map[string]sysRow) []sysTab {
@@ -277,7 +339,7 @@ func sysEditable(rows []sysRow) []sysRow {
 	var out []sysRow
 	for _, r := range rows {
 		for _, x := range append([]sysRow{r}, r.Deps...) {
-			if !x.Locked {
+			if !x.Locked && !x.ViewOnly {
 				out = append(out, x)
 			}
 		}
@@ -631,6 +693,9 @@ func sysFieldCopy(key string) sysCopy {
 
 // sysLabel is the label of a row: the card's own wording, else the sysconfig label.
 func sysLabel(r sysRow) string {
+	if r.Direct {
+		return sysDirectPortLabel
+	}
 	if l := sysFieldCopy(r.Key).Label; l != "" {
 		return l
 	}

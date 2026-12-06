@@ -261,7 +261,11 @@ templ accountMenu(d ShellData) {
 		}
 	</a>
 	<a class="um-item" href={ templ.SafeURL(d.Base + "/account") }>Account</a>
-	<form method="post" action={ templ.SafeURL(d.Base + "/logout") }><input type="hidden" name="csrf" value={ d.CSRF }/><button type="submit" class="um-item">Sign out</button></form>
+	if d.Ingress {
+		<p class="um-via">{ IngressSignInLine }</p>
+	} else {
+		<form method="post" action={ templ.SafeURL(d.Base + "/logout") }><input type="hidden" name="csrf" value={ d.CSRF }/><button type="submit" class="um-item">Sign out</button></form>
+	}
 }
 
 // AccountSheet is the phone's account menu: a modal <dialog> the avatar opens (dialog.js). Without JavaScript the
@@ -373,7 +377,11 @@ templ navList(d ShellData, inDialog bool) {
 				<span>Theme</span>
 				@themeSwitch(d)
 			</div>
-			<form method="post" action={ templ.SafeURL(d.Base + "/logout") }><input type="hidden" name="csrf" value={ d.CSRF }/><button type="submit" class="dr-item">Sign out</button></form>
+			if d.Ingress {
+				<p class="dr-via">{ IngressSignInLine }</p>
+			} else {
+				<form method="post" action={ templ.SafeURL(d.Base + "/logout") }><input type="hidden" name="csrf" value={ d.CSRF }/><button type="submit" class="dr-item">Sign out</button></form>
+			}
 		</div>
 	</div>
 }

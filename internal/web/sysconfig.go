@@ -58,6 +58,10 @@ type sysRow struct {
 	Err    string
 	Focus  bool     // the first refused input of the shown tab: it takes the focus (markFocus)
 	Deps   []sysRow // settings that only matter while this switch is on (see sysFieldCopy.Dep)
+	// Direct is AUTH_MODE under the Home Assistant profile (#443): it decides only the optional direct port.
+	Direct bool
+	// ViewOnly is a setting of a card that this viewer cannot confirm a change of: its value as text, no control (#443).
+	ViewOnly bool
 }
 
 // sysPending is a stored setting that waits for a restart of the container, as the banner words it: the value
@@ -151,6 +155,13 @@ type sysPage struct {
 	Notify       sysNotify   // Notifications tab: status lines, test results, the message preview
 	Posted       bool        // the page shows what was posted, not what is saved: a refused save (the save bar then stays on screen)
 	Simple       bool        // Simple mode (#1051): the tab bar leaves out Sign-in and Advanced (listed), General links no hidden page
+	// Ingress is the app running in Home Assistant (#443): INGRESS_LISTEN is set, which is the one source (config, read
+	// from the read-only rows). The Sign-in tab then names the sidebar sign-in and calls AUTH_MODE the direct port.
+	Ingress bool
+	// SignInViewOnly is a viewer from the Home Assistant sidebar, who can never confirm a change (sysStepUp: Possible is
+	// false): the Sign-in tab shows its values as text. It is the sign-in case of that rule, limited to ingress on purpose;
+	// a header viewer cannot confirm either, and widening this is one change here (and in applyHomeAssistant).
+	SignInViewOnly bool
 }
 
 // sysStepUp is what the principal can do about a confirmation. Header and
@@ -202,6 +213,11 @@ func (h *handler) sysData(r *http.Request, posted map[string]string, errs map[st
 	p.MQTT.ACLReady = aclBinding(h.mqttSettings()) != ""
 	p.MQTT.KeepTicked = posted["reuse.MQTT_PASSWORD"] == "1"
 	p.Tabs = sysTabsOf(rows)
+	p.Ingress = sysIngressOn(p.ReadOnly)
+	if pr, ok := auth.FromContext(r.Context()); ok {
+		p.SignInViewOnly = p.Ingress && viewerIsIngress(pr)
+	}
+	p.applyHomeAssistant()
 	if !onSnapshots(r) && !onBackups(r) {
 		p.PW = h.passwordCardOf(r.Context(), view{Base: p.Base, CSRF: p.CSRF, IsAdmin: true}, r.URL.Query().Get("pw")) // the Settings pages are admin pages
 		p.Topics = h.topicCheckOf(r.Context(), p.Base)
@@ -1234,6 +1250,9 @@ func sysFieldDataGroup(row sysRow) ui.SettingFieldData {
 		// what is chosen follows the click and the refused save. Running is what the process was built with, so
 		// the line stays true between a save and the restart that applies it.
 		d.Help = "In use now: " + sysAuthModeWords(row.Running) + "."
+		if row.Direct {
+			d.Help = sysDirectPortHelp + " " + d.Help
+		}
 	}
 	return d
 }
@@ -1324,6 +1343,35 @@ func sysLockedRows(states []sysconfig.FieldState) []sysconfig.Row {
 		out = append(out, sysconfig.Row{Key: st.Key, Value: v, Secret: st.Secret})
 	}
 	return out
+}
+
+// sysViewOnlyText is a setting as a read-only row says it (#443): its saved value, "Not set" when empty, and for a
+// secret only whether a value is stored, never the value. mono is whether the text is a value rather than a word.
+func sysViewOnlyText(row sysRow) (text string, mono bool) {
+	switch {
+	case row.Secret:
+		if row.HasValue {
+			return sysSecretStored, false
+		}
+		return sysNotSet, false
+	case row.Value == "":
+		return sysNotSet, false
+	case row.Key == "AUTH_MODE":
+		return sysAuthModeWords(row.Value), false
+	}
+	return sysValueText(row.Key, row.Value), row.Key != "OIDC_DISPLAY_NAME" // the button's name is a name, not a value to compare character by character (mockup #443)
+}
+
+// sysViewOnlyData is the frame of a read-only row: the label, the info and the help of the setting, and none of what
+// belongs to a control (the restart badge, the reset, the stored value the save bar compares with).
+func sysViewOnlyData(row sysRow) ui.SettingFieldData {
+	d := sysFieldData(row)
+	d.Restart, d.Pending, d.CanReset, d.Err, d.Notice, d.Stored, d.HasStored = false, false, false, "", "", "", false
+	d.Group = true // no control: the label is no <label for>
+	if row.Direct {
+		d.Help = sysDirectPortHelp
+	}
+	return d
 }
 
 // sysSetWord says whether a secret from the environment has a value, never the value.
