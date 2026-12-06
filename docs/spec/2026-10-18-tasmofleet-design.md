@@ -1,8 +1,8 @@
 # tasmofleet design
 
-Status: accepted 2026-10-18, implemented; every statement about current behaviour was checked against the code of 0.19.2 on 2026-10-30. Owner: the maintainer. Author: architect agent.
-The code in `internal/` implements the contracts in this document. If code and
-spec disagree, fix one of them in the same change.
+Status: accepted 2026-10-18, maintained per change. Owner: the maintainer. Author: architect agent.
+The code in `internal/` implements the contracts in this document. Where code and
+spec disagree, the code on main wins, and one of them is fixed in the same change.
 
 Inputs: device captures in `testdata/fixtures/` (Tasmota 16.0.0, 6 devices, 6.7 min of
 MQTT), `docs/research/tasmota-minimal-and-ota.md` (minimal firmware and OTA flow, derived
@@ -48,8 +48,9 @@ firmware updates, configuration backups, device settings and fleet-wide commands
 2. **Proportionate security for a homelab tool.** Keep the solid basics: CSRF protection,
    authorisation on every route, no secrets in logs or HTML, the chip-family guard, and
    secrets sent only to the address they are bound to. Step-up (re-authentication) only
-   for local account management, auth/SSO changes and restore; routine settings don't
-   need it. Security reviews: High and Medium findings are fixed; Low and Info findings
+   for local account management, auth/SSO changes, restore and the firmware builder
+   address (the builder token and build secrets are sent there, §8.7); routine settings
+   don't need it. Security reviews: High and Medium findings are fixed; Low and Info findings
    become documented residual risks without further review rounds.
 3. **The reference deployment is not a design constraint.** Network specifics of one
    installation (e.g. firewall rules between IoT VLANs and the Home Assistant host) are
@@ -70,7 +71,7 @@ firmware updates, configuration backups, device settings and fleet-wide commands
 | M         | Content                                                                                                                                                                                                                                                           |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | M1 core   | inventory (manual + TasmoAdmin import), health (HTTP poll + optional MQTT), firmware cache + firmware server, OTA engine, backups (raw + decoded), auth (OIDC, header, local accounts, standalone TLS), audit, metrics, image, Unraid template, Grafana dashboard |
-| M2 parity | device list with live state + power toggle, device settings editing, console/commands, bulk commands, autoscan (HTTP) + MQTT discovery, policy/drift view, backup diff + restore, custom firmware upload (notifications were planned, not built: §14.5)           |
+| M2 parity | device list with live state + power toggle, device settings editing, console/commands, bulk commands, autoscan (HTTP) + MQTT discovery, policy/drift view, backup diff + restore, custom firmware upload, notifications (webhook, SMTP, Web Push, §14.5)           |
 | M3        | Home Assistant add-on (ingress), move to public GitHub                                                                                                                                                                                                            |
 
 ---
@@ -91,7 +92,7 @@ placeholders).
 | Firewall      | IoT may reach only MQTT (172.31.12.11:1883) and the OTA server, TCP 80. If the rule is IP-based, the firmware server must listen on **plain HTTP port 80 on the container IP** (`FIRMWARE_LISTEN=:80`, `FIRMWARE_BASE_URL=http://172.31.12.61`)                                                                                                         |
 | MQTT          | `mqtt.example.internal:1883` (Mosquitto), user `tasmota`. Tasmota discovery retained on `tasmota/discovery/+/config`. TelePeriod 300, FullTopic default `%prefix%/%topic%/`                                                                                                                                                                             |
 | Observability | Prometheus scrapes `/metrics`; blackbox probes `/healthz`. A log collector (e.g. Loki via Alloy) reads Docker JSON logs, so tasmofleet logs JSON to stdout. tasmofleet ships `deploy/grafana/tasmofleet.json`                                                                                                                                           |
-| Notifications | optional, later: mail, or a Home Assistant webhook (§14.5)                                                                                                                                                                                                                                                                                              |
+| Notifications | optional: webhook, SMTP or browser push (§14.5)                                                                                                                                                                                                                                                                                              |
 | Example policy | The project's original example, not a product default: PowerOnState 0, SetOption0 0 (`save_state`), SaveData 0, Timezone 99 with DST rules, NTP from DHCP. Exception: ESP32 lamps use SetOption0 1. M2 policy view flags drift (§14.4)                                                                                                                                                                         |
 | CI            | GitHub Actions on GitHub-hosted runners. Images go to `ghcr.io/hellwand/tasmofleet` and `docker.io/nofuturekid/tasmofleet` (same tags)                                                                                                                                                                                                               |
 
@@ -133,43 +134,52 @@ through the reverse proxy.
 
 Every package has one purpose and can be tested in isolation. The skeleton contains each
 interface listed here. Imports point downwards: `model` is the leaf and `app` wires
-everything.
+everything. `internal/deps` pins modules in `go.mod` and holds no code that runs.
 
-| Package                            | Purpose                                                                                                       | Key exported API (contract)                                                                                                                                                                                                                                                                   | Depends on                             |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `model`                            | domain types                                                                                                  | `Device`, `Identity`, `ChipFamily`, `MQTTCapability`, `Health`, `Artifact`, `Job`, `JobState`, `Stage`, `Plan`, `UpdatePolicy`, `Backup`, `AuditEvent`, `Principal`, `Role`                                                                                                                   | stdlib                                 |
-| `config`                           | configuration                                                                                                 | `Config`, `Load(environ)`                                                                                                                                                                                                                                                                     | stdlib                                 |
-| `clock`                            | testable time                                                                                                 | `Clock{Now, After}`, `Real`                                                                                                                                                                                                                                                                   | stdlib                                 |
-| `secretbox`                        | AES-GCM at rest                                                                                               | `Box{Seal, Open}`, `LoadOrCreate(dataDir)`                                                                                                                                                                                                                                                    | stdlib                                 |
-| `store`                            | persistence                                                                                                   | `DeviceStore`, `HealthStore`, `JobStore`, `ArtifactStore`, `BackupStore`, `AuditStore`, `SessionStore`, `LocalUserStore`, `Store`, `Open(path, box)`, `Migrations`                                                                                                                            | model, secretbox, modernc.org/sqlite   |
-| `tasmota`                          | device HTTP protocol                                                                                          | `Client{Command, DownloadConfig, RootPage}`, `Target`, `TargetFor(Device)`, `ParseStatus2/11`, `ParseUpgradeProbe`, `ParseOtaURL`, errors `ErrUnknownCommand`, `ErrAuth`, `ErrUnreachable`, `ErrTimeout`, `ErrForbiddenAddr`                                                                | model                                  |
-| `fwselect`                         | **pure** firmware decisions                                                                                   | `Detect`, `Select`, `Decide`, `InspectImage`, `Guard`, `Plan`, `BuildOptions`, `DetectedVariant`, errors `ErrUnknownHardware`, `ErrBuildChoiceNeeded`, `ErrFamilyMismatch`, `ErrFilenameMismatch`, `ErrSafeboot`, `ErrVariantChange`, `ErrNoSuchVariant`, `ErrBadImage` | model                                  |
-| `firmware`                         | upstream sources, cache, device-facing server                                                                 | `Cache{Releases, Ensure, URLFor, Prune}`, `Source`, `NewServer(Cache, ServerOptions)`                                                                                                                                                                                                                           | model, fwselect, store                 |
-| `ota`                              | update state machine + engine                                                                                 | `Step(job, event, now, cfg)` (pure), `Engine{Run, Submit, Preview, Cancel}`, `DeviceAPI`, `Firmware`, `Backups`, `Notifier`                                                                                                                                                                   | model, fwselect, store, clock          |
-| `mqttbus`                          | optional MQTT                                                                                                 | `Bus{Subscribe, Command, Connected}`, `Connect`, `Message`, `Kind`                                                                                                                                                                                                                            | paho                                   |
-| `mqttcmd`                          | commands over MQTT (SAFETY)                                                                                   | `Channel{Do, DoLoose, Info, Connected}`, `Doer`, `ErrRefused`                                                                                                                                                                                                                                 | cmdpolicy, mqttbus, tasmota, model     |
-| `transport`                        | path choice and routing (SAFETY)                                                                              | `Choose(Facts) Paths` (pure), `Router` (a `tasmota.Client`), `WithPath`, `WithTrace`, `Memory`, `TopicCheck` (#1047, UI only)                                                                                                                                                                 | cmdpolicy, mqttcmd, tasmota, model     |
-| `health`                           | reachability                                                                                                  | `Tracker{Get, All, Run}`, `Options`                                                                                                                                                                                                                                                           | model, mqttbus, tasmota, store, events |
-| `events`                           | in-process pub/sub                                                                                            | `Hub{Publish, Subscribe}`, `Event`, `Topic`                                                                                                                                                                                                                                                   | stdlib                                 |
-| `inventory`                        | device service                                                                                                | `Service{List, Get, Create, Update, Delete, Upsert}`                                                                                                                                                                                                                                          | model, store, audit, events            |
-| `tasmoadmin`                       | import parsers                                                                                                | `ParseRows(r, key)`, `ParseConfig(r)`                                                                                                                                                                                                                                                      | model                                  |
-| `backup`                           | backups                                                                                                       | `Service{Backup, List, Open}`, `Decoder{Version, Decode}`                                                                                                                                                                                                                                     | model, store, tasmota                  |
-| `audit`                            | audit trail                                                                                                   | `Recorder{Record}`, `RedactKeys`                                                                                                                                                                                                                                                              | model, store                           |
-| `auth`                             | authentication                                                                                                | `Authenticator{Principal, Routes}`, `RoleMapping`, `HashPassword`, `VerifyPassword`, `FromContext`, `WithPrincipal`                                                                                                                                                                           | model, store, httpx, go-oidc, oauth2   |
-| `httpx`                            | HTTP plumbing                                                                                                 | `Proxy{Trusted, Middleware}`, `BasePath(ctx)`                                                                                                                                                                                                                                                 | stdlib                                 |
-| `web`                              | UI                                                                                                            | `Handler(Deps)`, `OTA`, `Assets`                                                                                                                                                                                                                                                              | interfaces of the above                |
-| `metrics`                          | Prometheus text format                                                                                        | `Registry`, `Handler`                                                                                                                                                                                                                                                                         | stdlib                                 |
-| `app`                              | wiring, lifecycle                                                                                             | `Run(ctx, cfg)`                                                                                                                                                                                                                                                                               | everything                             |
-| `simulator`                        | Tasmota simulator (test only)                                                                                 | `NewFleet`, `Fleet`, `Device`, `DeviceSpec`, `Profile`, `Fault`                                                                                                                                                                                                                               | model, mochi-mqtt (embedded broker)    |
-| `testutil/oidcmock`                | mock IdP (test only)                                                                                          | `Provider{Issuer, Handler, NextLogin}`                                                                                                                                                                                                                                                        | stdlib                                 |
-| `discovery`, `policy`              | MQTT-first and scan discovery; policy rules and outcomes                                                      | see package docs                                                                                                                                                                                                                                                                              |                                        |
-| `cmdpolicy`                        | **pure** classification of free-form commands                                                                 | `Authorize`, `Classify`, `Class`, `PolicyReadable`, `PolicySetText` (console, bulk "Send command", policy rules)                                                                                                                                                                              | model                                  |
-| `devicecmd`, `devlock`             | single device commands; one operation at a time per device                                                    | restore, OTA and backup take the per-device lock                                                                                                                                                                                                                                              | see package docs                       |
-| `restore`, `settings`, `sysconfig` | restore and replace device; curated device settings; system settings and policy rule versions in the database | see package docs                                                                                                                                                                                                                                                                              |                                        |
-| `changelog`, `netaddr`, `web/ui`   | What's new page parser; address formatting; templ components                                                  | see package docs                                                                                                                                                                                                                                                                              |                                        |
-| `notify`                           | webhook and SMTP notifications (§14.5, #249)                                                                  | `Dispatcher.Emit`, `Dispatcher.Test`, `Selected`                                                                                                                                                                                                                                              | config                                 |
+| Package                            | Purpose                                                                                                       | Key exported API (contract)                                                                                                                                                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                            | domain types                                                                                                  | `Device`, `Identity`, `ChipFamily`, `MQTTCapability`, `Health`, `Artifact`, `Job`, `JobState`, `Stage`, `Plan`, `UpdatePolicy`, `Backup`, `AuditEvent`, `Principal`, `Role`                                                                                                                   |
+| `config`                           | configuration                                                                                                 | `Config`, `Load(environ)`                                                                                                                                                                                                                                                                     |
+| `clock`                            | testable time                                                                                                 | `Clock{Now, After}`, `Real`                                                                                                                                                                                                                                                                   |
+| `secretbox`                        | AES-GCM at rest                                                                                               | `Box{Seal, Open}`, `LoadOrCreate(dataDir)`                                                                                                                                                                                                                                                    |
+| `store`                            | persistence                                                                                                   | `DeviceStore`, `HealthStore`, `JobStore`, `ArtifactStore`, `BackupStore`, `AuditStore`, `SessionStore`, `LocalUserStore`, `Store`, `Open(path, box)`, `Migrations`                                                                                                                            |
+| `tasmota`                          | device HTTP protocol                                                                                          | `Client{Command, DownloadConfig, RootPage}`, `Target`, `TargetFor(Device)`, `ParseStatus2/11`, `ParseUpgradeProbe`, `ParseOtaURL`, errors `ErrUnknownCommand`, `ErrAuth`, `ErrUnreachable`, `ErrTimeout`, `ErrForbiddenAddr`                                                                |
+| `fwselect`                         | **pure** firmware decisions                                                                                   | `Detect`, `Select`, `Decide`, `InspectImage`, `Guard`, `Plan`, `BuildOptions`, `DetectedVariant`, errors `ErrUnknownHardware`, `ErrBuildChoiceNeeded`, `ErrFamilyMismatch`, `ErrFilenameMismatch`, `ErrSafeboot`, `ErrVariantChange`, `ErrNoSuchVariant`, `ErrBadImage`, `ErrLanguageUnknown`, `ErrVariantChoiceNeeded`, `ErrSettingsMigration`, `ErrMigrationPath`; `MQTTUploadFits`, `UpLayoutHint`, `DetectInfo1` |
+| `firmware`                         | upstream sources, cache, device-facing server                                                                 | `Cache{Releases, Ensure, URLFor, Prune}`, `Source`, `NewServer(Cache, ServerOptions)`                                                                                                                                                                                                                           |
+| `ota`                              | update state machine + engine                                                                                 | `Step(job, event, now, cfg)` (pure), `Engine{Run, Submit, Preview, Cancel}`, `DeviceAPI`, `Firmware`, `Backups`, `Notifier`                                                                                                                                                                   |
+| `mqttbus`                          | optional MQTT                                                                                                 | `Bus{Subscribe, Command, Connected}`, `Connect`, `Message`, `Kind`                                                                                                                                                                                                                            |
+| `mqttcmd`                          | commands over MQTT (SAFETY)                                                                                   | `Channel{Do, DoLoose, Info, Connected}`, `Doer`, `ErrRefused`                                                                                                                                                                                                                                 |
+| `transport`                        | path choice and routing (SAFETY)                                                                              | `Choose(Facts) Paths` (pure), `Router` (a `tasmota.Client`), `WithPath`, `WithTrace`, `Memory`, `TopicCheck` (#1047, UI only)                                                                                                                                                                 |
+| `health`                           | reachability                                                                                                  | `Tracker{Get, All, Run}`, `Options`                                                                                                                                                                                                                                                           |
+| `events`                           | in-process pub/sub                                                                                            | `Hub{Publish, Subscribe}`, `Event`, `Topic`                                                                                                                                                                                                                                                   |
+| `inventory`                        | device service                                                                                                | `Service{List, Get, Create, Update, Delete, Upsert}`                                                                                                                                                                                                                                          |
+| `tasmoadmin`                       | import parsers                                                                                                | `ParseRows(r, key)`, `ParseConfig(r)`                                                                                                                                                                                                                                                      |
+| `backup`                           | backups                                                                                                       | `Service{Backup, List, Open}`, `Decoder{Version, Decode}`                                                                                                                                                                                                                                     |
+| `audit`                            | audit trail                                                                                                   | `Recorder{Record}`, `RedactKeys`                                                                                                                                                                                                                                                              |
+| `auth`                             | authentication                                                                                                | `Authenticator{Principal, Routes}`, `RoleMapping`, `HashPassword`, `VerifyPassword`, `FromContext`, `WithPrincipal`                                                                                                                                                                           |
+| `httpx`                            | HTTP plumbing                                                                                                 | `Proxy{Trusted, Middleware}`, `BasePath(ctx)`                                                                                                                                                                                                                                                 |
+| `web`                              | UI                                                                                                            | `Handler(Deps)`, `OTA`, `Assets`                                                                                                                                                                                                                                                              |
+| `metrics`                          | Prometheus text format                                                                                        | `Registry`, `Handler`                                                                                                                                                                                                                                                                         |
+| `app`                              | wiring, lifecycle                                                                                             | `Run(ctx, cfg)`                                                                                                                                                                                                                                                                               |
+| `simulator`                        | Tasmota simulator (test only)                                                                                 | `NewFleet`, `Fleet`, `Device`, `DeviceSpec`, `Profile`, `Fault`                                                                                                                                                                                                                               |
+| `testutil/oidcmock`                | mock IdP (test only)                                                                                          | `Provider{Issuer, Handler, NextLogin}`                                                                                                                                                                                                                                                        |
+| `discovery`, `policy`              | MQTT-first and scan discovery; policy rules and outcomes                                                      | see package docs                                                                                                                                                                                                                                                                              |
+| `cmdpolicy`                        | **pure** classification of free-form commands                                                                 | `Authorize`, `Classify`, `Class`, `PolicyReadable`, `PolicySetText` (console, bulk "Send command", policy rules)                                                                                                                                                                              |
+| `devicecmd`, `devlock`             | single device commands; one operation at a time per device                                                    | restore, OTA and backup take the per-device lock                                                                                                                                                                                                                                              |
+| `restore`, `settings`, `sysconfig` | restore and replace device; curated device settings; system settings and policy rule versions in the database | see package docs                                                                                                                                                                                                                                                                              |
+| `changelog`, `netaddr`, `web/ui`   | What's new page parser; address formatting; templ components                                                  | see package docs                                                                                                                                                                                                                                                                              |
+| `tasmotaver` | **pure** Tasmota version grammar and order (#1054) | `Parse`, `Compare`, `Version` |
+| `tasmotacmd` | **pure** Tasmota command catalogue: which result key answers which command | `EvalCond`, `CondNames`, `DocsURL`, `Describe` |
+| `schedule` | weekday-and-time-of-day schedule shared by timed jobs (§9.4b, §12.6, §12.7) | see package docs |
+| `stability` | boot loop / weak Wi-Fi verdict from restarts and Wi-Fi samples (#325) | see package docs |
+| `builder`, `builderapi`, `builderd` | firmware builder: TasmoFleet's side (profiles, client, builds), the wire contract with the host rule, the builder service (§8.7) | see package docs |
+| `snapshot` | consistent copies of TasmoFleet's own database: download and scheduled (§12.7) | see package docs |
+| `templates` | service behind the GPIO templates tab of the Policy page (#327) | `Applier{Read, Baseline, Send, Verify}` |
+| `importer` | web import of TasmoAdmin data files (dry-run plan, then apply) | see package docs |
+| `datalock` | one server per data directory: flock on `<DATA_DIR>/tasmofleet.lock` (#1552) | see package docs |
+| `notify`                           | webhook, SMTP and Web Push notifications (§14.5, #249)                                                                  | `Dispatcher.Emit`, `Dispatcher.Test`, `Selected`                                                                                                                                                                                                                                              |
 
-Boundaries are enforced in `.golangci.yml` (depguard) and listed in `docs/dev/architecture.md`.
+The few import rules (model is a leaf; the pure decision packages; SQL only in store; templ only in web; no test helpers in production) are enforced by depguard in `.golangci.yml` and listed in `docs/dev/architecture.md` "Package boundaries". Beyond them the imports in the code are the truth, so this table has no dependency column.
 
 ### 3.3 Dependencies
 
@@ -184,7 +194,7 @@ Each module needs a reason. Anything not listed needs a spec change first.
 | `github.com/mochi-mqtt/server/v2`                                                        | embedded MQTT broker for tests and `tasmofleet-devenv` only (depguard keeps it out of prod packages)                                                                                                                                                                                                                                                                                                                                                                         | test          |
 | `github.com/a-h/templ`                                                                   | typed HTML components for the web UI (design v2 port, plan section 4): template errors become compile errors, props are typed. The runtime is a small package; the generator is pinned in `tools/go.mod` and its output (`*_templ.go`) is committed, so the build and the Dockerfile need no generator (`make templ`, `make templ-check`). templ imports only in `internal/web` and `internal/web/ui` (depguard); `templ.Raw`, script and css components are forbidden (CSP) | prod          |
 | htmx 2.0.11 + htmx-ext-sse 2.2.4                                                         | vendored JS files, no npm in the build                                                                                                                                                                                                                                                                                                                                                                                                                                       | prod (static) |
-| `@playwright/test` 1.65.0                                                                | e2e only, in `e2e/`                                                                                                                                                                                                                                                                                                                                                                                                                                                          | test          |
+| `@playwright/test` 1.65.x (pinned in `e2e/package.json`)                                                                | e2e only, in `e2e/`                                                                                                                                                                                                                                                                                                                                                                                                                                                          | test          |
 | `pixelmatch` 8.0.0, `pngjs` 7.0.0 (+ `@types/pngjs`)                                     | pixel comparison against the design prototype (`make visual`); pixelmatch ships its own types                                                                                                                                                                                                                                                                                                                                                                                | test          |
 | tools module (`tools/go.mod`): staticcheck, golangci-lint v2.15.0, govulncheck, gremlins, deadcode | gates, pinned, isolated from the main module graph                                                                                                                                                                                                                                                                                                                                                                                                                           | dev           |
 
@@ -213,7 +223,7 @@ knows, and says so. Before applying migrations, the store writes a copy of the d
 to `<DATA_DIR>/tasmofleet.db.pre-<N>` (only when migrations are pending; the newest 3
 copies are kept).
 
-Tables (35 migrations, `0001` to `0035`; the files in `internal/store/migrations/` are authoritative, this list names what each table is for):
+Tables (the files in `internal/store/migrations/` are authoritative; this list names what each table is for):
 
 | Table                                                | Content                                                                                 | Notes                                                                                                                                                                             |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -234,6 +244,9 @@ Tables (35 migrations, `0001` to `0035`; the files in `internal/store/migrations
 | `restore_jobs`, `firmware_custom`, `backup_attempts` | restores; provenance of uploaded firmware; failed backups                               |                                                                                                                                                                                   |
 | `id_high_water`                                      | last id handed out for `devices` and `ota_batches`                                      | migration 0047 (#498): an id is never handed out twice, because the audit log, links and notifications name devices and transactions by id                                        |
 | `push_vapid`, `push_subscriptions`                   | the Web Push VAPID key; one row per subscribed browser                                  | migration 0049 (#610): the private key sealed with secretbox; a subscription is owned by the admin who made it                                                                    |
+| `backup_runs`, `backup_run_items`                    | fleet backup runs and one row per device of a run (§12.5)                               | migration 0043 (#409): `device_id` is NULL once the device is deleted; both follow the audit retention                                                                            |
+| `snapshot_runs`                                      | scheduled database snapshot attempts, missed times and schedule changes (§12.7)         | migration 0046 (#602): the schedule reads it, because pruned or deleted files cannot say what was handled; follows the audit retention                                            |
+| `build_profiles`, `build_profile_files`, `firmware_builds`, `device_build_profile`| firmware builder: profiles, their sealed build files, builds, the profile a device was last built with (§8.7)| migration 0055 (#895, #896, #897): build files are sealed with secretbox; a build keeps a snapshot of its profile name, tag and env                                               |
 
 Timestamps are INTEGER unix milliseconds, UTC. JSON columns (`tags`, `identity_before`,
 `principal`, `detail`) are plain TEXT, encoded and decoded in `store`.
@@ -247,7 +260,10 @@ File layout under `/data`:
 /data/backups/<dir>/<UTC stamp>_<hostname>.dmp               0600
 /data/backups/<dir>/<UTC stamp>_<hostname>.snapshot.json
 /data/backups/<dir>/<UTC stamp>_<hostname>.decoded.json
-/data/tmp/                       decoder scratch (PyInstaller extraction), cleaned on start
+/data/backups/<dir>/<UTC stamp>_<hostname>.files.tar
+/data/snapshots/                 scheduled database snapshots (§12.7)
+/data/tasmofleet.db.pre-<N>      copy before pending migrations, newest 3 kept
+/data/tmp/                       decoder scratch (PyInstaller extraction), created at start, not cleaned
 /data/tasmofleet.env             optional config file
 /data/csrf.key                   32 random bytes, 0600 (CSRF, device cookies, session signing)
 /data/tls/                       generated self-signed certificate (§15.3a)
@@ -457,7 +473,7 @@ data directory (TasmoAdmin lesson A4).
   `OtaUrl` set while minimal runs lives in RAM only.
 - Command output over HTTP depends on `WebLog >= 2`. If a reply is a `WARNING` about the
   web log level, the client sets `WebLog 2` once, logs it (flash write!), and retries.
-- **Push upload (F-9, optional per-transaction delivery, ESP32 only; SRC `xdrv_01_9_webserver.ino`)**:
+- **Push upload (optional per-transaction delivery, ESP32 only; SRC `xdrv_01_9_webserver.ino`)**:
   the web UI's "Upgrade by file upload" is `GET /up` then a multipart `POST /u2?fsz=<size>`
   (field `u2`, non-empty file name, first byte `0xE9` or `0x1F` for gzip, exact
   `Content-Length`, no chunking). The upload type is set by the `GET /up`, not by the
@@ -574,8 +590,8 @@ since #608; the upload of a push stays HTTP while HTTP works). HTTP "not failing
 | Writes                      | MQTT when MQTT is usable with a known own GroupTopic, no other device's unread and no other device found answering on its topic (the strict rule, #852), whatever HTTP's state, except that a device whose MQTT read or write just went unanswered or whose MQTT connection was just changed is changed over HTTP while HTTP is not failing; else HTTP when HTTP is not failing; else None. What a write carries (a secret, a change of the MQTT connection, a template) is no reason for HTTP (6.6), and Make compliant follows the same rule (#606). A write MQTT did not publish goes over HTTP once; one MQTT published and nobody answered is an unknown outcome, never resent (it marks the device like an unanswered read). The power toggle asks the same rule (#605). |
 | Backup                      | MQTT FileDownload when MQTT is usable under the strict rule with a password that is set and not refused, whatever HTTP's state (#607), with the two exceptions of writes (MQTT commands just unanswered, MQTT connection just changed: HTTP while HTTP is not failing); else HTTP `/dl` when HTTP is not failing; else None. The router sends the backup over HTTP once when the FileDownload published nothing; one that published anything never goes on over HTTP. The files archive follows a dump over MQTT where the firmware sends files over MQTT (`FileDownload` Type 8, #924) and the device has no SD card, else it goes over HTTP (12.1). A device that only lacks a usable MQTT password for the FileDownload gets no `/dl` while HTTP does not answer (failing, or silent to one `Status 11` the router asks when no fresh answer is on record): the backup ends at once with "needs an MQTT password" (#997). |
 | Restore                     | MQTT FileUpload Type 2 under the backup's rule (#607); else the HTTP restore upload (`GET /rs` + `POST /u2`) when HTTP is not failing; else None (#430: the firmware server plays no part). The files of the backup go over HTTP either way (12.4). |
-| Update, pull                | The device downloads the image from TasmoFleet's firmware server over HTTP either way (base URL set, FWReach not "no"). OtaUrl and Upgrade go over MQTT (DownloadMQTT) under the rule of writes, whatever HTTP's state, with the same two exceptions (MQTT commands just unanswered, MQTT connection just changed: DownloadHTTP while HTTP is not failing) (#608); else DownloadHTTP when HTTP is not failing; else None. No MQTT password is needed. The job pins the path for its whole life (D5): a lost answer is probed over the same path, never resent over the other. |
-| Update, push where possible | HTTP not failing: the engine's decision (PushHTTP, PushSafeboot, or its fallback to the download, which is a pull and follows the row above, kept with its note). HTTP failing and MQTT usable: PushMQTT when the per-transaction "experimental" checkbox is set, the image fits and the password is usable; else DownloadMQTT; else None |
+| Update, pull                | The device downloads the image from TasmoFleet's firmware server over HTTP either way (base URL set, FWReach not "no"). OtaUrl and Upgrade go over MQTT (DownloadMQTT) under the rule of writes, whatever HTTP's state, with the same two exceptions (MQTT commands just unanswered, MQTT connection just changed: DownloadHTTP while HTTP is not failing) (#608); else DownloadHTTP when HTTP is not failing; else None. No MQTT password is needed. The job pins the path for its whole life (§9.4a): a lost answer is probed over the same path, never resent over the other. |
+| Update, push where possible | HTTP not failing: the engine's decision (PushHTTP, PushSafeboot, or its fallback to the download, which is a pull and follows the row above, kept with its note). HTTP failing and MQTT usable: PushMQTT when the per-transaction "experimental" checkbox is set, the image fits and the password is usable; else DownloadMQTT; else None. No page offers the checkbox today and the engine refuses PushMQTT (`ota/mqttpath.go`, #262), so in practice HTTP failing and MQTT usable gives DownloadMQTT |
 
 The one sentence of an update path is `Path.Describe` and names both legs: the transport of the commands (OtaUrl, Upgrade) and how the image reaches the device, which crosses the broker only for the experimental PushMQTT (refused today) (DownloadHTTP and DownloadMQTT: the device fetches it over HTTP from TasmoFleet's firmware server; PushHTTP and PushSafeboot: TasmoFleet pushes it over HTTP; PushMQTT: over MQTT, experimental). Every update `Reason` starts with it and only adds why; the device page, the update preview and the job log's start line all show that sentence (#987), so a path reads the same everywhere.
 
@@ -699,7 +715,7 @@ main page of full firmware is not read.
 so the locale alone names the build, over HTTP and over MQTT alike; `Status 2` and `INFO1` carry none.
 `Identity.LanguageKnown` is true only when `Status 4` was read and its locale names a build of the table. A
 locale of no build (a self-compiled `MY_LANGUAGE`), a `Features` list of another shape, or no `Status 4`
-leaves it false; an empty `Language` is then no proof of the English build (D10). Minimal and safeboot
+leaves it false; an empty `Language` is then no proof of the English build (#259). Minimal and safeboot
 firmware answer no `Status 4`: their language is the `<html lang>` of their main page when the fallback of
 the minimal detection rule reads it (`pt` names no build there), and unknown otherwise. `mqttidentity` and
 the MQTT identify keep both fields of the stored identity, they never set them.
@@ -737,7 +753,9 @@ answer. Rules (each has a test; see also `docs/research/tasmota-mqtt-transport.m
   nothing published). Group topics, topics with `/+#` and `FileDownload`/`FileUpload`/`Upload`
   are refused too, and so is every command that runs other commands, alone or in a Backlog: `Json`
   (`{"Status":0}` is a Status 0), `Publish`, `Publish2`, `Rule` with a rule text (a bare `Rule1` or
-  `Rule1 1` that only reads or switches is fine), `RuleTimer`, `WebSend`, `WebQuery`, `Br`, `Script`, `UfsRun`.
+  `Rule1 1` that only reads or switches is fine), `RuleTimer`, `WebSend`, `WebQuery`, `Br`, `Script`, `UfsRun`, `If`, `DevGroupSend`, `LoRaCommand`, and a
+  `Template` with a `CMND` key (Tasmota runs it as a Backlog; `cmdpolicy.TemplateRunsCommands`). The `executors` map
+  in `internal/mqttcmd/correlate.go` and its `cmdpolicy.TemplateRunsCommands` case are the one list.
   They stay available over HTTP, where an admin confirms them.
 - One command in flight per device topic; at least 100 ms between two publishes on the bus.
 - The listener is registered before the publish, and `Bus.Connected()` is true only once the
@@ -764,6 +782,135 @@ answer. Rules (each has a test; see also `docs/research/tasmota-mqtt-transport.m
   "not sent": the command was published. A closed channel never publishes.
 - `Info(topic)` returns the INFO1/INFO3 seen since the device's last LWT Offline (every software
   restart publishes one).
+
+### 6.6 The transport router (package `transport`, #256)
+
+`transport.Router` implements `tasmota.Client` and is `app.Services.Client`; `Services.HTTP` is the raw
+HTTP client with the router's failure memory attached, used by what measures or verifies HTTP (health
+poll, prober, MAC verifier, discovery scan). The router passes `Uploader` and `BootSwitcher` straight to
+HTTP. Rules:
+
+- A call whose Target has no device ID (scan, MAC verifier, address probe) is always HTTP.
+- A command that `cmdpolicy` classifies as a read follows `Paths.Commands`, any other command `Paths.Writes`
+  (5.x): both go over MQTT first for a device usable there, writes under the strict rule (#605).
+- **Writes while HTTP is not failing** (#605): over MQTT when `Choose` gives MQTT for writes; else HTTP first
+  (with the failover below). HTTP only when an operation cannot be done over MQTT or MQTT is not usable for the
+  device (the product owner's rule of 2026-11-14): what a write carries is no reason. A password, a key, a login in
+  the text, a `Template` and a change of the MQTT connection (`cmdpolicy.CutOffName`) go MQTT first like any other
+  write, from TasmoFleet's own code and from the console or a bulk command alike; the latter needs no consent while
+  HTTP is proven to work right then (one `Status 11` the router asks over HTTP right before, through the failure
+  memory but not the trace; an answer on record does not count, HTTP may have stopped since), because a device MQTT
+  loses after the change is reached over HTTP for the next command. Without that answer the consent rule below
+  applies as with HTTP failing. Once such a change was published after that answer (answered or not), or HTTP
+  carried it to a device on TasmoFleet's broker (an answer or a timeout: a refused Backlog, a device marked already,
+  a device whose MQTT commands went unanswered), the router marks the device (`Router.MQTTConnChanged`, read by the facts as `MQTTFacts.ConnChangedSince`): Tasmota restarts
+  after it with a clean disconnect, so its retained last will stays Online even when it cannot rejoin the broker,
+  and while the mark lasts `Choose` gives HTTP for its writes and reads while HTTP is not failing (the card says
+  why). The mark lasts 10 minutes after the last such change; an answer over MQTT to anything but such a change
+  ends it earlier, which only happens on paths that still use MQTT while it is set (a pinned job, HTTP failing). A
+  change sent with the consent sets none. Which command changes the MQTT connection is read as the device reads its
+  name (`cmdpolicy.ResolveName`, built from the pinned Tasmota catalogues): any case, the index as a number, every
+  SetOption synonym as its SetOption (`MqttTLS` is `SetOption103`). A secret is masked where it always was (audit and history:
+  `cmdpolicy.Redacted`; replies: `cmdpolicy.ScrubReply`), not routed. No write is kept HTTP first, Make
+  compliant included (#606, below). A write MQTT provably
+  did not publish (the channel refused it: a command that runs other commands such as `Json`, `Rule` with a rule
+  text, `If`, `WebSend`, `DevGroupSend`, `LoRaCommand`, a `Template` with a `CMND` key, or `Backlog2`/`Backlog3`,
+  Status 0; the bus was down; the
+  device offline by its LWT; the snapshot changed) is sent once over HTTP, never back to MQTT within the call. A
+  write MQTT published and the device did not answer (`tasmota.ErrTimeout`) is an unknown outcome: returned as
+  such, never sent again; while the caller still waits and HTTP is not failing it marks the device like an
+  unanswered read, so its next commands go over HTTP for 10 minutes. docs/security/mqtt-transport.md lists what still uses HTTP and why.
+- The power toggle (`devicecmd.Power`) calls the command channel itself, so it confirms the relay's state; it
+  publishes only where the router sends any other write MQTT first (`devicecmd.Options.WritesOverMQTT`, wired by the
+  app to `transport.Router.WritesOverMQTT`, the decision `Command` and `TypedRoute` take, #1053), else
+  it switches through the router. A switch the channel did not publish goes over HTTP once, pinned
+  (`WithPath(HTTP)`), so the router cannot publish it after all. A switch through the router is traced: its audit
+  `via` names the transport the router used. A device with an unread GroupTopic is switched over HTTP (before
+  #605 it was switched over MQTT whenever it was on our broker).
+- **Failover inside one call** from HTTP to MQTT happens only on `tasmota.NotSent(err)`: a refused
+  connection (the dial failed), an address outside DEVICE_NETWORKS, a 401 before execution, or a device
+  that refuses the HTTP API (SetOption128; for a _write_ only when the failure memory already held that
+  kind before the call, because the silence of a refusing handler can also follow a command that ran). A timeout, an unparsable answer or a connection dropped after
+  the request was written prove nothing and are never followed by an MQTT send. Never MQTT to HTTP after a
+  publish. Uploads never fail over.
+- Every HTTP outcome goes into `Memory` (the failure kind and its start; a failure lasts 10 minutes and is
+  cleared by the next answer, a health poll included), which is how `Facts.HTTP` becomes "failing".
+- `transport.WithPath(ctx, HTTP|MQTT)` pins a job's transport: no failover, no rerouting. A command that starts
+  an upgrade or a restore (`Upgrade <x>`, or `WebGetConfig <x>` typed in the console on a custom build) is sent over MQTT only when the path is pinned
+  to MQTT; the generic router never starts one on its own.
+- The device is read once, the facts and the choice come from that snapshot, and the device is read again
+  right before an MQTT send; a changed topic, group topic, FullTopic or MQTT capability sends nothing.
+- Replies of secret commands (`cmdpolicy` verdict `Redact`) are scrubbed by the router on every path, MQTT and HTTP
+  alike (`cmdpolicy.ScrubReply`, #809).
+- `WithTrace(ctx)` records which transport carried the calls; the audit details of console commands,
+  power switches, settings writes and Make compliant carry it as `"via":"http"|"mqtt"` (`"http+mqtt"` when a job used both).
+- A write that can cut off a device reached over MQTT only (HTTP not usable: failing, or silent to the router's
+  `Status 11`; `cmdpolicy.CutOffName`: Topic, FullTopic,
+  GroupTopic, Prefix<n>, Mqtt host/port/user/password/client/fingerprint, `SetOption3 0`, `SetOption103`,
+  `SetOption132`) is published over MQTT only when the call carries `transport.WithCutOffConsent`, on the routed
+  path and after a failover alike; otherwise `ErrCutOff` ("not sent: this device is reached over MQTT only; changing X can cut
+  TasmoFleet off from it. Use the console, which asks to confirm"), nothing published, audit `via` "none". The
+  console sets the consent on the confirmation that showed the consequence; it shows it up front whenever HTTP is not
+  known to work (`app.reachedOnlyOverMQTT`: no fresh answer, not `HTTPOK`), and on the router's
+  `ErrCutOff` when HTTP went silent after its last answer; opening the console asks for an HTTP probe so a working
+  HTTP is usually fresh. Bulk commands are refused in the preview only for devices known to be reached over MQTT
+  only (`app.knownOnlyOverMQTT`: HTTP failing, MQTT usable); for the others the router decides per device. Make
+  compliant never sets it: `policy.Fixer.Apply` sends such lines last in chunks of their
+  own, a refusal is reported as `SkippedError` ("applied N; skipped Topic, MqttHost: reached over MQTT only (use the
+  console)"), the job succeeds for the rest and verifies only what was sent, and the preview lists them as skipped
+  for devices known to be reached over MQTT only.
+  The settings page reports the refusal per field.
+- A **console or bulk write whose arguments the audit hides** (`transport.ConfirmsRoute`: a change, not
+  `cmdpolicy.ShownInFull`) names its transport in its confirmation before anything is sent (#826, the product
+  owner's rule of 2026-11-14: the route stays MQTT first, the confirmation is honest about it). The console and the
+  bulk preview ask `Router.TypedRoute`, which takes `Command`'s own steps with the same inputs (the cheap HTTP state,
+  `writeOverMQTT`, `decide`); a job command is HTTP, and one the MQTT channel never publishes HTTP, or `None` (sent
+  nowhere: no sentence, a "Not sent" bulk row, left out of the run) while the device's HTTP is known to fail. Over MQTT the
+  sentence says the command is unencrypted (with a TLS broker URL: encrypted from TasmoFleet to the broker) and that
+  the broker delivers it to every client subscribed to the device's commands unless an ACL prevents that; over HTTP
+  that it is unencrypted. The console asks for every such command; the bulk preview has one row per transport with
+  how many devices. The confirmed send carries the route (`transport.WithRoute`), which `httpCommand` and `publish`
+  check: another transport, the failover after HTTP sent nothing and the move to HTTP after MQTT published nothing
+  included, sends nothing (`ErrRouteChanged`, audit `via` "none"), and the console asks again. The console and the
+  bulk run compare the sentences right before the send; a command job keeps MQTT as `Job.Transport` (HTTP otherwise)
+  and a retry keeps the job's route.
+- **Make compliant** (#606) follows the write path like any other write: `policy.Fixer.Apply` sends its Backlog
+  chunks (at most 8 lines, and a Backlog no longer than `cmdpolicy.MaxCommandLen`, 255 bytes, which the MQTT
+  channel takes; the restarting lines last) and then the one `Backlog SaveData <current>` through the router, so
+  for a device usable on our broker they go over MQTT first. A longer chunk would be refused by the channel and go
+  over HTTP although MQTT can carry it, and the router could not read a change of the MQTT connection in it. Over MQTT the channel answers a
+  Backlog once every queued command has answered or the replies fell quiet (`collectBacklog`, merged like the reply
+  /cm gives), so the save that follows is queued behind lines that ran; over HTTP it is queued behind them (#559).
+  A chunk with a line `cmdpolicy.CutOffName` names goes over MQTT too while HTTP answers the router's `Status 11`
+  right before (no lockout then, no question; the router marks the device and HTTP carries its next commands);
+  without that answer the router refuses it (`ErrCutOff`: Make compliant never carries the consent) and the fixer
+  sends the other lines of that chunk again and reports the rest as skipped (above). The restarting lines of a run
+  that holds such a line never join the last plain chunk, so every plain line has run when the router asks: a plain
+  `SetOption128 0` that closes HTTP to TasmoFleet runs before the question, not after it in the same Backlog. The
+  plan judges a restart by the value the device gets (`SetOption103 ON` is sent as `SetOption103 1`), as `Apply`
+  does, so such a line is never among the plain ones. The
+  question cannot cover a restarting line of the same chunk that changes how HTTP finds the device after the
+  restart (`Hostname`, or `SetOption55 0` that turns mDNS off, for a device TasmoFleet reaches by that name): a
+  residual risk. Every line Make compliant can send that cuts MQTT off either restarts the device, so it is in the
+  last chunks and no save follows it, or is a SetOption that restarts at 0 and 1 set to a value above 1, which
+  Tasmota v16 answers with Command Error and does not apply. Policy and the router read a name the same way, with
+  `cmdpolicy.ResolveName` (`MqttTLS` is `SetOption103` for both), and policy accepts only the name the device runs
+  (a synonym or a zero-padded SetOption is refused), so `cmdpolicy.CutOffName` sees every connection change a run
+  holds. A chunk MQTT published and the device did not confirm is an unknown
+  outcome: never sent again; the run stops there, the lines sent before it are saved (`saveAfterFailure`) and the
+  job fails saying the step may or may not have reached the device (a restarting chunk that holds a value the read-back can read is the exception, as over
+  HTTP: its silence is the restart, and the read-back decides; a restarting chunk without one stays an unknown outcome). Its lines never carry a secret: policy rules
+  refuse secret settings and URLs with a login (a policy is stored and shown in the clear), and `Apply` refuses
+  any stored line that is not a rule's canonical command.
+- `DownloadConfig` goes MQTT first under Choose's backup path (#607, 5.x); `RootPage` stays HTTP.
+
+Background GroupTopic read (`internal/app/grouptopic.go`): shortly after start and after a device is
+adopted, one bare `GroupTopic` per two seconds (through the router, which routes it as a read: MQTT first, HTTP
+where MQTT cannot serve the device; it answers all four group topics, #1005) for
+every device with a topic whose group topics were never read or are older than its last probe; a device that
+gave no answer is asked again after 10 s, 30 s, 2 min, then every 15 min, but at once when it comes online after a failed attempt. Offline devices are not asked. When no device needs a read the reader does not list the inventory for 30 s. The identity refresh reads
+`Status 1` and the bare `GroupTopic` too and stores all four. Right after the upgrade to 0.42 every device's
+GroupTopic2 to 4 are unread, so MQTT writes and transfers wait until the reader has asked each device once.
 
 ---
 
@@ -815,7 +962,7 @@ upstream language suffix. Guard rule 7 runs Select, so an unread language also s
 marked known by migration 0037 (identity_at set, and the identity of every stored job). A
 synthetic identity that stands for no device (the custom-upload file name) is built with `LanguageKnown`
 true. This mirrors the ESP32-S2 build choice (`ErrBuildChoiceNeeded`): never guess. The update preview
-offers the choice (WP-D2).
+offers the choice (#259).
 
 ### 7.3 Decide (update policy)
 
@@ -909,8 +1056,8 @@ known, variant `minimal` or `safeboot` (neither has `FileUpload`), a known safeb
 size <= 0. `UpLayoutHint` (`unknown`, `direct`, `safeboot`; from a read of `/up`, #30): `safeboot` (one app
 partition) is refused outright, because `MqttFileUploadValidate` calls `Update.begin` without the single-OTA
 handling of the web upload and the next update partition can be the running one. The other values never change
-the numeric decision. An unknown layout keeps the numeric rule until WP-D2/G1 have checked the Arduino core's
-Updater.
+the numeric decision. An unknown layout keeps the numeric rule. The Arduino core's Updater was never checked
+for it, and the engine refuses PushMQTT today (`ota/mqttpath.go`, #262).
 
 Derivation (SRC: Tasmota v16.0.0, `xdrv_02_1_mqtt_file.ino` `MqttFileUploadValidate`; `support_esp32.ino`):
 
@@ -1025,7 +1172,8 @@ the chosen release (from the index). The default is the detected variant.
 
 ### 8.5 Channels
 
-`stable` (releases) only. A `development` channel (ota.tasmota.com root) was planned and is not built.
+The upstream firmware index is used for stable releases only. The upstream development channel
+(ota.tasmota.com root) is not built. Development builds come only from the firmware builder (§8.7).
 
 ### 8.6 Custom firmware upload (M2)
 
@@ -1178,135 +1326,6 @@ the switch while Development is chosen and the switch is off. A build page shows
 
 ## 9. OTA state machine (package `ota`)
 
-### 6.6 The transport router (package `transport`, #256)
-
-`transport.Router` implements `tasmota.Client` and is `app.Services.Client`; `Services.HTTP` is the raw
-HTTP client with the router's failure memory attached, used by what measures or verifies HTTP (health
-poll, prober, MAC verifier, discovery scan). The router passes `Uploader` and `BootSwitcher` straight to
-HTTP. Rules:
-
-- A call whose Target has no device ID (scan, MAC verifier, address probe) is always HTTP.
-- A command that `cmdpolicy` classifies as a read follows `Paths.Commands`, any other command `Paths.Writes`
-  (5.x): both go over MQTT first for a device usable there, writes under the strict rule (#605).
-- **Writes while HTTP is not failing** (#605): over MQTT when `Choose` gives MQTT for writes; else HTTP first
-  (with the failover below). HTTP only when an operation cannot be done over MQTT or MQTT is not usable for the
-  device (the product owner's rule of 2026-11-14): what a write carries is no reason. A password, a key, a login in
-  the text, a `Template` and a change of the MQTT connection (`cmdpolicy.CutOffName`) go MQTT first like any other
-  write, from TasmoFleet's own code and from the console or a bulk command alike; the latter needs no consent while
-  HTTP is proven to work right then (one `Status 11` the router asks over HTTP right before, through the failure
-  memory but not the trace; an answer on record does not count, HTTP may have stopped since), because a device MQTT
-  loses after the change is reached over HTTP for the next command. Without that answer the consent rule below
-  applies as with HTTP failing. Once such a change was published after that answer (answered or not), or HTTP
-  carried it to a device on TasmoFleet's broker (an answer or a timeout: a refused Backlog, a device marked already,
-  a device whose MQTT commands went unanswered), the router marks the device (`Router.MQTTConnChanged`, read by the facts as `MQTTFacts.ConnChangedSince`): Tasmota restarts
-  after it with a clean disconnect, so its retained last will stays Online even when it cannot rejoin the broker,
-  and while the mark lasts `Choose` gives HTTP for its writes and reads while HTTP is not failing (the card says
-  why). The mark lasts 10 minutes after the last such change; an answer over MQTT to anything but such a change
-  ends it earlier, which only happens on paths that still use MQTT while it is set (a pinned job, HTTP failing). A
-  change sent with the consent sets none. Which command changes the MQTT connection is read as the device reads its
-  name (`cmdpolicy.ResolveName`, built from the pinned Tasmota catalogues): any case, the index as a number, every
-  SetOption synonym as its SetOption (`MqttTLS` is `SetOption103`). A secret is masked where it always was (audit and history:
-  `cmdpolicy.Redacted`; replies: `cmdpolicy.ScrubReply`), not routed. No write is kept HTTP first, Make
-  compliant included (#606, below). A write MQTT provably
-  did not publish (the channel refused it: a command that runs other commands such as `Json`, `Rule` with a rule
-  text, `If`, `WebSend`, `DevGroupSend`, `LoRaCommand`, a `Template` with a `CMND` key, or `Backlog2`/`Backlog3`,
-  Status 0; the bus was down; the
-  device offline by its LWT; the snapshot changed) is sent once over HTTP, never back to MQTT within the call. A
-  write MQTT published and the device did not answer (`tasmota.ErrTimeout`) is an unknown outcome: returned as
-  such, never sent again; while the caller still waits and HTTP is not failing it marks the device like an
-  unanswered read, so its next commands go over HTTP for 10 minutes. docs/security/mqtt-transport.md lists what still uses HTTP and why.
-- The power toggle (`devicecmd.Power`) calls the command channel itself, so it confirms the relay's state; it
-  publishes only where the router sends any other write MQTT first (`devicecmd.Options.WritesOverMQTT`, wired by the
-  app to `transport.Router.WritesOverMQTT`, the decision `Command` and `TypedRoute` take, #1053), else
-  it switches through the router. A switch the channel did not publish goes over HTTP once, pinned
-  (`WithPath(HTTP)`), so the router cannot publish it after all. A switch through the router is traced: its audit
-  `via` names the transport the router used. A device with an unread GroupTopic is switched over HTTP (before
-  #605 it was switched over MQTT whenever it was on our broker).
-- **Failover inside one call** from HTTP to MQTT happens only on `tasmota.NotSent(err)`: a refused
-  connection (the dial failed), an address outside DEVICE_NETWORKS, a 401 before execution, or a device
-  that refuses the HTTP API (SetOption128; for a _write_ only when the failure memory already held that
-  kind before the call, because the silence of a refusing handler can also follow a command that ran). A timeout, an unparsable answer or a connection dropped after
-  the request was written prove nothing and are never followed by an MQTT send. Never MQTT to HTTP after a
-  publish. Uploads never fail over.
-- Every HTTP outcome goes into `Memory` (the failure kind and its start; a failure lasts 10 minutes and is
-  cleared by the next answer, a health poll included), which is how `Facts.HTTP` becomes "failing".
-- `transport.WithPath(ctx, HTTP|MQTT)` pins a job's transport: no failover, no rerouting. A command that starts
-  an upgrade or a restore (`Upgrade <x>`, or `WebGetConfig <x>` typed in the console on a custom build) is sent over MQTT only when the path is pinned
-  to MQTT; the generic router never starts one on its own.
-- The device is read once, the facts and the choice come from that snapshot, and the device is read again
-  right before an MQTT send; a changed topic, group topic, FullTopic or MQTT capability sends nothing.
-- Replies of secret commands (`cmdpolicy` verdict `Redact`) are scrubbed by the router on every path, MQTT and HTTP
-  alike (`cmdpolicy.ScrubReply`, #809).
-- `WithTrace(ctx)` records which transport carried the calls; the audit details of console commands,
-  power switches, settings writes and Make compliant carry it as `"via":"http"|"mqtt"` (`"http+mqtt"` when a job used both).
-- A write that can cut off a device reached over MQTT only (HTTP not usable: failing, or silent to the router's
-  `Status 11`; `cmdpolicy.CutOffName`: Topic, FullTopic,
-  GroupTopic, Prefix<n>, Mqtt host/port/user/password/client/fingerprint, `SetOption3 0`, `SetOption103`,
-  `SetOption132`) is published over MQTT only when the call carries `transport.WithCutOffConsent`, on the routed
-  path and after a failover alike; otherwise `ErrCutOff` ("not sent: this device is reached over MQTT only; changing X can cut
-  TasmoFleet off from it. Use the console, which asks to confirm"), nothing published, audit `via` "none". The
-  console sets the consent on the confirmation that showed the consequence; it shows it up front whenever HTTP is not
-  known to work (`app.reachedOnlyOverMQTT`: no fresh answer, not `HTTPOK`), and on the router's
-  `ErrCutOff` when HTTP went silent after its last answer; opening the console asks for an HTTP probe so a working
-  HTTP is usually fresh. Bulk commands are refused in the preview only for devices known to be reached over MQTT
-  only (`app.knownOnlyOverMQTT`: HTTP failing, MQTT usable); for the others the router decides per device. Make
-  compliant never sets it: `policy.Fixer.Apply` sends such lines last in chunks of their
-  own, a refusal is reported as `SkippedError` ("applied N; skipped Topic, MqttHost: reached over MQTT only (use the
-  console)"), the job succeeds for the rest and verifies only what was sent, and the preview lists them as skipped
-  for devices known to be reached over MQTT only.
-  The settings page reports the refusal per field.
-- A **console or bulk write whose arguments the audit hides** (`transport.ConfirmsRoute`: a change, not
-  `cmdpolicy.ShownInFull`) names its transport in its confirmation before anything is sent (#826, the product
-  owner's rule of 2026-11-14: the route stays MQTT first, the confirmation is honest about it). The console and the
-  bulk preview ask `Router.TypedRoute`, which takes `Command`'s own steps with the same inputs (the cheap HTTP state,
-  `writeOverMQTT`, `decide`); a job command is HTTP, and one the MQTT channel never publishes HTTP, or `None` (sent
-  nowhere: no sentence, a "Not sent" bulk row, left out of the run) while the device's HTTP is known to fail. Over MQTT the
-  sentence says the command is unencrypted (with a TLS broker URL: encrypted from TasmoFleet to the broker) and that
-  the broker delivers it to every client subscribed to the device's commands unless an ACL prevents that; over HTTP
-  that it is unencrypted. The console asks for every such command; the bulk preview has one row per transport with
-  how many devices. The confirmed send carries the route (`transport.WithRoute`), which `httpCommand` and `publish`
-  check: another transport, the failover after HTTP sent nothing and the move to HTTP after MQTT published nothing
-  included, sends nothing (`ErrRouteChanged`, audit `via` "none"), and the console asks again. The console and the
-  bulk run compare the sentences right before the send; a command job keeps MQTT as `Job.Transport` (HTTP otherwise)
-  and a retry keeps the job's route.
-- **Make compliant** (#606) follows the write path like any other write: `policy.Fixer.Apply` sends its Backlog
-  chunks (at most 8 lines, and a Backlog no longer than `cmdpolicy.MaxCommandLen`, 255 bytes, which the MQTT
-  channel takes; the restarting lines last) and then the one `Backlog SaveData <current>` through the router, so
-  for a device usable on our broker they go over MQTT first. A longer chunk would be refused by the channel and go
-  over HTTP although MQTT can carry it, and the router could not read a change of the MQTT connection in it. Over MQTT the channel answers a
-  Backlog once every queued command has answered or the replies fell quiet (`collectBacklog`, merged like the reply
-  /cm gives), so the save that follows is queued behind lines that ran; over HTTP it is queued behind them (#559).
-  A chunk with a line `cmdpolicy.CutOffName` names goes over MQTT too while HTTP answers the router's `Status 11`
-  right before (no lockout then, no question; the router marks the device and HTTP carries its next commands);
-  without that answer the router refuses it (`ErrCutOff`: Make compliant never carries the consent) and the fixer
-  sends the other lines of that chunk again and reports the rest as skipped (above). The restarting lines of a run
-  that holds such a line never join the last plain chunk, so every plain line has run when the router asks: a plain
-  `SetOption128 0` that closes HTTP to TasmoFleet runs before the question, not after it in the same Backlog. The
-  plan judges a restart by the value the device gets (`SetOption103 ON` is sent as `SetOption103 1`), as `Apply`
-  does, so such a line is never among the plain ones. The
-  question cannot cover a restarting line of the same chunk that changes how HTTP finds the device after the
-  restart (`Hostname`, or `SetOption55 0` that turns mDNS off, for a device TasmoFleet reaches by that name): a
-  residual risk. Every line Make compliant can send that cuts MQTT off either restarts the device, so it is in the
-  last chunks and no save follows it, or is a SetOption that restarts at 0 and 1 set to a value above 1, which
-  Tasmota v16 answers with Command Error and does not apply. Policy and the router read a name the same way, with
-  `cmdpolicy.ResolveName` (`MqttTLS` is `SetOption103` for both), and policy accepts only the name the device runs
-  (a synonym or a zero-padded SetOption is refused), so `cmdpolicy.CutOffName` sees every connection change a run
-  holds. A chunk MQTT published and the device did not confirm is an unknown
-  outcome: never sent again; the run stops there, the lines sent before it are saved (`saveAfterFailure`) and the
-  job fails saying the step may or may not have reached the device (a restarting chunk that holds a value the read-back can read is the exception, as over
-  HTTP: its silence is the restart, and the read-back decides; a restarting chunk without one stays an unknown outcome). Its lines never carry a secret: policy rules
-  refuse secret settings and URLs with a login (a policy is stored and shown in the clear), and `Apply` refuses
-  any stored line that is not a rule's canonical command.
-- `DownloadConfig` goes MQTT first under Choose's backup path (#607, 5.x); `RootPage` stays HTTP.
-
-Background GroupTopic read (`internal/app/grouptopic.go`): shortly after start and after a device is
-adopted, one bare `GroupTopic` per two seconds (through the router, which routes it as a read: MQTT first, HTTP
-where MQTT cannot serve the device; it answers all four group topics, #1005) for
-every device with a topic whose group topics were never read or are older than its last probe; a device that
-gave no answer is asked again after 10 s, 30 s, 2 min, then every 15 min, but at once when it comes online after a failed attempt. Offline devices are not asked. When no device needs a read the reader does not list the inventory for 30 s. The identity refresh reads
-`Status 1` and the bare `GroupTopic` too and stores all four. Right after the upgrade to 0.42 every device's
-GroupTopic2 to 4 are unread, so MQTT writes and transfers wait until the reader has asked each device once.
-
 ### 9.1 Principles
 
 - One job per device, grouped in batches. Jobs are persisted, and every transition is
@@ -1343,7 +1362,7 @@ failed"; none of them touches firmware, so the Guard and the states below concer
 
 `scheduled` (waits for its start time, 9.4b), `queued`, `preflight`, `backup`, `set_ota_url`, `safeboot_switch` and `safeboot_recover` (push into
 safeboot only, below), `upgrade_issued`, `await_reboot`, `verify`,
-`restore_ota_url`, terminal `succeeded`, `failed`, `cancelled`. `Stage` is `minimal` or
+`restore_ota_url`, `applying` (the job kinds other than update, 9.1, while they work: Make compliant and a GPIO template send their commands, then `verify` reads them back; a command job sends its command; a backup job takes the backup; not an update state), terminal `succeeded`, `failed`, `cancelled`. `Stage` is `minimal` or
 `final`; staged jobs pass through `set_ota_url -> ... -> verify` twice.
 
 ### 9.3 Transition table
@@ -1375,7 +1394,7 @@ safeboot only, below), `upgrade_issued`, `await_reboot`, `verify`,
 | upgrade_issued                         | probe_online                                       | unchanged                                                                        | upgrade_issued                                                                                                   | probe after ProbeInterval                                           |
 | upgrade_issued                         | upgrade_report "Failed ..."                        | Attempt < Max                                                                    | set_ota_url                                                                                                      | set_ota_url                                                         |
 | upgrade_issued                         | upgrade_report "Failed ..."                        | Attempt = Max                                                                    | failure leg of restore_ota_url (below), LastError = the reason                                                   | probe_identity                                                      |
-| upgrade_issued                         | upgrade_report "Failed ... connection failed"      | not a push; any Attempt (D9)                                                     | failure leg of restore_ota_url (below), LastError = the reason ("the device cannot reach the firmware server")   | probe_identity                                                      |
+| upgrade_issued                         | upgrade_report "Failed ... connection failed"      | not a push; any Attempt (retry rule, 9.1)                                                     | failure leg of restore_ota_url (below), LastError = the reason ("the device cannot reach the firmware server")   | probe_identity                                                      |
 | upgrade_issued                         | timeout                                            | Attempt < Max                                                                    | set_ota_url                                                                                                      | set_ota_url                                                         |
 | upgrade_issued                         | timeout                                            | Attempt = Max                                                                    | failure leg of restore_ota_url (below), LastError = the reason ("device did not start the upgrade")              | probe_identity                                                      |
 | await_reboot                           | probe_offline                                      |                                                                                  | await_reboot                                                                                                     | probe after ProbeInterval                                           |
@@ -1453,14 +1472,14 @@ Refinements (implemented in `machine.go`, tests per row):
 - Entering auto-continue sets `AutoContinueSeen` and clears `SeenOffline`.
 - `Submit` is all-or-nothing: a `*RefusedError` (`errors.Is(err, ErrRefused)`) lists every
   refused device with its reason. `Cancel` on a terminal job -> `ErrNotActive`.
-- Approved additions (WP4b): `Engine.Hint(deviceID, report)` feeds MQTT
+- Additions: `Engine.Hint(deviceID, report)` feeds MQTT
   `stat/<t>/UPGRADE` reports; `Engine.CancelBatch(batchID)`.
 
 **No power restore** (#551, 0.28.0). The engine never reads or switches relays around an update:
 no `Power<n>` command, no Status 11 for relays, no PulseTime/Interlock/ShutterRelay reads, no
 `restore_power` state, no "Power after update" choice. What a device does with its relays after
 the reboot is its own setting: `SetOption0 1` (save the relay state), `PowerOnState 3` (keep the
-last state) and `SaveData 1`. The README says so ("What TasmoFleet changes on your devices"), the
+last state) and `SaveData 1`. `docs/device-changes.md` says so (linked from the README), the
 Policy rule template "Restore power after an outage" sets `PowerOnState 3`. Migration 0042 ended
 jobs that were waiting in `restore_power` as `succeeded` (with a job event) and deleted the stored
 `OTA_POWER_MAX_AGE`; the power columns of `ota_jobs` (0007, 0008) stay unused. The research notes
@@ -1580,7 +1599,7 @@ An update job can wait for a start time (0.36.0). The preview chooses it (#604);
   `now - start <= grace` (the boundary of `schedule.Plan`: 60:00 late runs, 60:01 does not), `Missed`
   after; a zero `start` is `Run`.
 
-### 9.5 Timeouts and limits (defaults, configurable)
+### 9.5 Timeouts and limits (fixed defaults in `ota.DefaultConfig`; only `OTA_PARALLEL` is a setting)
 
 | Name           | Default                          | Reason                                                                                                              |
 | -------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -3272,8 +3291,8 @@ on a real fleet.
 **M2 parity**: device list live state + toggle, console, settings editor, bulk commands
 
 - templates, restart, autoscan + MQTT discovery, policy/drift view, backup diff +
-  restore, custom firmware upload, web import, notifications (§14.5). Planned and not built: the development channel
-  and fleet settings templates (§8.5, §14.2).
+  restore, custom firmware upload, web import, notifications (§14.5). Planned and not built: the upstream development
+  channel and fleet settings templates (§8.5, §14.2).
   Exit criterion: TasmoAdmin can be retired.
 
 **M3**: Home Assistant add-on with ingress auth. Done: the public GitHub repository

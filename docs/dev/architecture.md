@@ -54,6 +54,8 @@ internal/testutil/quarantine  quarantine.Test for flaky Go tests
 internal/testutil/redactguard  a client wrapper that masks replies like the router and fails a read that sends a bare secret command (#809)
 internal/testutil/flipdns     a loopback DNS server whose answer changes after the first lookup, and a host behind each address (#1461)
 internal/discovery, policy   MQTT-first and scan discovery; policy rules and outcomes
+internal/schedule             weekday-and-time-of-day schedule shared by scheduled backups, snapshots and updates (spec 9.4b, 12.6, 12.7)
+internal/templates            GPIO templates tab of the Policy page: reads Module and Template, plans and starts the apply transaction (#327)
 internal/notify              webhook, SMTP and Web Push notifications for finished updates, failed scheduled backups and snapshots (#249, #610; spec 14.5)
 internal/deps            build-tagged file pinning third-party modules in go.mod (maintainer only)
 ```
