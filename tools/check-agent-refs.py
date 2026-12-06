@@ -17,7 +17,7 @@ import sys
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 SKIP_DIRS = {".git", "node_modules", "test-results", "playwright-report"}
-GENERATED = {"mutation-report.json", "coverage.out", "_test.go"}  # written by a run, never committed; a suffix, not a file
+GENERATED = {"mutation-report.json", "_test.go"}  # written by a run, never committed; a suffix, not a file
 EXT = r"(?:md|ya?ml|sh|py|go|templ|json|mjs|sql|txt|csv)"
 
 docs = [p for p in [root / "CLAUDE.md", *sorted((root / "docs" / "dev").glob("*.md"))] if p.is_file()]

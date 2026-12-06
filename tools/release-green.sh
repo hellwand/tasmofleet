@@ -3,7 +3,8 @@
 # so the tag run does not check it again. Fails, with the reason, unless SHA has
 #   1. a successful check run "required" of pr.yml (the one status branch protection demands), and
 #   2. a successful main.yml run (push to main) whose jobs all succeeded; only ghcr-cleanup (registry
-#      housekeeping after the image), cache-prune (the Go cache housekeeping, #692) and ha-app (the Home Assistant app image, #522) may fail without holding a release.
+#      housekeeping after the image), cache-prune (the Go cache housekeeping, #692), ha-app (the Home Assistant app image, #522)
+#      and builder-image (the optional firmware builder image, #896) may fail without holding a release.
 # Main moves only by a fast-forward push of a PR head (docs/dev/pull-requests.md),
 # so the SHA of the tagged commit is the PR head and both are found under it.
 #

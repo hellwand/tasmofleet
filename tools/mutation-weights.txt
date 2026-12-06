@@ -1,4 +1,4 @@
-# Mutation shard weights, see tools/mutation-weights.sh. Line: <pkg> <file> <runnable mutants> [seconds per mutant x 100, overriding the package cost]. Counts from a gremlins dry run of 2026-11-16.
+# Mutation shard weights, see tools/mutation-weights.sh. Line: <pkg> <file> <runnable mutants> [seconds per mutant x 100, overriding the package cost]. Counts from a gremlins dry run of 2026-12-06 (the per-file overrides kept from before).
 # "cost <pkg> <seconds per mutant x 100>" and the per-file overrides: the earlier ones scaled per package by measured over estimated seconds in the weekly runs 41510561121 (2026-11-02), 42542151416 (2026-11-09), 43309125119 (2026-11-12), 43783436076 (2026-11-16, shard 4/5 cancelled: restore files.go and lockout.go were set to the rate of replace.go + restore.go, 6.6 s per mutant), and 43864762631 (2026-11-16, manual run of this branch with 8 shards, all complete: policy x1.32, and mqttcmd channel.go, restore files.go, lockout.go and flow.go set to their measured seconds per mutant).
 # "setup <seconds x 100>": what a shard pays once per package it mutates, besides the mutants (test build, coverage run): 22 s, the mean of 29 package runs of 43783436076 (6 to 37 s). See tools/mutation-shard.sh.
 # 2026-11-20 (#1058): the tests of internal/mqttcmd and internal/restore run in parallel (t.Parallel), so their cost lines and per-file overrides are the earlier ones scaled by a conservative speed-up, rounded up. Basis: gremlins v0.6.0, 3 workers, GOMAXPROCS=4 (the CI runner has 4 vCPU), timeout coefficient 20, before and after on the same machine, identical killed/lived sets. Gremlins runs go test -failfast, so most mutants die early and the per-mutant build time dominates; the speed-up is much smaller than that of go test alone. mqttcmd correlate.go 317 s -> 252 s (x0.79, used for that file), restore lockout.go 344 s -> 233 s (x0.68, used for that file); every other file and both cost lines: x0.8 (mqttcmd) and x0.7 (restore), unmeasured at GOMAXPROCS=4 (a local run at the default GOMAXPROCS gave x0.22 for backlog.go and x0.53 for restore.go, which does not carry over to the CI runner). Rounded up on purpose: an estimate too low overloads a shard (#886). An estimate, not a weekly run: replace both with the measured seconds per mutant of the next weekly run.
@@ -11,73 +11,79 @@ cost internal/mqttcmd 553
 cost internal/transport 80
 cost internal/tasmota 292
 cost internal/restore 1119
-internal/fwselect decide.go 10 28
-internal/fwselect detect.go 48 28
+internal/fwselect decide.go 26 28
+internal/fwselect detect.go 57 28
 internal/fwselect family.go 15 41
 internal/fwselect fwselect.go 3 41
-internal/fwselect guard.go 32 28
+internal/fwselect guard.go 33 28
 internal/fwselect image.go 6 28
-internal/fwselect language.go 4
-internal/fwselect mqttupload.go 12 40
+internal/fwselect language.go 7
+internal/fwselect mqttupload.go 20 40
 internal/fwselect plan.go 12 28
-internal/fwselect select.go 45 41
-internal/ota backupjob.go 15 160
+internal/fwselect select.go 69 41
+internal/ota backupjob.go 11 160
 internal/ota batchopts.go 4 123
-internal/ota commandjob.go 20 147
-internal/ota deviceapi.go 31 239
-internal/ota engine.go 190 215
-internal/ota engine_safeboot.go 1 150
-internal/ota machine.go 81 123
+internal/ota commandjob.go 23 147
+internal/ota deviceapi.go 33 239
+internal/ota engine.go 199 215
+internal/ota engine_safeboot.go 4 150
+internal/ota machine.go 99 123
 internal/ota machine_safeboot.go 22 239
-internal/ota mqttpath.go 8 242
-internal/ota policyjob.go 51 172
-internal/ota push.go 18 160
+internal/ota mqttpath.go 21 242
+internal/ota policyjob.go 62 172
+internal/ota push.go 19 160
 internal/ota rowgone.go 0
 internal/ota scheduled.go 14
-internal/ota templatejob.go 85
+internal/ota templatejob.go 93
 internal/policy decoded.go 9 284
 internal/policy firmware.go 2
-internal/policy fix.go 91 161
-internal/policy plan.go 10 230
-internal/policy policy.go 49 230
-internal/policy rules.go 25 230
-internal/policy template.go 115
-internal/cmdpolicy cmdpolicy.go 143 27
+internal/policy fix.go 88 161
+internal/policy levels.go 10
+internal/policy plan.go 9 230
+internal/policy policy.go 52 230
+internal/policy rules.go 33 230
+internal/policy template.go 124
+internal/cmdpolicy cmdpolicy.go 192 27
 internal/cmdpolicy doc.go 0
-internal/cmdpolicy policyrule.go 6 41
+internal/cmdpolicy policyrule.go 8 41
 internal/cmdpolicy scrub.go 26 41
 internal/cmdpolicy secret.go 0
-internal/mqttcmd backlog.go 12 545
-internal/mqttcmd channel.go 36 1512
-internal/mqttcmd correlate.go 58 324
+internal/mqttcmd backlog.go 24 545
+internal/mqttcmd channel.go 48 1512
+internal/mqttcmd correlate.go 103 324
 internal/mqttcmd doc.go 0
-internal/mqttcmd filedownload.go 64 792
+internal/mqttcmd filedownload.go 92 792
+internal/mqttcmd filetest.go 1
 internal/mqttcmd info.go 10 465
-internal/mqttcmd upload.go 81 545
-internal/transport choose.go 78 59
-internal/transport configupload.go 25 101
+internal/mqttcmd upload.go 97 545
+internal/transport choose.go 141 59
+internal/transport configupload.go 21 101
 internal/transport explain.go 0
 internal/transport facts.go 0
-internal/transport files.go 13
+internal/transport files.go 30
 internal/transport mac.go 5
-internal/transport memory.go 2 87
+internal/transport memory.go 4 87
+internal/transport passwordtest.go 8
 internal/transport reasons.go 0
 internal/transport rootpage.go 15 87
-internal/transport router.go 118 59
+internal/transport router.go 134 59
+internal/transport topiccheck.go 4
 internal/transport topicmarks.go 4
 internal/transport topics.go 5 87
-internal/tasmota client.go 57 309
+internal/transport writecheck.go 21
+internal/tasmota client.go 73 309
 internal/tasmota configrestore.go 13 249
-internal/tasmota filesystem.go 127 193
+internal/tasmota filesystem.go 114 193
 internal/tasmota networks.go 2 299
-internal/tasmota parse.go 28 222
+internal/tasmota parse.go 27 222
 internal/tasmota safeboot.go 8 299
 internal/tasmota status.go 0
 internal/tasmota tasmota.go 1 767
-internal/tasmota upload.go 33 331
-internal/restore files.go 101 308
-internal/restore flow.go 119 294
-internal/restore lockout.go 71 497
-internal/restore replace.go 98 434
+internal/tasmota upload.go 35 331
+internal/restore files.go 118 308
+internal/restore flow.go 133 294
+internal/restore lockout.go 74 497
+internal/restore replace.go 101 434
 internal/restore restore.go 41 419
 internal/restore steps.go 2 434
+internal/tasmotaver version.go 11

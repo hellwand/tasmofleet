@@ -1,11 +1,14 @@
-# Every quality gate has a target. CI runs exactly these targets (tiers: docs/dev/ci-tiers.md, gates: docs/dev/testing.md).
-#   make check     FAST tier, run before every commit (templ, fmt, vet, lint, unit and integration
-#                  tests from the go test cache, vuln, build; lint includes staticcheck)
-#   make quick     inner loop between two edits: only the packages changed since origin/main and
-#                  their importers; make check stays the gate before a commit
+# Every quality gate has a target (tiers: docs/dev/ci-tiers.md, gates: docs/dev/testing.md); CI runs these
+# targets, and the links job of pr.yml runs the same script as make doc-links.
+#   make check     FAST tier, run before every commit: the prerequisites of the check target below (templ,
+#                  fmt, vet, lint with staticcheck, deadcode, unit, Node and integration tests from the go
+#                  test cache, doc links, agent refs, shards, migrations, changelog fragments, vuln, build)
+#   make quick     inner loop between two edits: fmt, vet, lint and the tests of the packages changed since
+#                  CHANGED_BASE and their importers; make check stays the gate before a commit
 #   make e2e-core  FAST tier: the Playwright tests tagged @core
 #   make safety    FAST tier when a safety-critical package changed (race, diff coverage, revert check)
-#   make ci        FULL tier: check + race + mutation + all e2e (nightly, release tags)
+#   make ci        FULL tier locally: the gates of nightly.yml and weekly.yml together (check + race + mutation
+#                  + all e2e + catalogue and docs-anchors checks; the quarantine runs are separate; tags run no tests)
 #
 # Tools are pinned in tools/go.mod and run with `go tool -modfile=tools/go.mod`,
 # so no global installs are needed (first run builds them, then they are cached).
@@ -42,7 +45,8 @@ BIN       := bin
 MUTATION := ./internal/fwselect:90 ./internal/ota:85 ./internal/policy:85 ./internal/cmdpolicy:90 ./internal/mqttcmd:85 ./internal/transport:90 ./internal/tasmota:85 ./internal/restore:80 ./internal/tasmotaver:90
 
 # Safety-critical packages (docs/dev/safety-rules.md: guard, OTA engine, device client and
-# credentials, accounts, trusted proxies, per-device operation lock) plus the mutation packages. A
+# credentials, accounts, trusted proxies, per-device operation lock; firmware builder client, #895,
+# #896) plus the mutation packages. A
 # pull request that changes one of them runs their race tests and the diff coverage gate
 # (make safety BASE=<ref>) in the FAST tier; pr.yml reads this list.
 SAFETY := ./internal/fwselect ./internal/ota ./internal/tasmota ./internal/secretbox ./internal/auth ./internal/httpx ./internal/policy ./internal/cmdpolicy ./internal/mqttcmd ./internal/transport ./internal/restore ./internal/devlock ./internal/tasmotaver ./internal/builder
@@ -57,14 +61,15 @@ E2E_ARGS  ?=
 CHANGED_BASE ?= origin/main
 export CHANGED_BASE
 
-.PHONY: agent-refs quick integration-guard shards-check-changed catalogue catalogue-src catalogue-check docs-anchors docs-anchors-check demo pages demo-media check ci templ templ-check fmt fmt-check vet staticcheck lint deadcode test scripts-test shards-check race integration mutation mutation-changed mutation-sum mutation-plan safety safety-race diff-cover revert-check mqtt-acl-check test-quarantine e2e e2e-core e2e-quarantine e2e-deps visual visual-parity smoke-shots styleguide-docs vuln build dist image changelog-check changelog-assemble changelog-fragments-check changelog-fragment-gate release-pr-check changelog-title migration-guard migration-append-only changelog-notes clean tools
+.PHONY: agent-refs quick integration-guard shards-check-changed catalogue catalogue-src catalogue-check docs-anchors docs-anchors-check demo pages demo-media check ci templ templ-check fmt fmt-check vet staticcheck lint deadcode test scripts-test shards-check race integration mutation mutation-changed mutation-sum mutation-plan safety safety-race diff-cover revert-check mqtt-acl-check test-quarantine e2e e2e-core e2e-quarantine e2e-deps visual visual-parity smoke-shots styleguide-docs vuln build dist image changelog-check changelog-assemble changelog-fragments-check changelog-fragment-gate release-pr-check changelog-title migration-guard migration-append-only changelog-notes clean doc-links
 
 # golangci-lint runs staticcheck with its defaults (.golangci.yml), so check does not run it a second time;
-# the staticcheck target stays for single runs and CI. go vet stays: golangci-lint skips generated files,
+# the staticcheck target stays for single runs; CI does not run it. go vet stays: golangci-lint skips generated files,
 # and go vet is the only check left for the *_templ.go files.
-check: templ-check fmt-check vet lint deadcode test scripts-test agent-refs shards-check-changed migration-append-only changelog-fragments-check integration vuln build
+check: templ-check fmt-check vet lint deadcode test scripts-test doc-links agent-refs shards-check-changed migration-append-only changelog-fragments-check integration vuln build
 
-# Unit tests of the registry cleanup's version selection (pure, no registry access). The glob is
+# Node tests of the repository tooling (scripts/*.test.mjs): the tools/ and scripts/ helpers, release and gate
+# targets of this Makefile, workflow guards and the pure parts of internal/web/static JS. The glob is
 # expanded by the shell: since Node 21 `node --test scripts/` no longer takes a directory (#477).
 # The tests run with a TMPDIR of their own, and the target fails when they leave anything in it (#552): the
 # temp dirs of an agent's afternoon of runs filled a tmpfs /tmp.
@@ -78,6 +83,10 @@ scripts-test:
 # CLAUDE.md and docs/dev name files, make targets and docs; fails when one of them does not exist (#526). The CI link job runs it too.
 agent-refs:
 	python3 -I tools/check-agent-refs.py .
+
+# Relative links in every Markdown file point to files that exist. The required links job of pr.yml runs the same script.
+doc-links:
+	python3 -I tools/check-doc-links.py .
 
 # CI splits the FULL tier's race run (tools/race.sh, RACE_SHARD=i/2) and mutation run
 # (MUTATION_SHARD=i/MUTATION_CI_SHARDS, tools/mutation-shard.sh) into shards. Fails when a package
@@ -109,7 +118,7 @@ shards-check-changed:
 mutation-plan:
 	@tools/mutation-shard.sh plan $(MUTATION_CI_SHARDS)
 
-ci: check race mutation e2e catalogue-check
+ci: check race mutation e2e catalogue-check docs-anchors-check
 
 # templ components (internal/web/ui, internal/web) are committed together with their generated
 # *_templ.go, so go build and the Dockerfile need no generator. `make templ` regenerates them;
@@ -125,10 +134,10 @@ templ-check:
 	for t in $$(find internal -name '*.templ'); do [ -f "$${t%.templ}_templ.go" ] || { echo "templ-check: $$t has no generated file" >&2; exit 1; }; done
 
 fmt:
-	gofmt -w cmd internal
+	gofmt -w cmd internal changelog.go
 
 fmt-check:
-	@out="$$(gofmt -l cmd internal tools)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@out="$$(gofmt -l cmd internal changelog.go)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 vet:
 	$(NICE) $(GO) vet ./...
@@ -213,7 +222,8 @@ integration-guard:
 # make quick (#491): the inner loop between two edits. fmt-check, go vet, golangci-lint and go test run on the
 # packages changed since CHANGED_BASE (uncommitted and untracked files included) and on every package that
 # imports them (tools/affected-packages.sh); the integration tests run only when one of their packages is
-# among them. Not run: templ-check, scripts-test, shards-check, migration-append-only, vuln, build. make check is the gate before a commit.
+# among them. Not run: templ-check, deadcode, scripts-test, doc-links, agent-refs, shards-check, migration-append-only,
+# changelog-fragments-check, vuln, build. make check is the gate before a commit.
 quick:
 	@pkgs=$$(tools/affected-packages.sh) || exit 1; \
 	[ -n "$$pkgs" ] || { echo "quick: no Go package affected since $(CHANGED_BASE)"; exit 0; }; \
@@ -228,8 +238,8 @@ quick:
 	if [ -z "$$ints" ]; then echo "quick: integration skipped, no integration package affected"; \
 	else $(MAKE) --no-print-directory integration INTEGRATION_PKGS="$$ints"; fi
 
-# Sharding (CI): with MUTATION_SHARD=i/n and MUTATION_COUNTS=<dir>, mutation and mutation-changed
-# mutate only shard i of every package's files and write the counts to <dir>/<package name>;
+# Sharding (CI, the weekly run): with MUTATION_SHARD=i/n and MUTATION_COUNTS=<dir>, mutation
+# mutates only shard i of every package's files and write the counts to <dir>/<package name>;
 # "make mutation-sum MUTATION_COUNTS=<dir> MUTATION_SHARDS=n" then gates each package on the sum
 # of its n shards (tools/mutation-gate.sh --sum), exactly as an unsharded run would.
 MUTATION_SHARD  ?=
@@ -245,12 +255,11 @@ mutation:
 # Mutation gate only for the MUTATION packages with changes since BASE (a git
 # ref), and in those only the mutants on the changed lines (tools/mutation-gate.sh, "Diff scope", #475).
 # Optional and local: no PR waits for it any more (#555); the weekly run is the full "mutation".
-# Without a usable BASE every package runs, whole.
+# Without a usable BASE every package runs, whole. Not sharded.
 mutation-changed:
 	@if [ -z "$(BASE)" ] || ! changed=$$(CHANGED_BASE="$(BASE)" tools/changed-files.sh); then \
 	  echo "mutation-changed: no usable BASE ($(BASE)), running all packages"; $(MAKE) --no-print-directory mutation; exit $$?; \
 	fi; \
-	$(if $(MUTATION_SHARD),mkdir -p "$(MUTATION_COUNTS)";) \
 	ran=0; \
 	for e in $(MUTATION); do \
 	  p=$${e%%:*}; d=$${p#./}; \
@@ -260,14 +269,12 @@ mutation-changed:
 
 # Gate of a sharded run: MUTATION_COUNTS holds one directory per shard (CI artifacts). First the report
 # (tools/mutation-report.sh: job summary and MUTATION_COUNTS/mutation-report.json, written whatever the
-# gate decides). A package without counts was not run (unchanged); with MUTATION_ALL=1 (the full run)
-# every package must have them. A package with counts from fewer than MUTATION_SHARDS shards fails.
+# gate decides). Every package must have counts from all MUTATION_SHARDS shards; one with fewer, or none, fails.
 mutation-sum:
 	@test -n "$(MUTATION_COUNTS)" && test -n "$(MUTATION_SHARDS)" || { echo "usage: make mutation-sum MUTATION_COUNTS=<dir> MUTATION_SHARDS=n" >&2; exit 2; }; \
 	tools/mutation-report.sh "$(MUTATION_COUNTS)" $(MUTATION) || echo "::warning::mutation-report failed; the gate below still decides" >&2; \
 	for e in $(MUTATION); do \
 	  p=$${e%%:*}; files=$$(ls "$(MUTATION_COUNTS)"/*/"$$(basename $$p)" 2>/dev/null || true); n=$$(echo "$$files" | grep -c . || true); \
-	  if [ "$$n" = 0 ] && [ "$(MUTATION_ALL)" != 1 ]; then echo "== mutation $$p: not run (unchanged)"; continue; fi; \
 	  [ "$$n" = "$(MUTATION_SHARDS)" ] || { echo "mutation-sum: $$p has counts from $$n of $(MUTATION_SHARDS) shards" >&2; exit 1; }; \
 	  tools/mutation-gate.sh --sum "$$p" "$${e##*:}" $$files || exit 1; \
 	done
@@ -386,16 +393,21 @@ visual-parity:
 demo: build
 	cd e2e && nice -n 10 npx playwright test --project=demo --workers=1 -g "static demo site"
 
-# The GitHub Pages artifact (pages.yml): the website in site/ at the root, the demo in demo/ and the
-# website's pictures in assets/ (the screenshots and the animations of demo-media, so they show the
-# UI of the build that is published, #859). Fails when site/index.html is missing, so the root can never be
-# published empty, and when the page links a file the artifact lacks (scripts/pages-check.mjs).
+# The GitHub Pages artifact (pages.yml): the website in site/ at the root, the demo in demo/ and in assets/
+# the website's shared files and pictures. The favicon and wordmarks come from assets/branding and the Geist
+# fonts with their licence from internal/web/static, so a logo or font change reaches the website (site/ keeps
+# no copy); the screenshots and the animations come from demo-media, so they show the UI of the build that is
+# published (#859). Fails when site/index.html is missing, so the root can never be
+# published empty, and when the page or its stylesheet needs a file the artifact lacks (scripts/pages-check.mjs).
 pages: demo demo-media
 	test -f site/index.html || { echo "pages: site/index.html is missing" >&2; exit 1; }
 	rm -rf dist/pages
 	mkdir -p dist/pages
 	cp -R site/. dist/pages/
 	cp -R dist/demo dist/pages/demo
+	mkdir -p dist/pages/assets
+	cp assets/branding/favicon.svg assets/branding/wordmark.svg assets/branding/wordmark-dark.svg dist/pages/assets/
+	cp internal/web/static/geist-latin.woff2 internal/web/static/geist-mono-latin.woff2 internal/web/static/geist-OFL.txt dist/pages/assets/
 	cp -R dist/media/. dist/pages/assets/
 	touch dist/pages/.nojekyll
 	node scripts/pages-check.mjs dist/pages
@@ -509,7 +521,7 @@ changelog-check:
 	@test -n "$(TAG)" || { echo "usage: make changelog-check TAG=vX.Y.Z" >&2; exit 2; }
 	@v='$(TAG)'; v=$${v#v}; \
 	grep -Eq "^## $$(printf '%s' "$$v" | sed 's/[.]/[.]/g')( \"[^\"]+\")?( \(.*\))?$$" CHANGELOG.md || { \
-		echo "CHANGELOG.md has no section '## $$v' for tag $(TAG): run make changelog-assemble first (CLAUDE.md \"Releases\")" >&2; exit 1; }
+		echo "CHANGELOG.md has no section '## $$v' for tag $(TAG): run make changelog-assemble first (docs/dev/releasing.md)" >&2; exit 1; }
 
 # The release commit rides in the merge train (docs/dev/releasing.md, #556): when CHANGELOG.md has a
 # "## X.Y.Z ..." section that BASE does not have, run the tag guards for that tag now, so the tag run
@@ -579,9 +591,6 @@ changelog-notes: changelog-check
 	@v='$(TAG)'; v=$${v#v}; \
 	awk -v v="$$v" '$$0 == "## " v || index($$0, "## " v " ") == 1 { on = 1; next } \
 		on && /^## / { exit } on' CHANGELOG.md
-
-tools:
-	$(TOOL) -n staticcheck >/dev/null
 
 clean:
 	rm -rf $(BIN) e2e/test-results e2e/playwright-report

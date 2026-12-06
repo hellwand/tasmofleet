@@ -4,8 +4,9 @@
 #
 #   tools/deadcode-check.sh
 #
-# deadcode (golang.org/x/tools/cmd/deadcode) builds the call graph from the mains of ./... (the server,
-# the catalogue generator, the dev environment and the revert helper) without their tests. golangci-lint's
+# deadcode (golang.org/x/tools/cmd/deadcode) builds the call graph from every package main under cmd/ (the
+# server, the firmware builder and its health probe, the catalogue generator, the dev environment and the
+# revert helper) without their tests. golangci-lint's
 # unused skips exported names, so an exported function that only its own test calls passes every other
 # check; this one catches it. -generated includes generated code (the templ components in *_templ.go);
 # without it deadcode skips every file with a "Code generated" header. A function that only a main used for development reaches counts as live

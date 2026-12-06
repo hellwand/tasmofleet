@@ -7,10 +7,10 @@
 # A test seam: another package's tests cannot read backup's private context key.
 ^github\.com/hellwand/tasmofleet/internal/backup RunFrom$ # the ota test fakes (engine_test.go, backupjob_test.go) read the Run the engine attached to a context
 
-# The simulator's test API: used by tests only; the server and the dev environment use the rest.
+# The simulator's test API: used by tests only; the dev environment (cmd/tasmofleet-devenv) uses the rest.
 ^github\.com/hellwand/tasmofleet/internal/simulator Broker\.Publish$ # test API: a test injects a message into the simulated broker
 ^github\.com/hellwand/tasmofleet/internal/simulator Broker\.Subscribe$ # test API: a test listens on the simulated broker
-^github\.com/hellwand/tasmofleet/internal/simulator NewFleet$ # test API: a test starts an empty fleet (the server and the dev environment use NewFleetWith)
+^github\.com/hellwand/tasmofleet/internal/simulator NewFleet$ # test API: a test starts an empty fleet (the dev environment uses NewFleetWith)
 
 # Test kits (internal/testutil): imported by _test.go files only, so no main reaches any of them.
 ^github\.com/hellwand/tasmofleet/internal/testutil/oidcmock .+$ # test kit: the mock OIDC provider; its tests-only helpers are not reached from a main

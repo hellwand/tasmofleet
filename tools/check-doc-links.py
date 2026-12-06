@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check relative links in Markdown files: every target file must exist.
 
-Used by the docs-only CI workflow. External links are not fetched (CI has no
+Run by the links job of pr.yml on every pull request (part of required)
+and by make doc-links (part of make check). External links are not fetched (CI has no
 business depending on third-party sites); anchors are not checked.
 Usage: tools/check-doc-links.py [root]
 """

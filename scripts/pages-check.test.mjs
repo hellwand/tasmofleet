@@ -53,9 +53,15 @@ test("a committed screenshot in the website source is refused", () => {
   assert.match(r.stderr, /assets\/dashboard\.png: a committed picture/);
 });
 
-test("fonts, wordmarks and the favicon are source files, not pictures", () => {
-  const d = tree({ "assets/geist-latin.woff2": "f", "assets/wordmark.svg": "<svg/>", "assets/favicon.svg": "<svg/>" });
-  assert.equal(run("--source", d).status, 0);
+// site/ holds no assets/ at all: make pages copies the favicon and wordmarks from assets/branding and the fonts
+// from internal/web/static, so a logo or font change reaches the website. A copy committed in site/assets kept the
+// old file after such a change. The first test above runs this check on the real site/ and is what enforces it.
+test("a committed copy of a shared file (font, wordmark, favicon) in the website source is refused", () => {
+  const d = tree({ "index.html": page, "assets/geist-latin.woff2": "f", "assets/favicon.svg": "<svg/>" });
+  const r = run("--source", d);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /assets\/geist-latin\.woff2: a committed copy/);
+  assert.match(r.stderr, /assets\/favicon\.svg: a committed copy/);
 });
 
 test("a complete Pages artifact passes (outside links, anchors and query strings are not files)", () => {
@@ -73,4 +79,14 @@ test("an empty animation is refused (a failed conversion must not publish)", () 
   const r = run(tree({ ...complete, "assets/demo.webp": "" }));
   assert.equal(r.status, 1);
   assert.match(r.stderr, /links assets\/demo\.webp \(empty\)/);
+});
+
+// A font the stylesheet loads is as much a part of the page as a picture: geist-mono-latin.woff2 is named only in
+// style.css, so a check of the index.html links alone would publish the page without it.
+test("a file a linked stylesheet loads with url() and the artifact lacks is refused", () => {
+  const css = '@font-face { src: url("assets/geist-mono-latin.woff2") format("woff2"); }';
+  const r = run(tree({ ...complete, "style.css": css }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /style\.css loads assets\/geist-mono-latin\.woff2 \(missing\)/);
+  assert.equal(run(tree({ ...complete, "style.css": css, "assets/geist-mono-latin.woff2": "f" })).status, 0);
 });

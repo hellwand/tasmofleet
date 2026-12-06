@@ -5,7 +5,7 @@ package tasmofleet
 
 import _ "embed" // for go:embed
 
-// Changelog is CHANGELOG.md as built into this binary (What's new, design v2 N5).
+// Changelog is CHANGELOG.md as built into this binary (the What's new page, internal/changelog).
 //
 //go:embed CHANGELOG.md
 var Changelog string

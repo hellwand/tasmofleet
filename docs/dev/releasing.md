@@ -51,9 +51,10 @@ remembers to renew it, and the project page showed the UI of 0.28.0 next to a de
   `e2e/tests/demo-site.spec.ts` with `DEMO_MEDIA=1`: the cleaned-up fleet, four screenshots and two videos, which
   `ffmpeg` converts to the animations) from the tagged commit. The pictures land in `dist/pages/assets/`:
   `dashboard.png`, `devices.png`, `device-settings.png`, `policy-editor.png`, `demo.webp`, `tour.webp`. So the website, the demo
-  and the pictures always show the UI of the release that was published, and `site/assets` keeps only fonts, the
-  wordmarks and the favicon. `scripts/pages-check.mjs` fails `make pages` when `site/index.html` links a file the
-  artifact lacks, and `make scripts-test` fails when a picture is committed under `site/`.
+  and the pictures always show the UI of the release that was published. `make pages` copies the favicon and the
+  wordmarks from `assets/branding/` and the fonts from `internal/web/static/` next to them; `site/` keeps no copy.
+  `scripts/pages-check.mjs` fails `make pages` when `site/index.html` or its stylesheet needs a file the artifact
+  lacks, and `make scripts-test` fails when a picture or an `assets/` folder is committed under `site/`.
 - **The README links those published files** (`https://hellwand.github.io/tasmofleet/assets/<name>`) instead of
   keeping copies in a media folder. Why not a release step that refreshes such a folder behind a guard: a guard cannot
   tell whether a change was visible, so it would either refuse every release or pass a stale copy, and the refresh

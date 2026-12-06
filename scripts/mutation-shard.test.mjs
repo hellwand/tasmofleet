@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -132,4 +132,38 @@ test("a shard that does not hold a package yet pays the package's setup, so a pa
   const withoutSetup = toyPlan([...cost, ...files, ""].join("\n"));
   assert.deepEqual(withoutSetup[0].files, ["a/a1.go"]);
   assert.deepEqual(withoutSetup[1].files.sort(), ["a/a2.go", "b/b1.go"]);
+});
+
+// tools/mutation-weights.sh regenerates the weights file from a gremlins dry run. The per-file cost overrides
+// are measured by hand from weekly runs (an estimate too low overloads a shard, #886); the script dropped them
+// on every regeneration, so a refresh of the counts silently undid those measurements. Here go and gremlins are
+// stubs: go lists the package's files, the dry run reports one runnable mutant in a.go and two in b.go.
+test("regenerating the weights keeps the per-file cost overrides, the cost and setup lines", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mutation-weights-"));
+  try {
+    mkdirSync(join(dir, "tools"));
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(
+      join(dir, "tools", "mutation-weights.txt"),
+      "# header\nsetup 2200\ncost internal/p 50\ninternal/p a.go 7 90\ninternal/p b.go 9\ninternal/p gone.go 3 40\n",
+    );
+    writeFileSync(join(dir, "bin", "go"), "#!/bin/sh\necho 'a.go b.go '\n", { mode: 0o755 });
+    writeFileSync(
+      join(dir, "gremlins"),
+      "echo '   RUNNABLE CONDITIONALS_BOUNDARY at a.go:3:5'\necho '   RUNNABLE ARITHMETIC_BASE at b.go:4:2'\necho '   RUNNABLE ARITHMETIC_BASE at b.go:9:2'\n",
+    );
+    const r = spawnSync("sh", [join(root, "tools", "mutation-weights.sh"), "./internal/p"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, TOOL: `sh ${join(dir, "gremlins")}` },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const out = readFileSync(join(dir, "tools", "mutation-weights.txt"), "utf8");
+    assert.equal(
+      out,
+      "# header\nsetup 2200\ncost internal/p 50\ninternal/p a.go 1 90\ninternal/p b.go 2\n",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

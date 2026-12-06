@@ -37,7 +37,7 @@ linters:
           msg: use a client with timeout and context
         # CSP is default-src 'self' without 'unsafe-inline': these emit inline script or put data into markup unescaped
         - pattern: ^templ\.(Raw|Unsafe|JSFuncCall|JSExpression|JSUnsafeFuncCall|ComponentScript|JSONScript|ConstantScript)$
-          msg: forbidden templ feature (inline script or unescaped markup), see design/v2/README.md
+          msg: forbidden templ feature (inline script or unescaped markup), see docs/dev/architecture.md (Package boundaries)
     gosec:
       excludes:
         - G104 # duplicate of errcheck
