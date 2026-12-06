@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,17 +27,33 @@ type refreshGate struct {
 	fail    atomic.Bool
 	refresh atomic.Int32
 	strip   atomic.Bool // drop refresh_token from the code-exchange response (an IdP without offline_access)
+	noID    atomic.Bool // drop id_token from the refresh response
+	// afterRefresh, if set, runs once the refresh answer has been read in full, before it is handed on.
+	afterRefresh func()
 }
 
 func (g *refreshGate) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method == http.MethodPost && r.Body != nil && peekGrant(r) == "refresh_token" {
+	refresh := r.Method == http.MethodPost && r.Body != nil && peekGrant(r) == "refresh_token"
+	if refresh {
 		g.refresh.Add(1)
 		if g.fail.Load() {
 			return nil, errors.New("idp unreachable (test)")
 		}
 	}
 	resp, err := g.next.RoundTrip(r)
-	if err != nil || !g.strip.Load() || r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/token/") && !strings.Contains(r.URL.Path, "token") {
+	dropID := refresh && g.noID.Load()
+	if err == nil && refresh && g.afterRefresh != nil {
+		body, rerr := io.ReadAll(resp.Body)
+		if cerr := resp.Body.Close(); rerr == nil {
+			rerr = cerr
+		}
+		if rerr != nil {
+			return nil, rerr
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		g.afterRefresh()
+	}
+	if err != nil || !g.strip.Load() && !dropID || r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/token/") && !strings.Contains(r.URL.Path, "token") {
 		return resp, err
 	}
 	body, rerr := io.ReadAll(resp.Body)
@@ -48,7 +65,12 @@ func (g *refreshGate) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	var m map[string]any
 	if json.Unmarshal(body, &m) == nil {
-		delete(m, "refresh_token")
+		if g.strip.Load() {
+			delete(m, "refresh_token")
+		}
+		if dropID {
+			delete(m, "id_token")
+		}
 		body, _ = json.Marshal(m) //nolint:errcheck // a map[string]any always marshals
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
@@ -252,4 +274,122 @@ func TestSessionWithoutRefreshTokenIsCappedToTheRecheckInterval(t *testing.T) {
 		t.Fatalf("normal lifetime %v", got)
 	}
 	_ = b
+}
+
+// principalRow is the principal record of subject as the directory holds it.
+func (e *env) principalRow(subject string) store.PrincipalRecord {
+	e.dir.mu.Lock()
+	defer e.dir.mu.Unlock()
+	return e.dir.rows[subject]
+}
+
+// Why (#1600): jobs run in a single sign-on user's name only while the role in their principal record was
+// confirmed within SESSION_MAX. For OIDC that record used to be written only at sign-in, so an admin who
+// stays signed in and whose groups the IdP confirms at every re-check would see their jobs refused after
+// SESSION_MAX, and a demotion at the IdP never reached the record that jobs and push read. A successful
+// re-check records the confirmed role and time; a successful refresh whose groups map to no role is the
+// IdP's no and records the cleared role (as a refused sign-in does), which refuses jobs and push alike.
+func TestRecheckRecordsTheRoleTheIdPConfirmed(t *testing.T) {
+	e, g := recheckEnv(t)
+	b := loginAlice(t, e, alice)
+	signedIn := e.principalRow(alice.Subject)
+	if signedIn.Role != "admin" || !signedIn.LastLogin.Equal(e.clock.Now()) {
+		t.Fatalf("row after sign-in %+v", signedIn)
+	}
+	e.clock.Advance(16 * time.Minute)
+	if r := b.get("/viewer"); r.code != http.StatusOK || g.refresh.Load() != 1 {
+		t.Fatalf("re-check: %d, refreshes %d", r.code, g.refresh.Load())
+	}
+	if row := e.principalRow(alice.Subject); row.Role != "admin" || !row.LastLogin.Equal(e.clock.Now()) || row.Kind != "sso" {
+		t.Fatalf("a confirmed role was not recorded: %+v", row)
+	}
+	// Demoted at the IdP: the record says operator at once, so a job of alice is no admin job any more.
+	e.idp.TamperNextIDToken(func(c map[string]any) { c["groups"] = []any{"fleet-ops"} })
+	e.clock.Advance(16 * time.Minute)
+	if r := b.get("/viewer"); r.code != http.StatusOK {
+		t.Fatalf("operator re-check: %d", r.code)
+	}
+	if row := e.principalRow(alice.Subject); row.Role != "operator" || !row.LastLogin.Equal(e.clock.Now()) {
+		t.Fatalf("the demotion did not reach the record: %+v", row)
+	}
+	// No mapped group: the IdP said no; the record is cleared and the session ends.
+	e.idp.TamperNextIDToken(func(c map[string]any) { c["groups"] = []any{"family"} })
+	e.clock.Advance(16 * time.Minute)
+	if r := b.get("/viewer"); r.code == http.StatusOK {
+		t.Fatal("a user without a mapped group kept the session")
+	}
+	if row := e.principalRow(alice.Subject); row.Role != "none" || !row.LastLogin.Equal(e.clock.Now()) {
+		t.Fatalf("the IdP's no was not recorded as the cleared role: %+v", row)
+	}
+}
+
+// Why (#1600, maintainer decision of 2026-12-06): a sign-in the IdP refuses is one of the ends of push and
+// jobs for that user. An admin whose groups the IdP no longer maps signs in again and gets the 403; that
+// refusal must clear the role in the principal record, which jobs and the push owner check read, or the
+// admin's push subscriptions keep receiving events although the IdP said no (header and Home Assistant
+// refusals already clear it).
+func TestRefusedOIDCSignInClearsTheRecordedRole(t *testing.T) {
+	e := newEnv(t, ModeOIDC)
+	loginAlice(t, e, alice)
+	if row := e.principalRow(alice.Subject); row.Role != "admin" {
+		t.Fatalf("row after sign-in %+v", row)
+	}
+	e.clock.Advance(time.Hour)
+	demoted := alice
+	demoted.Groups = []string{"family"}
+	b := e.browser()
+	if r := b.get(b.startOIDC("/", demoted)); r.code != http.StatusForbidden {
+		t.Fatalf("sign-in without a mapped group: %d %s", r.code, r.body)
+	}
+	if row := e.principalRow(alice.Subject); row.Role != "none" || row.Kind != "sso" || !row.LastLogin.Equal(e.clock.Now()) {
+		t.Fatalf("the refused sign-in did not clear the recorded role: %+v", row)
+	}
+}
+
+// Why (#1600, maintainer decision of 2026-12-06): a failed re-check is not the IdP's verdict on the user.
+// An IdP outage, a rotated key or a broken answer must not clear the stored role, or every push
+// subscription of that admin would be removed (the push owner check reads that record) and nothing tells
+// them. Only the session ends, as before. Each failure leaves the principal record exactly as the sign-in
+// wrote it. (A refresh answer whose claims cannot be decoded is not reachable through the mock IdP; it
+// takes the same end() path as the rows below.)
+func TestFailedRecheckLeavesThePrincipalRecordAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breakIt func(e *env, g *refreshGate)
+		direct  bool // call the re-check directly; its context ends once the IdP answered
+	}{
+		"IdP unreachable": {breakIt: func(_ *env, g *refreshGate) { g.fail.Store(true) }},
+		"no id_token":     {breakIt: func(_ *env, g *refreshGate) { g.noID.Store(true) }},
+		"invalid id_token": {breakIt: func(e *env, _ *refreshGate) {
+			e.idp.TamperNextIDToken(func(c map[string]any) { c["aud"] = "someone-else" })
+		}},
+		"subject changed": {breakIt: func(e *env, _ *refreshGate) {
+			e.idp.TamperNextIDToken(func(c map[string]any) { c["sub"] = "someone-else" })
+		}},
+		"request ended": {breakIt: func(e *env, _ *refreshGate) {
+			e.idp.TamperNextIDToken(func(c map[string]any) { c["groups"] = []any{"family"} })
+		}, direct: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, g := recheckEnv(t)
+			b := loginAlice(t, e, alice)
+			before := e.principalRow(alice.Subject)
+			tc.breakIt(e, g)
+			e.clock.Advance(16 * time.Minute)
+			if tc.direct {
+				// The IdP answers (no mapped group), and the request ends while the answer is read: that is
+				// the client going away, no verdict of the IdP.
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				g.afterRefresh = cancel
+				if _, err := e.svc.recheck(ctx, e.sessions.all()[0]); !errors.Is(err, context.Canceled) {
+					t.Fatalf("re-check with an ended request: %v", err)
+				}
+			} else if r := b.get("/viewer"); r.code == http.StatusOK {
+				t.Fatal("the session survived a failed re-check")
+			}
+			if after := e.principalRow(alice.Subject); after != before {
+				t.Fatalf("a failed re-check changed the principal record:\nbefore %+v\nafter  %+v", before, after)
+			}
+		})
+	}
 }

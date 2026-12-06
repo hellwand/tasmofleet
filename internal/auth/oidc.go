@@ -196,6 +196,8 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		// the page says what to do and leads on (#1084): back to sign-in, and the provider's own
 		// sign-out to switch accounts there (no session exists here for a TasmoFleet sign-out).
 		s.record(r, p.Subject, "auth.login.oidc", "denied: no matching group", map[string]string{"user": p.Name})
+		// The IdP's no clears the recorded role, so jobs and push in this user's name stop (#1600).
+		s.noteLogin(ctx, p)
 		d := MessageData{
 			BasePath: base, Title: "Access denied", LocalLogin: true,
 			Text: "Your account isn’t allowed to use TasmoFleet. Ask an admin to give you access, then sign in again.",

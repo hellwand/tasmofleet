@@ -19,7 +19,9 @@ func (a *runtime) setupNotify(ctx context.Context) {
 
 // setupPush loads (or makes) the VAPID key and returns the push channel; nil when the key cannot be
 // had, with a warning. The owner of a subscription is checked with the same resolver that decides who
-// a stored job creator is now (principalResolver), at the moment of every event.
+// a stored job creator is now (principalResolver), at the moment of every event. It needs no maxAge or
+// clock: isAdmin reads the stored role without the job age rule (#1600), so push never pauses for want
+// of a visit.
 func (a *runtime) setupPush(ctx context.Context) *notify.Push {
 	key, err := notify.LoadVAPIDKey(ctx, a.svc.Store, a.log)
 	if err != nil {

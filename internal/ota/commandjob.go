@@ -28,7 +28,9 @@ type CommandRunner interface {
 // PrincipalResolver says who a stored subject is now: the current role and
 // whether the account is still active. It fails for an account that is gone or
 // disabled. Local accounts are read from the account store; for single
-// sign-on and header users it is the role of their last sign-in.
+// sign-on, header and Home Assistant users it is the role last confirmed for
+// them, and only while that confirmation is younger than SESSION_MAX (after
+// that the error says "sign in again").
 //
 // Subjects are not unique across sign-in methods, so the identity is the pair
 // (method, subject); an unknown or ambiguous pair is an error, never a guess.
@@ -54,7 +56,8 @@ func actorKind(ctx context.Context) string {
 var ErrNotAllowed = errors.New("ota: only an active admin can send or retry commands")
 
 // currentAdmin resolves subject and requires an active admin. Nothing is
-// assumed: no resolver, an unknown, disabled or demoted account all refuse.
+// assumed: no resolver, an unknown, disabled or demoted account, and a role
+// not confirmed within SESSION_MAX all refuse.
 func (e *Engine) currentAdmin(ctx context.Context, method, subject string) (model.Principal, error) {
 	if e.opts.Principals == nil {
 		return model.Principal{}, fmt.Errorf("%w: this server cannot check who started the job", ErrNotAllowed)

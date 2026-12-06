@@ -16,8 +16,11 @@ import (
 // recheck re-evaluates an OIDC session at the IdP with its refresh token
 // (spec §15.1, "group revocation"). The refreshed ID token carries the
 // current groups: a role change applies at once, losing every mapped group
-// ends the session. Any failure to refresh ends the session too, because the
-// alternative, trusting stale groups, is exactly what this check prevents.
+// ends the session. A confirmed role is recorded in the principal record
+// (noteLogin), and so is the cleared role when the groups map to none
+// (#1600). Any failure to refresh ends the session too, because the
+// alternative, trusting stale groups, is exactly what this check prevents;
+// it records nothing, because it is no verdict of the IdP on the user.
 // The only exception is a request whose own context ended: that says
 // nothing about the IdP, and the session is kept.
 //
@@ -82,6 +85,12 @@ func (s *Service) recheck(ctx context.Context, sess store.Session) (store.Sessio
 	}
 	p.Role = s.o.Roles.Role(p.Groups)
 	if p.Role == model.RoleNone {
+		// The IdP answered and maps the user to no role: its no, like a refused sign-in. The principal
+		// record says so (the cleared role), so jobs and push in that user's name stop (#1600). Every
+		// failure above is no verdict on the user and writes nothing.
+		if ctx.Err() == nil {
+			s.noteLogin(ctx, p)
+		}
 		return end("no matching group", nil)
 	}
 	cur.Principal, cur.IDToken, cur.RecheckedAt = p, raw, s.o.Clock.Now()
@@ -91,6 +100,9 @@ func (s *Service) recheck(ctx context.Context, sess store.Session) (store.Sessio
 	if err := s.o.Sessions.UpdateSessionRecheck(ctx, cur); err != nil {
 		return cur, fmt.Errorf("auth: store re-check: %w", err)
 	}
+	// The IdP confirmed the role now: record it with the time, as a sign-in does, so a job in this
+	// user's name stays valid for SESSION_MAX from here and a role change reaches it (#1600).
+	s.noteLogin(ctx, p)
 	if p.Role != sess.Principal.Role {
 		s.o.Audit.Record(ctx, model.AuditEvent{At: cur.RecheckedAt, Actor: p.Subject, Action: "auth.session.recheck",
 			Result: "role changed", Detail: `{"role":"` + roleName(p.Role) + `"}`})

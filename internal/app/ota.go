@@ -131,7 +131,7 @@ func (a *runtime) setupOTA() {
 	cfgM.RestoreOtaURL = a.cfg.OTARestoreURL
 	a.engine = newOTAEngine(
 		ota.Options{Machine: cfgM, MaxParallel: a.cfg.OTAParallel, Audit: a.svc.Audit, Policy: a.policyApplier(), Templates: a.templateApplier(),
-			Commands: a.deviceCmd, Principals: principalResolver{local: a.svc.Store, dir: a.svc.Store}, Paths: a.updatePaths(),
+			Commands: a.deviceCmd, Principals: principalResolver{local: a.svc.Store, dir: a.svc.Store, maxAge: a.cfg.SessionMax, clk: clock.Real{}}, Paths: a.updatePaths(),
 			HoldFlashing: a.holdFlashing, StartCheck: a.otaStartCheck()},
 		a.svc.Store, a.svc.Store, a.otaDeviceAPI(), fw, a.backups, clock.Real{}, jobNotifier{rt: a},
 	)
