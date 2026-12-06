@@ -478,6 +478,9 @@ templ sysRowView(p sysPage, row sysRow) {
 	if row.Key == "MQTT_URL" && p.MQTT.Legacy != "" {
 		@sysKeepLegacy(p)
 	}
+	if row.Key == "MQTT_CA" && p.MQTT.Legacy == "" {
+		@sysKeepStored(p)
+	}
 	if row.Key == "NOTIFY_WEBHOOK_FORMAT" {
 		@sysWebhookExamples(p)
 	}
@@ -636,6 +639,12 @@ templ sysIngressRow() {
 templ sysBroker(p sysPage, row sysRow) {
 	@brokerFields(brokerFieldsData{Host: p.MQTT.Host, Port: p.MQTT.Port, TLS: p.MQTT.TLS, Err: row.Err, CanReset: row.Source == "stored", Attrs: sysDescribe(row),
 		HasStored: true, StoredHost: p.MQTT.StoredHost, StoredPort: p.MQTT.StoredPort, StoredTLS: p.MQTT.StoredTLS})
+}
+
+// sysKeepStored is the option to keep the stored broker password when the broker or its CA changed. It sits under the
+// CA certificate, where the choice is made (the broker row and the CA are one target), and is shown by sysform.js only
+// while host, port or CA differ from the saved ones.
+templ sysKeepStored(p sysPage) {
 	if p.MQTT.HasPassword {
 		<label class="ucheck sopt bkeep" data-broker-keep data-stored-host={ p.MQTT.StoredHost } data-stored-port={ p.MQTT.StoredPort }>
 			<input type="checkbox" name="reuse.MQTT_PASSWORD" value="1" checked?={ p.MQTT.KeepTicked }/>

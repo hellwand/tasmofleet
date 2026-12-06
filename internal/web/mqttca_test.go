@@ -284,6 +284,10 @@ func TestChangingTheCAAsksAboutTheStoredPassword(t *testing.T) {
 			t.Errorf("the keep option lacks %q", want)
 		}
 	}
+	ca, keep, user := strings.Index(page, `name="v.MQTT_CA"`), strings.Index(page, `data-broker-keep`), strings.Index(page, `name="v.MQTT_USER"`)
+	if ca <= 0 || ca >= keep || keep >= user {
+		t.Errorf("the keep option belongs under the CA field, before the user (CA %d, keep %d, user %d)", ca, keep, user)
+	}
 	r, body := e.do(t, "POST", "/settings/system", "admin", caForm(url.Values{"v.MQTT_CA": {a}}))
 	if r.StatusCode != 422 {
 		t.Fatalf("without the choice: %d", r.StatusCode)

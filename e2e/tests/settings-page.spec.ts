@@ -431,12 +431,17 @@ test("the MQTT CA certificate round-trips, follows the TLS switch and never keep
     // a private key: refused, the saved bundle stays in the field, the key is nowhere
     const key = "-----BEGIN PRIVATE KEY-----\nU0VDUkVUTUFSS0VS\n-----END PRIVATE KEY-----";
     await ca.fill(key);
+    // form.js keeps the typed values of a submitted form in sessionStorage for a step-up and drops them when the next page
+    // loads, so what it kept is read at the submit (window.name survives the page change).
+    await page.evaluate(() => document.addEventListener("submit", () => { window.name = JSON.stringify({ ...sessionStorage }); }));
     await page.getByRole("button", { name: "Save settings" }).click();
     await expect(page.locator("[data-key='MQTT_CA'] .ufield-err")).toContainText("not saved: the text holds a private key");
     await expect(ca).toHaveValue(CA_TEXT);
     expect(await page.content()).not.toContain("U0VDUkVUTUFSS0VS");
-    expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain("U0VDUkVUTUFSS0VS");
-    expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain("MQTT_CA");
+    const kept = await page.evaluate(() => window.name);
+    expect(kept).toContain("mqtt.host"); // the draft of the form was written at the submit ...
+    expect(kept).not.toContain("U0VDUkVUTUFSS0VS"); // ... and the CA text is not in it
+    expect(kept).not.toContain("v.MQTT_CA");
 
     // switching TLS off hides the field again; the bundle stays saved
     await page.locator("#f-mqtt-tls").evaluate((el) => (el as HTMLInputElement).click());
