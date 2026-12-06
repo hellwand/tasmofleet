@@ -159,7 +159,7 @@ volumes:
         <article class="card">
           <h3>Unraid</h3>
           <p>Install TasmoFleet from Community Applications. The template runs the image on the <code>bridge</code> network with the port mappings as the only place for ports. A template for a reverse-proxy setup with its own IP is in the repository.</p>
-          <p><a href="https://github.com/hellwand/tasmofleet/blob/main/deploy/unraid/tasmofleet.xml">Unraid template on GitHub</a></p>
+          <p><a href="https://github.com/hellwand/tasmofleet/blob/main/deploy/unraid/tasmofleet.xml">Reverse-proxy template (br0, own IP) on GitHub</a></p>
         </article>
         <article class="card">
           <h3>Home Assistant app <span class="tag">experimental</span></h3>
@@ -167,12 +167,17 @@ volumes:
           <p><a href="https://github.com/hellwand/tasmofleet/blob/main/deploy/homeassistant/tasmofleet/DOCS.md">Read what works today</a></p>
         </article>
         <article class="card wide">
+          <h3>Without a container</h3>
+          <p>Each release has static binaries for <code>linux/amd64</code> and <code>linux/arm64</code> with a systemd unit.</p>
+          <p><a href="https://github.com/hellwand/tasmofleet/blob/main/docs/installation.md#native-install-without-a-container">Native install in the installation guide</a></p>
+        </article>
+        <article class="card wide">
           <h3>Firmware builder (optional)</h3>
           <p>Only if you want to build your own firmware: a second container, <code>nofuturekid/tasmofleet-builder</code> on Docker Hub and <code>ghcr.io/hellwand/tasmofleet-builder</code>, for <code>linux/amd64</code> only. TasmoFleet works without it. On Unraid use the <code>tasmofleet-builder</code> template, from Community Applications once it is listed there or from the repository.</p>
           <p><a href="https://github.com/hellwand/tasmofleet/blob/main/docs/firmware-builder.md">Firmware builder guide</a> and <a href="https://github.com/hellwand/tasmofleet/blob/main/deploy/unraid/tasmofleet-builder.xml">Builder template on GitHub</a></p>
         </article>
       </div>
-      <p class="sub">Set the URL your devices use for firmware (for example <code>http://&lt;host-ip&gt;</code>) on the System settings page; until then firmware updates are off. Details, bind mounts and every setting are in the <a href="https://github.com/hellwand/tasmofleet#quick-start-docker">README</a> and <a href="https://github.com/hellwand/tasmofleet/blob/main/docs/configuration.md">configuration docs</a>.</p>
+      <p class="sub">Set the URL your devices use for firmware (for example <code>http://&lt;host-ip&gt;</code>) on the System settings page and restart the container; until then firmware updates are off and port 80 serves nothing. Bind mounts, upgrading and the native install are in the <a href="https://github.com/hellwand/tasmofleet/blob/main/docs/installation.md">installation guide</a>; every setting is in the <a href="https://github.com/hellwand/tasmofleet/blob/main/docs/configuration.md">configuration docs</a>.</p>
     </div>
   </section>
 
