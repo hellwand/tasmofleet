@@ -3,7 +3,8 @@
 # Supervisor runs it: SUPERVISOR_TOKEN set, a root-owned empty /data with the Supervisor's
 # options.json, no TASMOFLEET_ variables. No Supervisor is involved (that is the devcontainer run in
 # docs/runbooks/home-assistant-app.md); this proves the image and the HA profile together.
-#   1. valid options: /readyz answers on the UI port, the log is plain text
+#   1. valid options: /readyz answers on the UI port, the log is plain text; the ingress listener (8099, the
+#      sidebar's port) is up and answers 403 to a peer that is not the Supervisor (#443)
 #   2. malformed options.json: the container exits non-zero and the log names the file (fail loud)
 #   0. image metadata: the ha image runs as root and carries io.hass.type/version/arch; the DEFAULT image
 #      (second argument, optional) stays non-root and carries no io.hass.* label
@@ -43,7 +44,7 @@ start() {
   printf '%s' "$1" > "$work/options.json"
   docker volume create "$vol" >/dev/null
   docker create --name "$name" -e SUPERVISOR_TOKEN=fake-token-for-the-smoke-test \
-    --mount "type=volume,src=$vol,dst=/data,volume-nocopy" -p 127.0.0.1::8080 "$image" >/dev/null
+    --mount "type=volume,src=$vol,dst=/data,volume-nocopy" -p 127.0.0.1::8080 -p 127.0.0.1::8099 "$image" >/dev/null
   docker cp "$work/options.json" "$name:/data/options.json"
   docker start "$name" >/dev/null
 }
@@ -62,7 +63,13 @@ case "$logs" in
   *'"level"'*|'{'*) echo "FAIL: the log is JSON, the HA profile must log plain text" >&2; echo "$logs" >&2; exit 1 ;;
 esac
 echo "$logs" | grep -q 'tasmofleet starting' || { echo "FAIL: no start line in the log" >&2; echo "$logs" >&2; exit 1; }
-echo "ok: valid options, /readyz 200, plain-text log"
+# The ingress listener answers only INGRESS_PEER (the Supervisor, 172.30.32.2): this request comes from the Docker
+# gateway, so a 403 shows both that the listener is up in the HA profile and that the peer pin holds. Anything else
+# (000 = nothing listens, 200 = open to every peer) is a failure.
+iport=$(docker port "$name" 8099/tcp | head -n1 | sed 's/.*://')
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$iport/healthz" || true)
+[ "$code" = 403 ] || { echo "FAIL: the ingress listener answered '$code' to a peer that is not the Supervisor, want 403" >&2; docker logs "$name" >&2; exit 1; }
+echo "ok: valid options, /readyz 200, plain-text log, ingress listener 403 to a foreign peer"
 
 start '{not json'
 for _ in $(seq 1 30); do

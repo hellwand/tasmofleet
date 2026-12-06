@@ -3,29 +3,49 @@
 TasmoFleet manages your Tasmota devices: configuration backups with restore, a settings policy with
 a compliance view, safe firmware updates (single devices or in bulk) and fleet-wide commands.
 
-**Status: experimental (phase 1).** This app only opens two ports. There is no sidebar entry
-(ingress) yet, no Home Assistant sign-in, and the MQTT broker, the firmware address and the device
-networks are not filled in for you. Those come in later phases (#443, #444). Everything below works
-today.
+**Status: experimental.** TasmoFleet opens from the Home Assistant sidebar and signs in with your Home Assistant
+user. The MQTT broker, the firmware address and the device networks are not filled in for you, and the
+Supervisor integration (an app repository, update notices) is not there yet; those come later (#444, #946).
 
 ## Open the web interface
 
-1. Start the app and open its log. On the first start it creates the first administrator `admin` (with the
-   password from the option below, or a random one) and prints a one-time setup link.
-2. Click **Open Web UI**, or browse to `https://<your Home Assistant host>:8080`. The certificate is
-   self-signed, so the browser warns once; accept it.
-3. Follow the setup link to set the administrator password (or sign in as `admin` with the option's password and change it), then sign in. TasmoFleet has its own
-   accounts; Home Assistant users get no access automatically.
+1. Start the app and switch on **Show in sidebar** on its page (Home Assistant leaves it off after an install). Then
+   TasmoFleet appears in the **sidebar**; click it. Switch on **Watchdog** there as well, so that Home Assistant
+   restarts the app if it stops answering.
+2. Only **Home Assistant administrators** get in, and each one is a TasmoFleet administrator. Other Home Assistant
+   users do not see the sidebar entry, and a request that reaches the app anyway gets a page that says only
+   administrators can open TasmoFleet. There is no TasmoFleet password for this way in and no sign-in page.
+3. This needs **Home Assistant Supervisor 2026.10.4 or later**. An older Supervisor does not strip the user
+   headers a browser sends, so the app cannot tell an administrator from somebody who claims to be one.
+   Update the Supervisor before you install the app.
+
+Home Assistant administrators can view the Users page of TasmoFleet but not change accounts there: their
+accounts belong to Home Assistant. Local TasmoFleet accounts (see the direct port below) are managed on that page by the
+TasmoFleet administrators who signed in locally.
 
 ## Ports
 
-| Container port | Default host port | Use                                                                      |
-| -------------- | ----------------- | ------------------------------------------------------------------------ |
-| `8080/tcp`     | `8080`            | Web interface, HTTPS with a self-signed certificate.                     |
-| `80/tcp`       | `8081`            | Firmware server your Tasmota devices download updates from (plain HTTP). |
+| Container port | Default host port | Use                                                                            |
+| -------------- | ----------------- | ------------------------------------------------------------------------------ |
+| `80/tcp`       | `8081`            | Firmware server your Tasmota devices download updates from (plain HTTP).       |
+| `8080/tcp`     | off               | Optional direct web interface (HTTPS, self-signed certificate, local sign-in). |
 
-Change the host ports on the app's **Network** tab if they are taken. The firmware server is the
-reason for the second port: Tasmota cannot fetch updates over HTTPS.
+Change the host port on the app's **Network** tab if it is taken. The firmware server is the reason for the
+port: Tasmota cannot fetch updates over HTTPS.
+
+### The direct port (optional)
+
+The sidebar is the way in. If you also want to reach TasmoFleet without Home Assistant, from a browser on your
+network or from a script:
+
+1. On the app's **Network** tab enter a host port (for example `8080`) for `8080/tcp` and save, then restart the app.
+2. Open the app's **Log** and take the one-time setup link of the first local administrator `admin` (or sign in as
+   `admin` with the option `initial_admin_password` and change the password). Browse to
+   `https://<your Home Assistant host>:8080`; the certificate is self-signed, so the browser warns once.
+3. This way in has TasmoFleet's **own accounts**; Home Assistant users get no access through it.
+
+With the port off, the listener still runs inside the container: it is reachable on Home Assistant's internal
+network (other apps can connect to it), just not on the host's network. It is protected by its own sign-in.
 
 ## First setup in TasmoFleet
 
@@ -46,13 +66,19 @@ Settings live in TasmoFleet's own database (System settings page), not in this a
 > broker. The Mosquitto app of Home Assistant does not enforce an `acl_file` in its version 7.1.3, so with it the
 > guide's rules do nothing yet.
 
+## What is still manual
+
+- The device networks, the firmware base URL and the MQTT broker (see below) are entered by hand.
+- Backups of the app are cold (below); a database snapshot while the app runs follows with the Supervisor integration.
+- The app is not published: install it from a local folder (a copy of this folder next to your other local apps).
+
 ## Configuration
 
-| Option                   | Use                                                                                             |
-| ------------------------ | ----------------------------------------------------------------------------------------------- |
-| `initial_admin_password` | Optional. Password of the first administrator on a fresh install; changed at the first sign-in. |
+| Option                   | Use                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `initial_admin_password` | Optional. Password of the first local administrator on a fresh install, for the direct port; changed at the first sign-in. |
 
-The option is only used on the first start. **After your first sign-in, clear the option**: it stays in
+The option is only used on the first start and only matters for the direct port. **After your first sign-in, clear the option**: it stays in
 this app's configuration and therefore in every Home Assistant backup of the app. Everything else is set in
 TasmoFleet itself. The full variable reference is in
 [docs/configuration.md](https://github.com/hellwand/tasmofleet/blob/main/docs/configuration.md#home-assistant-app).

@@ -1,4 +1,4 @@
-# TasmoFleet as a Home Assistant app, phase 1 (#442, part of #209): ports only, no ingress yet.
+# TasmoFleet as a Home Assistant app (#442 ports, #443 ingress, part of #209).
 # The Supervisor validates this file but ignores unknown keys silently; the real check is an install
 # in a Supervisor (docs/runbooks/home-assistant-app.md).
 name: TasmoFleet
@@ -14,19 +14,31 @@ arch:
 # The root variant of the image (Dockerfile target "ha"): /data of an app belongs to root, which
 # the standard image's non-root user cannot write. One multi-arch name, the tag is `version`.
 image: ghcr.io/hellwand/tasmofleet-ha
-# Not stable until ingress and the Supervisor integration are in (#443, #444).
+# Not stable until the Supervisor integration is in (#444).
 stage: experimental
-# The direct UI port (local sign-in, self-signed TLS) is the only way in until ingress (#443), so it
-# is on by default here; #443 turns it off. 80 inside the container is the firmware server that
-# the devices fetch updates from (plain HTTP); it is mapped to 8081 because 80 is usually taken.
+# The way in is the sidebar (ingress, #443): the Supervisor proxies every request of a signed-in Home
+# Assistant user to the app's ingress listener (INGRESS_LISTEN, :8099 in the HA profile), and only
+# administrators get in (panel_admin: the Supervisor refuses the others before the app sees them,
+# and the app checks the group again). ingress_stream stays off: the largest upload is the custom
+# firmware image (8.25 MiB), below the 16 MiB the Supervisor buffers, and raw streaming breaks some
+# servers. Ingress needs Supervisor 2026.10.4 or later (older ones forward a client-sent
+# X-Remote-User-Groups; see docs/runbooks/home-assistant-app.md). The sidebar entry itself is a switch of the
+# installed app ("Show in sidebar", the Supervisor's ingress_panel): config.yaml cannot turn it on.
+ingress: true
+ingress_port: 8099
+panel_title: TasmoFleet
+panel_icon: mdi:lightbulb-group
+panel_admin: true
+# The direct UI port (local sign-in, self-signed TLS) is optional and off by default (null): turn it
+# on in the app's Network tab, see DOCS.md. The listener inside the container keeps running.
+# 80 inside the container is the firmware server that the devices fetch updates from (plain HTTP);
+# it is mapped to 8081 because 80 is usually taken.
 ports:
-  8080/tcp: 8080
+  8080/tcp: null
   80/tcp: 8081
-# The listener speaks TLS (self-signed certificate), so the link is https. The user accepts the
-# certificate warning once.
-webui: "https://[HOST]:[PORT:8080]"
-# TCP only: the HTTP health endpoint is behind the self-signed certificate.
-watchdog: "tcp://[HOST]:[PORT:8080]"
+# HTTP, asked by the Supervisor from its own address: /healthz on the ingress listener answers
+# nobody else, so this proves the handler and the peer check, which a tcp check would not.
+watchdog: "http://[HOST]:[PORT:8099]/healthz"
 # Cold: the app stops while the backup is made, so the SQLite database and its write-ahead log are
 # copied consistently. A running update is resumed after the restart (it never re-sends the upgrade
 # command). A hot backup with a database snapshot follows in #444.

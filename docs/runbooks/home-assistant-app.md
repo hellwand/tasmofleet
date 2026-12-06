@@ -1,8 +1,26 @@
 # Home Assistant app: testing it against a Supervisor
 
-Phase 1 of the Home Assistant app (#442, umbrella #209) is the folder `deploy/homeassistant/tasmofleet/`
-and the Dockerfile target `ha`. This runbook is how to install it into a Supervisor that is **not** your
-real Home Assistant. Never test on the household's instance.
+The Home Assistant app (#442 the ports and the image, #443 ingress, umbrella #209) is the folder
+`deploy/homeassistant/tasmofleet/` and the Dockerfile target `ha`. This runbook is how to install it into a
+Supervisor that is **not** your real Home Assistant. Never test on the household's instance.
+
+## What the app promises, and what it needs
+
+- The way in is the sidebar (ingress, port 8099, `panel_admin: true`): only Home Assistant administrators open it,
+  and each is a TasmoFleet admin (subject `ha:<id>`). The direct web interface (8080, local sign-in) is off by
+  default (`8080/tcp: null`); the opt-in is the Network tab of the app, see its `DOCS.md`.
+- **Minimum Supervisor 2026.10.4.** A Supervisor older than 2026.10.2 forwards an `X-Remote-User-Groups` that the
+  client sent and has no `panel_admin` check, so a non-administrator could claim `system-admin`; 2026.10.4 strips
+  and sets the header. `config.yaml` has no key for a minimum Supervisor and the app does not read the version, so
+  this is a **blocker for publishing the app (0.66.0, ROADMAP)**: the published description and the store
+  entry must name it, and nothing may offer the app to an older Supervisor. Until then the app is installed from a
+  local folder, and its `DOCS.md` says so.
+- Two switches belong to the installed app and are off after the install, because `config.yaml` cannot set them: **Show
+  in sidebar** (`ingress_panel`; without it the app opens only from its own page, "Open web UI") and **Watchdog**
+  (`watchdog`; without it the Supervisor never calls `/healthz`). `DOCS.md` tells the user to turn both on, and the
+  devcontainer run turns them on through the API before it relies on them.
+- The firmware server (container port 80, mapped to 8081) is the only other port; devices fetch OTA images from it
+  over plain HTTP.
 
 ## What CI proves without a Supervisor
 
@@ -19,8 +37,14 @@ docker build --target ha -t tasmofleet-ha:dev .
 tools/ha-app-smoke.sh tasmofleet-ha:dev tasmofleet:dev   # second image: docker build -t tasmofleet:dev .
 ```
 
-What it cannot prove: that a Supervisor accepts `config.yaml`, shows the ports, `webui` link and options
-form, installs, restarts, updates and backs up the app. That needs a Supervisor.
+It also starts the container with the ingress listener published and asks `/healthz` on 8099 from the host: the
+listener must be up in the profile and answer 403, because the host is not the Supervisor (the peer pin).
+
+What it cannot prove: that a Supervisor accepts `config.yaml`, shows the ingress panel, the ports and the options
+form, installs, restarts, updates and backs up the app, or that Home Assistant's ingress carries a page, a form
+and an upload under its own prefix. That needs a Supervisor (below); the prefix itself is covered by
+`e2e/tests/ingress-prefix.spec.ts` with a stand-in for the Supervisor's proxy (random
+`/api/hassio_ingress/<token>`).
 
 ## Install from a local repository in the Home Assistant devcontainer
 
@@ -43,8 +67,11 @@ was verified (2026-11-01), without VS Code:
    `localhost:5000/tasmofleet-ha`. (`version: "dev"` is the tag.)
 4. Use the CLI of the `hassio_cli` container instead of the UI:
    `docker exec tf-hadev docker exec hassio_cli ha apps install local_tasmofleet` (run `ha store reload` first),
-   `ha apps info local_tasmofleet` (ports, `webui`, schema), `ha apps start`, `ha apps logs`, and from the
-   devcontainer `curl -sk https://127.0.0.1:8080/readyz`.
+   `ha apps info local_tasmofleet` (ingress, ports, schema), `ha apps start`, `ha apps logs`, and the
+   ingress listener from the Supervisor's container (only its address, 172.30.32.2, may connect):
+   `docker exec tf-hadev docker exec hassio_supervisor curl -s http://<app ip>:8099/healthz`. The direct port is off;
+   turn it on with the Supervisor API (`POST /addons/local_tasmofleet/options` with
+   `{"network":{"8080/tcp":8080}}`) and restart the app, then `curl -sk https://127.0.0.1:8080/readyz` from the devcontainer.
 5. Update: bump `version` in the copied `config.yaml`, push the image with the new tag, `ha store reload`,
    `ha apps update local_tasmofleet`. Backup and restore: `ha backups new --app local_tasmofleet`, uninstall,
    install, start, `ha backups restore <slug> --app local_tasmofleet`.
@@ -53,12 +80,31 @@ was verified (2026-11-01), without VS Code:
 ## Scripted run (CI) and the OTA run by hand
 
 `tools/ha-app-devcontainer-test.sh <ha-image>` does steps 1 to 6 above without a person: it starts the devcontainer,
-loads the image into a local registry, checks that the Supervisor accepts `config.yaml` (ports, `webui`, schema),
-installs and starts the app with the option `initial_admin_password` (the log must show the admin created from it),
-checks `/readyz` on the mapped port, and runs the backup, uninstall, install, restore round trip (the `secret.key` of
-the first install must come back). Every wait is bounded; the whole script is limited to 25 minutes. A failed run ends with one line
+loads the image into a local registry, checks that the Supervisor accepts `config.yaml` (ingress and its port, the
+sidebar panel with title, icon and administrators only, the ports with the direct port off, the schema) and that the
+Supervisor is 2026.10.4 or later, installs and starts the app with the option `initial_admin_password` (the log must
+show the admin created from it), and checks `/healthz` on the ingress port from the Supervisor's container. Then:
+
+- it switches the watchdog on and checks that the app stays started over two watchdog intervals (270 s: the container's
+  start time does not change and the Supervisor's log has no watchdog line for the app);
+- it creates a Core owner and a second user, as the browser does: the owner gets an ingress session from Core's
+  websocket command, and a request through Core and the Supervisor to a page that only a Home Assistant
+  administrator may open (the Users page) answers 200, lists the owner as `ha:<id>` and keeps every link and
+  redirect under `/api/hassio_ingress/<token>`; the live event stream ends at the app's recheck (about 20 s) and
+  opens again;
+- the other user, who is not an administrator, is refused an ingress session by Core, and a session made for that
+  user with Core's own Supervisor token (the only way to reach the Supervisor's own check) gets the Supervisor's 403
+  on every path. The app does not log the groups of a user, so the 200 on that page (the app admits `system-admin`
+  only) is the evidence that the groups reached it;
+- it turns the direct port on with the Network option and checks `/readyz` on it;
+- the backup, uninstall, install, restore round trip (the `secret.key` of the first install must come back).
+
+Core's own Supervisor token is used only inside the Core container by `tools/ha-app-ingress-check.py` and is never printed.
+Every wait is bounded; the whole script is limited to 25 minutes. A failed run ends with one line
 `ha-app-devcontainer-test: FAILED in phase <name>` (workspace, devcontainer start, Supervisor ready, registry push,
-config accepted, install, start, readyz, backup, then reinstall, second start and second readyz for the round trip, restore), also when `set -e`, the timeout or a cancel stops it; the nightly's
+config accepted, install, Supervisor version, start, healthz, watchdog on, Core ready, ingress owner, ingress non admin,
+watchdog quiet, direct port, backup, then reinstall, second start and second healthz for the round trip, restore),
+also when `set -e`, the timeout or a cancel stops it; the nightly's
 failure issue copies that line, so it says where the run stopped. The workflow
 job `ha-app` of `.github/workflows/nightly.yml` runs it nightly and by `workflow_dispatch`, never on pull requests, with no secrets.
 
@@ -72,7 +118,8 @@ An update through the firmware port, done by hand on 2026-11-01 (#442), in the s
    the devices would be offered what upstream offers. In the app's data directory
    (`/mnt/supervisor/apps/data/local_tasmofleet/` in the devcontainer) write `tasmofleet.env` with
    `TASMOFLEET_FIRMWARE_UPSTREAM_OVERRIDE=<DEVENV_UPSTREAM_GITHUB_URL>` and restart the app.
-3. In the UI: sign in as `admin` (the option's password; the first sign-in asks for a new one), run the setup with the
+3. In the UI (turn the direct port on first, or open it from the sidebar as a Home Assistant administrator and skip the
+   sign-in): sign in as `admin` (the option's password; the first sign-in asks for a new one), run the setup with the
    device network `172.30.32.0/23`, then System, Settings, Advanced, Firmware base URL
    `http://172.30.32.1:8081` (the host address and the mapped host port), save, and restart the app (the page says
    "Restart the TasmoFleet container").

@@ -54,18 +54,38 @@ func TestAppIconsAreTheBrandingFiles(t *testing.T) {
 	}
 }
 
-// Why: Home Assistant only learns the ports from config.yaml. The UI must be on container port 8080
-// (the profile's listener) and the firmware server on 80 (the profile's firmware listener), or the
-// buttons and the devices point to nothing. The webui link must use the mapped port.
+// Why (#443): Home Assistant learns everything about the way in from config.yaml. The sidebar entry
+// and the admin-only gate (panel_admin) exist only if the file says so, and the Supervisor must send
+// ingress to the port of the profile's ingress listener, or the sidebar opens a dead end. The direct
+// UI port is optional and off by default (PO decision on #209: ingress is the main way in), so it must
+// not be published, and no webui link may point to it. The firmware server (80 in the container) is
+// the one port devices fetch updates from and stays mapped. The watchdog asks the ingress listener's
+// /healthz, which only the Supervisor may reach (a tcp check would not prove the handler).
 func TestAppPortsMatchTheProfile(t *testing.T) {
 	b, err := os.ReadFile("../../deploy/homeassistant/tasmofleet/config.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, want := range []string{"\n  8080/tcp: 8080\n", "\n  80/tcp: 8081\n", `webui: "https://[HOST]:[PORT:8080]"`, "\nimage: ghcr.io/hellwand/tasmofleet-ha\n"} {
+	_, ingressPort, ok := strings.Cut(haDefaults["INGRESS_LISTEN"], ":")
+	if !ok || ingressPort == "" {
+		t.Fatalf("profile ingress listener %q has no port", haDefaults["INGRESS_LISTEN"])
+	}
+	for _, want := range []string{
+		"\ningress: true\n",
+		"\ningress_port: " + ingressPort + "\n",
+		"\npanel_admin: true\n",
+		"\nports:\n  8080/tcp: null\n  80/tcp: 8081\n",
+		`watchdog: "http://[HOST]:[PORT:` + ingressPort + `]/healthz"`,
+		"\nimage: ghcr.io/hellwand/tasmofleet-ha\n",
+	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("config.yaml lacks %q", strings.TrimSpace(want))
+		}
+	}
+	for _, key := range []string{"webui:", "ingress_stream:"} {
+		if strings.Contains(s, "\n"+key) {
+			t.Errorf("config.yaml has %q: the direct port is off by default, and no upload exceeds the Supervisor's buffer", key)
 		}
 	}
 	if haDefaults["LISTEN"] != ":8080" || haDefaults["FIRMWARE_LISTEN"] != ":80" {
