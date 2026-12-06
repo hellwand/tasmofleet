@@ -67,8 +67,8 @@ preprocessor, types or control flow.
 
 ## Why a command is loose
 
-The reason is stored in each entry. The classes, with the counts of v16.0.0 (1077 entries, 954 distinct names,
-176 entries loose):
+The reason is stored in each entry. The classes, with the counts of v16.0.0 taken at the time of #268 (1077 entries,
+954 distinct names, 176 entries loose; the checked-in file now has 177 loose entries, so the rows may have drifted):
 
 | Reason                                                                                              | Entries |
 | --------------------------------------------------------------------------------------------------- | ------: |
@@ -122,11 +122,11 @@ make catalogue          # fetches the pinned tarball once, verifies its sha256, 
 make catalogue-check    # FULL tier: fails when the checked-in file differs from a regeneration
 ```
 
-The tarball (`TASMOTA_VERSION` / `TASMOTA_SHA256` in the Makefile) is unpacked under
-`~/.cache/tasmofleet/` (`TASMOTA_SRC` overrides it), never into the repository; only `make catalogue-src`
-touches the network. To pin another Tasmota version, change the three Makefile variables, run
-`make catalogue`, delete the old `catalogue-*.json` (the package embeds exactly one), and read the diff: a changed
-key or a newly loose command shows what upstream changed.
+The pins are `TASMOTA_PINS` in the Makefile, one `version=sha256` per Tasmota version. Each tarball is unpacked
+under `TASMOTA_CACHE` (default `~/.cache/tasmofleet/`), never into the repository; only `make catalogue-src`
+touches the network. To pin another version, add its `version=sha256` to `TASMOTA_PINS` and run `make catalogue`.
+To drop one, remove it from `TASMOTA_PINS` and delete its `catalogue-<version>.json` (`make catalogue-check` fails
+on a file without a pin). Read the diff: a changed key or a newly loose command shows what upstream changed.
 
 ## What the policy editor uses (#269)
 

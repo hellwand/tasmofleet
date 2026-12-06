@@ -36,7 +36,7 @@ protection on the login page is the login rate limiting
    "Sign in with ..." and, below it, the username/password form. The browser does
    not jump to the IdP while local sign-in is on, so the form is always reachable.
 2. Enter the local admin and its password. After a forced password change you are
-   on the device list.
+   on the dashboard.
 3. **Sign out** when done. The session also ends after 2 h idle or 12 h in total (the defaults of `SESSION_IDLE` and `SESSION_MAX`).
 
 ## 2. No local admin exists, or the password is lost
@@ -64,6 +64,6 @@ These commands run beside the live server. Do not start a second server (`docker
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The login page shows no form                       | Local sign-in is off (`LOCAL_LOGIN=false`) or no local account exists. Create one with the CLI (section 2) and set `LOCAL_LOGIN=true`.                                                                                                     |
 | The browser goes straight to the IdP               | Only when OIDC is the only method. Same cause and fix as above.                                                                                                                                                                            |
-| "Too many attempts" (HTTP 429)                     | The login limiter. Wait the time shown (1 min after the 5th wrong attempt, then longer). A browser that signed in before (device cookie) is limited more gently than a new one. The host CLI (section 2) is not rate limited.                |
+| "Too many attempts" (HTTP 429)                     | The login limiter. After the 5th wrong attempt the wait is 1 minute, then 2, 4 and 8, up to 15 minutes; the page does not show how long. Wait and try once, or use the host CLI (section 2). A browser that signed in before (device cookie) is limited more gently than a new one. The host CLI (section 2) is not rate limited.                |
 | "missing or invalid CSRF token" on the direct address | Before 0.11.1, an `https://` `PUBLIC_URL` made every cookie Secure, and the browser dropped them on plain HTTP. Update to 0.11.1 or later. |
 | The old address `/login/local` (HTTP 405) or port 8443 fails | Sign in on `/login`: `/login/local` is only the form's POST target. Port 8443 was the removed admin listener. A set `TASMOFLEET_ADMIN_*` variable is ignored with a warning at start; remove it and the firewall rule. The old certificate directory `<DATA_DIR>/tls/admin/` can be deleted.                                                   |

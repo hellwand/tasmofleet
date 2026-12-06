@@ -120,7 +120,8 @@ An update through the firmware port, done by hand on 2026-11-01 (#442), in the s
    `TASMOFLEET_FIRMWARE_UPSTREAM_OVERRIDE=<DEVENV_UPSTREAM_GITHUB_URL>` and restart the app.
 3. In the UI (turn the direct port on first, or open it from the sidebar as a Home Assistant administrator and skip the
    sign-in): sign in as `admin` (the option's password; the first sign-in asks for a new one), run the setup with the
-   device network `172.30.32.0/23`, then System, Settings, Advanced, Firmware base URL
+   device network `172.30.32.0/23`; a fresh setup starts in Simple mode, so on System, Settings, General switch to Full mode with the
+   Mode card (or open Settings with `?tab=advanced`), then Advanced, Firmware base URL
    `http://172.30.32.1:8081` (the host address and the mapped host port), save, and restart the app (the page says
    "Restart the TasmoFleet container").
 4. Add the simulated device (`DEVENV_DEVICE ... addr=` of an HTTP-only profile such as `plug-4m-http`), start an

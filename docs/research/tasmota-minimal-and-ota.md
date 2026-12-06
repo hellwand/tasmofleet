@@ -10,7 +10,7 @@ No device runs minimal at capture time, so everything in this file is **derived 
 
 | Where | Format | Example |
 |---|---|---|
-| `Status 2` -> `StatusFWR.Version` | `<ver>` + `(<image>)` + GetCodeCores() | `16.0.0(release-tasmota)` (OBS ESP8266), `16.0.0(release-tasmota32)` (OBS ESP32), minimal: `16.0.0(release-minimal)` (SRC) |
+| `Status 2` -> `StatusFWR.Version` | `<ver>` + `(<image>)` + GetCodeCores() | `16.0.0(release-tasmota)` (OBS ESP8266), `16.0.0(release-tasmota32)` (OBS ESP32) (minimal has no `Status` (Unknown); its version `16.0.0(release-minimal)` shows in tele INFO1 and the web footer) |
 | image_name (SRC tasmota.ino:698) | `"(" TASMOTA_SHA_SHORT CODE_IMAGE_STR ")"`; release builds use SHA text `release-`, dev builds `<sha7>-` | `(release-minimal)`, `(85cff52-tasmota)` |
 | CODE_IMAGE_STR | `tasmota` (default ESP8266), `tasmota32` (ESP32), `minimal`, `lite`, `sensors`, `knx`, `display`, `ir`, `zbbridge`, `mini-custom`, ESP32 minimal = `safeboot` image | |
 | `Server:` HTTP header | `Tasmota/<ver> (<Hardware>)`, **no** image suffix | `Tasmota/16.0.0 (ESP8285N08)` (OBS) |
@@ -141,7 +141,7 @@ t~3 s    flag 1->0 : download starts. BLOCKING in main loop: webserver, MQTT kee
 success  flag=92 -> 91 -> 90 (2 s): publishes STAT message  stat/<t>/UPGRADE = {"Upgrade":"Successful. Restarting"}  (not retained)
          failure after all retries: {"Upgrade":"Failed <ESPhttpUpdate lastErrorString>"}; device stays on old firmware and keeps running
          then restart_flag=5 ("allow time for webserver to update console")
-+5 s     restart_flag 5->4->3->2 (SettingsSaveAll, no-op in minimal) ->1->0 : EspRestart(): MQTT clean DISCONNECT, wifi shutdown
++5 s     restart_flag 5->4->3->2 (SettingsSaveAll, no-op in minimal) ->1->0 : EspRestart(): TCP closed without an MQTT DISCONNECT (broker publishes LWT Offline), wifi shutdown
 reboot   bootloader copies new image (ESP8266 ~1-3 s), Tasmota init, WiFi join (1-5 s), webserver up, MQTT connect (LWT Online, INFO1/2/3)
 ```
 Typical total (OBS from the user): ~20-40 s from `Upgrade 1` to HTTP reachable again on ESP8266 (for the ~500 KB-1 MB gz images).
@@ -150,7 +150,6 @@ During the whole blocked/rebooting window `/cm` gets no answer (connect timeout 
 * Error strings (MEM, ESP8266httpUpdate::getLastErrorString): `HTTP error: connection refused`, `HTTP error: connection lost`, `File Not Found (404)`, `Forbidden (403)`, `Wrong HTTP Code`, `Not Enough space`, `New Binary Does Not Fit Flash Size`, `Verify Bin Header Failed`, `Update error: ...`.
 * Failed upgrade does NOT reboot; the next `Upgrade` works again; `ota_retry_counter` is re-armed at state 2.
 * MQTT view: SUPERSEDED (2026-10-30): Tasmota restarts without an MQTT DISCONNECT packet, so the broker DOES publish `tele/<t>/LWT Offline` ~2 s after a restart command and before each OTA reboot, see tasmota-mqtt-transport.md section 5.
-  The broker publishes the will only on an unclean drop (keepalive 30 s -> ~45 s): possible if the blocking download lasts > ~45 s.
 * After reboot (normal fw) Info1/Info2/Info3 are published once per boot (not retained unless SetOption `mqtt_info_retain`), `RestartReason` = `Software/System restart`, Uptime restarts at 0, `BootCount` +1.
   (OBS fleet: RestartReason "Software/System restart" and BootCount 218 on Sonoff.)
 
@@ -189,51 +188,11 @@ updates):**
   relays do not.
 - `office-monitor-example` (ESP32, SetOption0 1) came back ON.
 
-What this means for the OTA power restore:
-
-- **Only light channels are restored by default.** A light is recognised by
-  Dimmer, Color or CT in Status 11 (its channel is the last POWERn). Relays
-  keep their state across an update on this fleet, so a relay that is OFF
-  after the boot was most likely switched off by someone; restoring it would
-  override them. Plain relays are restored only on request (per batch, "Power
-  after update" = "Restore lights and relays"; the default is "Restore lights"). The preview names the relays
-  that are left alone.
-- The reading after the final boot has to be taken after the device settled
-  (a light reports ON for a moment): the engine reads until two consecutive
-  readings, one probe interval apart, are equal; a state that keeps changing
-  is not acted on.
-- Dimmer, colour and colour temperature of a light are not restored, only
-  Power (ON); the light comes back with the values it saved.
-- The simulator implements exactly these rules (`DeviceSpec.Light`,
-  `DeviceSpec.SetOption0`, `internal/simulator/ota.go`), so its tests prove
-  the engine against the observations, not against the real devices.
-- Known residual windows (a light is OFF after the boot either way, so the
-  protection there is the readings and the MQTT reports): between the second
-  reading and the moment the device blocks for the download (the `Upgrade 1`
-  round trip and Tasmota's few-second countdown); on the staged path the time
-  in minimal (no MQTT there); on HTTP-only devices or with the bus down,
-  where nothing but the readings sees a user's OFF; and a restart of
-  tasmofleet inside the maximum age: the resumed job reads the state afresh,
-  so an OFF that happened while it was down looks like a lost state.
-- MQTT "switched off" reports count by the time they were received: after the
-  state was read and before the device first went offline for the update.
-  Earlier ones are old news, later ones are the boot announcements.
-- The restore never overrides a user's OFF: the state is read in preflight,
-  again right before the first Upgrade and (settled) right after the final
-  boot; a relay that was ON in ANY reading after the boot was kept by the
-  device and is never touched; relays with PulseTime, Interlock or a shutter, relays whose state
-  is neither ON nor OFF, and a device whose MAC differs from the inventory
-  are never restored (`PulseTime`, `Interlock`, `ShutterRelay` bare queries
-  are pure reads in Tasmota, checked in `support_command.ino` and
-  `xdrv_27_shutter.ino`); a state older than `OTA_POWER_MAX_AGE` (20 min) is
-  not acted on. While the device downloads it cannot be switched by anyone
-  (the download blocks its main loop), so the remaining window is short: after
-  the second reading until the download starts, and between the post-boot
-  reading and the switch.
+TasmoFleet restored power after an update until 0.28.0; since #551 it does not read or switch relays around an update (see CHANGELOG 0.28.0).
 
 ## File upload on an ESP32 with the safeboot layout (SRC v16.0.0, OBS 2026-10-24)
 
-OBS: office-monitor-thomas (ESP32-D0WDQ6, 4 MB, 16.0.0 release-tasmota32; Status 4 ProgramSize 2182,
+OBS: office-monitor-example (ESP32-D0WDQ6, 4 MB, 16.0.0 release-tasmota32; Status 4 ProgramSize 2182,
 Free 697, ProgramFlashSize 4096) answered a push of `tasmota32.bin` (2234912 bytes) with "Upload Failed
 ... Not enough space". Nothing was flashed, the device did not restart.
 
@@ -304,7 +263,7 @@ safeboot goes to `safeboot_recover`: it probes first and sends one `GET /u4?u4=o
 answers from safeboot (`recovery_step` is stored before the request goes out), then probes again; if that
 does not bring the old version back the job fails with the address so the user can finish by hand.
 
-#### Real-device test of the safeboot push (office-monitor-thomas, ESP32, 16.0.0, 2026-10-29)
+#### Real-device test of the safeboot push (office-monitor-example, ESP32, 16.0.0, 2026-10-29)
 
 Build of PR #190 (0590da9) with the gate opened locally.
 

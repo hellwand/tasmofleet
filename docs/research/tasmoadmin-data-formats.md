@@ -34,7 +34,7 @@ No header. One device per line, 16 columns (0-based index). Older files have few
 | 1 | `names` | Relay names joined with `|` (one entry per relay/channel) | `''` | Multi-relay devices have several; `getName()` joins with `-` |
 | 2 | `ip` | IPv4 address (or hostname, no validation) | `''` | |
 | 3 | `username` | HTTP auth user for the device web UI | `''` | Tasmota default user is `admin`; sent as query param `user=` only when a password is set |
-| 4 | `password` | HTTP auth password; `enc:v1:` + base64(iv[12] + tag[16] + ciphertext), AES-256-GCM | `''` | Legacy plaintext cells are encrypted and rewritten on first read. Empty stays empty. Plaintext passwords stored via autoscan may have been HTML-escaped (`&amp;` etc.), see lessons.md |
+| 4 | `password` | HTTP auth password; `enc:v1:` + base64(iv[12] + tag[16] + ciphertext), AES-256-GCM | `''` | Legacy plaintext cells are encrypted and rewritten on first read. Empty stays empty. Plaintext passwords stored via autoscan may have been HTML-escaped (`&amp;` etc.), see [tasmoadmin-lessons.md](tasmoadmin-lessons.md) |
 | 5 | `img` | Icon name (e.g. `bulb_1`) | `bulb_1` | UI only |
 | 6 | `position` | Sort position; unique, collisions bumped | `0` -> 1 | UI only; 0 is normalised to 1 and written back |
 | 7 | `deviceAllOff` | Included in "All off" (0/1) | `1` | UI only |
@@ -108,7 +108,7 @@ Dynamic defaults: `ota_server_ip`/`ota_server_port` from `$_SERVER['SERVER_ADDR'
 | `health_offline_grace` | `180` | Seconds both channels may be down before state becomes `offline` | KEEP |
 | `health_mqtt_subscription` | `#` | MQTT filter for health messages | KEEP (narrow default) |
 
-Unknown extra keys may exist (e.g. leftovers; `page` and `use_gzip_package` are deleted on start). A settings POST writes **every posted field** into this file (mass assignment, see lessons.md), so third-party keys can be present.
+Unknown extra keys may exist (e.g. leftovers; `page` and `use_gzip_package` are deleted on start). A settings POST writes **every posted field** into this file (mass assignment, see [tasmoadmin-lessons.md](tasmoadmin-lessons.md)), so third-party keys can be present.
 
 ## 3. health.db (SQLite, WAL)
 
