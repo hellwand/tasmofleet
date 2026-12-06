@@ -2739,7 +2739,9 @@ direct one, for the Home Assistant sidebar. Off unless set; the Home Assistant p
   its first re-check: its Supervisor headers never change while it is open, so they cannot show a revocation.
   The browser reconnects by itself (`retry` 4 s, silent within the 15 s grace of `live.js`) through the
   Supervisor, which checks the ingress session and `panel_admin` again; the `/events` reconnect resyncs the
-  live regions. Every other principal is re-checked from its session as before. The Supervisor keeps each Home
+  live regions. A header principal (`TRUSTED_PROXIES`) ends there in the same way (`auth.ErrHeaderRecheck`, #1599):
+  its proxy headers never change while the stream is open, so the browser reconnects through the proxy, which
+  checks the user again. Every other principal is re-checked from its session as before. The Supervisor keeps each Home
   Assistant user record (groups, admin flag) in memory, so a demotion in Home Assistant reaches ingress only
   when the Supervisor fetches the record again: at the user's next new ingress session (opening the panel
   again) or a Supervisor restart (Supervisor 2026.12.0: `supervisor/ingress.py` `Ingress.users`,

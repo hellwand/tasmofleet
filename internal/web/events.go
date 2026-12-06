@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -19,8 +20,10 @@ import (
 )
 
 // sessionChecker is implemented by *auth.Service: Recheck re-resolves the principal of an open stream
-// from the stored session, so logout, revocation, a password change or a removed group are seen. A Home
-// Assistant user's stream always gets an error there and ends; the browser reconnects through the Supervisor.
+// from the stored session, so logout, revocation, a password change or a removed group are seen. A stream
+// without a stored session (a Home Assistant user on ingress, a header principal behind TRUSTED_PROXIES)
+// always gets an error there and ends (auth.ErrIngressRecheck, auth.ErrHeaderRecheck); the browser
+// reconnects through the Supervisor or the proxy, which checks the user again.
 type sessionChecker interface {
 	Recheck(r *http.Request) (model.Principal, error)
 }
@@ -60,6 +63,13 @@ func (h *handler) releaseStream(user string) {
 
 // sseRetry is the reconnect delay the event stream asks browsers for.
 const sseRetry = 4 * time.Second
+
+// sseRetryPlanned is the reconnect delay of a planned end at the re-check (a stream without a stored
+// session, see sessionChecker). The hub keeps no backlog, so a notice published while the tab is between
+// two streams is lost to it; asking for sseRetry here would leave the tab blind 4 s of every re-check
+// interval (#1599). The next stream sends sseRetry again, and a refused reconnect falls back to the
+// client's backoff.
+const sseRetryPlanned = 250 * time.Millisecond
 
 // events streams hub events as SSE. Health changes carry ready-made HTML
 // fragments (htmx-ext-sse swaps them into the row cells named
@@ -140,6 +150,12 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		case <-tick.C:
 			if checker != nil {
 				again, err := checker.Recheck(r)
+				if errors.Is(err, auth.ErrHeaderRecheck) || errors.Is(err, auth.ErrIngressRecheck) {
+					if _, err := fmt.Fprintf(w, "retry: %d\n\n", sseRetryPlanned.Milliseconds()); err == nil {
+						_ = rc.Flush()
+					}
+					return
+				}
 				if err != nil {
 					return
 				}

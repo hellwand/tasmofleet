@@ -329,6 +329,11 @@ type ctxInfo struct {
 // the Supervisor instead, which checks the ingress session and the panel's admin rule again.
 var ErrIngressRecheck = fmt.Errorf("%w: a Home Assistant stream ends at its re-check and reconnects through the Supervisor", ErrUnauthenticated)
 
+// ErrHeaderRecheck ends an open event stream of a header principal (TRUSTED_PROXIES) at its re-check (#1599).
+// The proxy's headers of an open stream never change, so they cannot show that the proxy no longer admits the
+// user; the browser reconnects through the proxy instead, which checks the user again.
+var ErrHeaderRecheck = fmt.Errorf("%w: a header stream ends at its re-check and reconnects through the proxy", ErrUnauthenticated)
+
 // ErrReservedSubject is the refusal of an SSO or proxy identity whose subject starts with "local:",
 // the namespace of local accounts (#380), or "ha:", the namespace of Home Assistant users (#443).
 var ErrReservedSubject = fmt.Errorf("%w: the subject is reserved for local accounts and Home Assistant users", ErrUnauthenticated)
@@ -503,12 +508,19 @@ func (s *Service) Principal(r *http.Request) (model.Principal, error) {
 // removed group ends it. The principal cached in r's context is the one from connect time, so it is not
 // trusted: a session is resolved again from its cookie on a detached context. A request of the ingress
 // listener has no session, and its Supervisor headers never change while the stream is open, so it always
-// gets ErrIngressRecheck: the stream ends and the browser reconnects through the Supervisor.
+// gets ErrIngressRecheck: the stream ends and the browser reconnects through the Supervisor. A header
+// principal (TRUSTED_PROXIES) has no session either, and the proxy's headers of an open stream never change,
+// so it gets ErrHeaderRecheck and reconnects through the proxy (#1599). The check is on the principal
+// resolved again here, not on the connect-time one, so a request without the middleware's context ends too.
 func (s *Service) Recheck(r *http.Request) (model.Principal, error) {
 	if ci, ok := r.Context().Value(infoKey{}).(ctxInfo); ok && ci.ingress {
 		return model.Principal{}, ErrIngressRecheck
 	}
-	return s.Principal(r.Clone(httpx.Detach(r.Context())))
+	p, err := s.Principal(r.Clone(httpx.Detach(r.Context())))
+	if err == nil && p.Method == ModeHeader {
+		return model.Principal{}, ErrHeaderRecheck
+	}
+	return p, err
 }
 
 // CSRFToken returns the token expected on unsafe requests: the session's

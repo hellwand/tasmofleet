@@ -8,7 +8,7 @@ specified separately in `login-rate-limiting.md`.
 
 Setting names are given without the `TASMOFLEET_` prefix, which the environment requires (the env file accepts both; see [configuration](../configuration.md)).
 
-Review findings are judged against this document. Every claim (L1 to L16) has
+Review findings are judged against this document. Every claim (L1 to L17) has
 a test.
 
 ## Model
@@ -45,6 +45,7 @@ a test.
 | L14 | The generated initial admin password is never logged. It is written once to `<DATA_DIR>/initial-admin-password` (0600, `O_EXCL`) and removed after the first change (and at start when the account no longer needs it).                                |
 | L15 | _Removed 2026-10-19 with the direct admin listener (sessions no longer record a listener)._ |
 | L16 | Only an admin, after a step-up, ends all sessions of another local user (`POST /users/sessions`, subject `local:<name>`; never the own account, never a header principal) or of an SSO user (same route, the subject of a known SSO principal) or one of its sessions (same route with a `session` field; never the own session). These are account mutations: ending all of a local user runs through `Accounts.As(actor)`, ending all of an SSO user through `DeleteUserSessionsAs(…, actingActor(ci))`, ending one through `DeleteSubjectSession(…, actor)`, and each applies only if, **in the same SQL statement**, the actor is still an enabled admin at its generation (L6). It deletes session rows only: no `password_gen` bump and the device cookie rows stay, so the user signs in again at once with the same password. Deactivate and a password change remain the revocation (L10). |
+| L17 | An open event stream re-checks its principal every `SSERecheck` (20 s). A local or OIDC session is resolved again from its stored session (L1, L5 and the IdP re-check apply) and its stream stays open while it is valid. A header principal (`TRUSTED_PROXIES`) and a Home Assistant user (ingress) have no stored session, and the headers of an open stream never change, so their stream ends at every re-check (`ErrHeaderRecheck`, #1599; `ErrIngressRecheck`, #1598) and the browser reconnects through the proxy or the Supervisor, which checks the user again. Such a planned end asks for a reconnect after 250 ms instead of the usual 4 s; a browser notice published in that short window between two streams is not replayed and is lost to the tab (Web Push, webhook and e-mail are unaffected). |
 
 ## Mechanism
 
@@ -106,6 +107,7 @@ the upgrade end at the upgrade.
 | L14   | `TestStandaloneFirstRun`, `TestInitialPasswordFileRemovedAtStartupWhenSpent`                                                                                             |
 | L15   | _removed_ |
 | L16   | `TestEndSessionsEndsExactlyOneLocalUser`, `TestEndLocalSessionsRefusedWhenActorChangedMidRequest`, `TestEndOneSessionRefusedWhenActorChangedMidRequest`, `TestEndOneSessionByAValidActorStillWorks`, `TestEndSSOSessionsRefusedWhenActorChangedMidRequest`, `TestLocalAdminEndsAllSessionsOfAnSSOUser`, `TestEndSessionsHitsExactlyOneSubject` (OIDC admin, zero Actor), `TestOIDCAdminEndsOneSessionOfAnSSOUser`, `TestEndSingleSession`, `TestEndLocalSessionsGuards`, `TestEndLocalSessionsStoreFailureIsAnErrorNotASuccess`, `store.TestDeleteUserSessionsAsDeletesForAValidActor`, `store.TestDeleteSubjectSessionAsActor` |
+| L17   | `TestRecheckEndsHeaderStreamsKeepsSessions`, `TestRecheckEndsHomeAssistantStreamsKeepsSessions`, e2e `auth-header.spec.ts` (a header stream ends at its re-check and reconnects through the proxy), `TestPlannedStreamEndsAskForAQuickReconnect`, `TestAdminStreamsEndForAHeaderAdmin`, `TestScanStreamResumesForAHeaderAdmin` |
 | B6    | `store.TestSessionRefreshTokenIsSealedAtRest`, `store.TestMigration0002KeepsExistingData`                                                                                |
 
 ## Accepted residual risks

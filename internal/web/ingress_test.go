@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/auth"
+	"github.com/hellwand/tasmofleet/internal/discovery"
 	"github.com/hellwand/tasmofleet/internal/httpx"
 	"github.com/hellwand/tasmofleet/internal/model"
 )
@@ -130,7 +131,10 @@ var haAdminHeaders = map[string]string{
 // re-check would keep a user whom Home Assistant no longer lets in. The stream ends at the re-check
 // instead; the browser reconnects through the Supervisor, which checks the ingress session and the
 // panel's admin rule again. The ended stream must give its slot back, or reconnecting every re-check would
-// lock the user out at MaxStreamsPerUser. A direct-listener stream is re-checked as before and stays open.
+// lock the user out at MaxStreamsPerUser. A header principal on the direct listener has no session either,
+// and its proxy headers never change on an open stream, so it ends at the re-check in the same way and
+// reconnects through the proxy (#1599); a session stream is re-checked from its session and stays open
+// (auth.TestRecheckEndsHeaderStreamsKeepsSessions, TestSSESurvivesSessionRecheck).
 func TestIngressEventStreamsEndAtTheReCheck(t *testing.T) {
 	a, real := realAuth(t)
 	e := setupWith(t, func(d *Deps) {
@@ -143,9 +147,11 @@ func TestIngressEventStreamsEndAtTheReCheck(t *testing.T) {
 		}
 	}
 
-	d := setupWith(t, func(d *Deps) { real(d); d.SSERecheck = 30 * time.Millisecond })
-	if streamEndsWithin(t, d.srv.URL+"/tf/events", map[string]string{"X-authentik-username": "ada", "X-authentik-groups": "admins"}, 600*time.Millisecond) { // several re-checks
-		t.Fatal("the event stream of a direct-listener admin ended at a re-check")
+	d := setupWith(t, func(d *Deps) { real(d); d.SSERecheck, d.MaxStreamsPerUser = 30*time.Millisecond, 1 })
+	for i := range 2 {
+		if !streamEndsWithin(t, d.srv.URL+"/tf/events", map[string]string{"X-authentik-username": "ada", "X-authentik-groups": "admins"}, 3*time.Second) {
+			t.Fatalf("connect %d: the event stream of a header admin outlived its re-checks", i+1)
+		}
 	}
 }
 
@@ -195,5 +201,106 @@ func TestAdminStreamsEndForAHomeAssistantAdmin(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	if !ran || open {
 		t.Fatalf("admitted %v, stream open %v: want the admin stream of a Home Assistant admin to end at its re-check", ran, open)
+	}
+}
+
+// headerAdminHeaders are the proxy headers of an admin in header mode (realAuth trusts 127.0.0.1).
+var headerAdminHeaders = map[string]string{"X-authentik-username": "ada", "X-authentik-groups": "admins"}
+
+// streamBody opens a stream with hdr, wants it accepted and returns all it sent once the server ended it.
+func streamBody(t *testing.T, u string, hdr map[string]string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("the stream did not end by itself: %v", err)
+	}
+	return string(body)
+}
+
+// Why (#1599, review of PR #1663): a stream without a stored session (header mode, Home Assistant) ends
+// at every re-check on purpose. The hub keeps no backlog, so a browser notice (a finished update, a failed
+// backup) published while the tab is between two streams never reaches it. With the normal retry of 4 s a
+// header-mode tab would be blind about 4 s of every 24 s; the planned end asks for an almost immediate
+// reconnect instead. A stream that ends because the user was refused keeps the normal retry: hurrying
+// its reconnect gains nothing, the reconnect is refused anyway.
+func TestPlannedStreamEndsAskForAQuickReconnect(t *testing.T) {
+	quick := "retry: 250\n\n"
+	a, real := realAuth(t)
+	hdr := setupWith(t, func(d *Deps) { real(d); d.SSERecheck = 30 * time.Millisecond })
+	if body := streamBody(t, hdr.srv.URL+"/tf/events", headerAdminHeaders); !strings.HasSuffix(body, quick) {
+		t.Fatalf("header stream ended with %q, want the quick retry %q last", body, quick)
+	}
+	ing := setupWith(t, func(d *Deps) {
+		real(d)
+		d.Guard, d.SSERecheck = ingressGuard{a.svc}, 30*time.Millisecond
+	})
+	if body := streamBody(t, ing.srv.URL+"/tf/events", haAdminHeaders); !strings.HasSuffix(body, quick) {
+		t.Fatalf("Home Assistant stream ended with %q, want the quick retry %q last", body, quick)
+	}
+
+	e := setupWith(t, func(d *Deps) { d.SSERecheck = 30 * time.Millisecond })
+	s := openStream(t, e, t.Context())
+	defer s.Close()
+	e.revoked.Store(true)
+	got := make(chan string, 1)
+	go func() { b, _ := io.ReadAll(s.body); got <- string(b) }()
+	select {
+	case body := <-got:
+		if strings.Contains(body, quick) {
+			t.Fatalf("a revoked session's stream asked for the quick retry: %q", body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream stayed open after revocation")
+	}
+}
+
+// Why (#1599, review of PR #1663): the admin-only streams (network scan, firmware builder log, firmware
+// prefetch) re-check through adminStreamOpen. A header admin's proxy headers never change on an open
+// stream, so the re-check must end it like any other header stream; the browser reconnects through the
+// proxy, which checks the user again.
+func TestAdminStreamsEndForAHeaderAdmin(t *testing.T) {
+	a, _ := realAuth(t)
+	var ran, open bool
+	h := a.svc.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		ran, open = true, adminStreamOpen(r, a.svc)
+	}))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/discovery/scan/abc123/stream", nil)
+	r.RemoteAddr = "127.0.0.1:40000"
+	for k, v := range headerAdminHeaders {
+		r.Header.Set(k, v)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if !ran || open {
+		t.Fatalf("admitted %v, stream open %v: want the admin stream of a header admin to end at its re-check", ran, open)
+	}
+}
+
+// Why (#1599, review of PR #1663): ending a header admin's scan stream at the re-check must not end the
+// scan view. The browser reconnects, and the new stream has to send the running scan's current state
+// again, or the page would freeze on the progress it showed before the end.
+func TestScanStreamResumesForAHeaderAdmin(t *testing.T) {
+	_, real := realAuth(t)
+	e, fd := setupDiscovery(t, func(d *Deps) { real(d); d.SSERecheck, d.MaxStreamsPerUser = 30*time.Millisecond, 1 })
+	fd.mu.Lock()
+	fd.scan.State = discovery.ScanRunning // it runs on, so only the re-check ends the stream
+	fd.mu.Unlock()
+	for i := range 2 { // the second connect is the browser's reconnect; it also needs the first slot back
+		if body := streamBody(t, e.srv.URL+"/tf/discovery/scan/abc123/stream", headerAdminHeaders); !strings.Contains(body, "event: scan-progress") {
+			t.Fatalf("connect %d sent %q, want the running scan's progress", i+1, body)
+		}
 	}
 }

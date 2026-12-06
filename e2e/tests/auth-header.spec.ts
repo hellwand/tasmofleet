@@ -69,3 +69,38 @@ test("anonymous multipart and oversized posts are refused early", { tag: "@core"
   });
   expect(big.status()).toBe(403);
 });
+
+// #1599: the proxy's headers of an open event stream never change, so the server cannot see there that the proxy
+// no longer admits the user. A header stream therefore ends at its first re-check (SSERecheck, 20 s, no setting on
+// purpose) and the browser reconnects through the proxy, which checks the user again. The page must take that end
+// as a reconnect, not as the end of live updates: the server closes the first stream, a second one opens and the
+// indicator stays live. This waits for one real stream end, about 25 s.
+test("a header stream ends at its re-check and reconnects through the proxy", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setExtraHTTPHeaders({ "X-Test-User": "adam", "X-Test-Groups": "Tasmofleet Users|Tasmofleet Admins" });
+  const opened: string[] = [];
+  const ended: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname.endsWith("/events")) opened.push(r.url());
+  });
+  page.on("requestfinished", (r) => {
+    if (new URL(r.url()).pathname.endsWith("/events")) ended.push(r.url());
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __states: string[] };
+    w.__states = [];
+    new MutationObserver(() => w.__states.push(document.documentElement.getAttribute("data-live") ?? "")).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-live"],
+    });
+  });
+  await page.goto(proxyURL + "/");
+  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-live", "live", { timeout: 20_000 });
+  // the server ended the first stream (the re-check), and the browser opened a new one through the proxy
+  await expect.poll(() => ended.length, { timeout: 60_000, intervals: [1000] }).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => opened.length, { timeout: 30_000, intervals: [1000] }).toBeGreaterThanOrEqual(2);
+  await expect(page.locator("html")).toHaveAttribute("data-live", "live", { timeout: 20_000 });
+  const states = await page.evaluate(() => (window as unknown as { __states: string[] }).__states);
+  expect(states.filter((s) => s !== "live"), "the indicator never left live").toEqual([]);
+});

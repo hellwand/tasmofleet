@@ -30,7 +30,9 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
    code is never mounted on it. On the ingress listener nothing else signs a request in: no session
    cookie, no pre-session login cookie, no header-mode identity, not even on the anonymous paths. An
    ingress event stream ends at every re-check (`auth.ErrIngressRecheck`) and reconnects through the
-   Supervisor, because its headers cannot change while it is open; the Supervisor caches each Home
+   Supervisor, because its headers cannot change while it is open; the same holds for a header principal
+   from `TRUSTED_PROXIES`, whose stream ends at every re-check (`auth.ErrHeaderRecheck`, #1599) and
+   reconnects through the proxy, which checks the user again. The Supervisor caches each Home
    Assistant user record until the panel is opened again or it restarts (Supervisor 2026.12.0, its
    `Ingress.users` cache), so that is when a demotion in Home Assistant takes effect. "Only
    administrators" holds only behind Supervisor 2026.10.4 or later, which strips a client's copy of
