@@ -249,20 +249,24 @@ test("Columns menu hides and shows columns, and Reset to default restores the ta
  * script has fitted (a live reload swaps the table at any time; a fitted one has its minimum width). */
 async function deviceFrame(page: Page) {
   await page.evaluate(() => document.fonts.ready);
-  let m = { client: 0, scroll: 0, basew: 0, min: 0, widths: [] as number[] };
+  let m = { client: 0, scroll: 0, basew: 0, min: 0, widths: [] as number[], ids: [] as string[], give: [] as number[] };
   await expect
     .poll(
       async () =>
         (m = await page.evaluate(() => {
           const t = document.querySelector<HTMLTableElement>('table[data-table="devices"]');
           const f = t?.parentElement;
-          if (!t || !f || !f.classList.contains("is-js")) return { client: 0, scroll: 0, basew: 0, min: 0, widths: [] };
+          if (!t || !f || !f.classList.contains("is-js")) return { client: 0, scroll: 0, basew: 0, min: 0, widths: [], ids: [], give: [] };
+          const cols = [...t.querySelectorAll(":scope > colgroup > col")];
           return {
             client: f.clientWidth,
             scroll: f.scrollWidth,
             basew: Number(t.getAttribute("data-basew") ?? 0),
             min: parseFloat(t.style.minWidth) || 0,
             widths: [...t.tHead!.rows[0].cells].map((c) => c.getBoundingClientRect().width),
+            // the <col>s in the order of the header cells, and the room donateRoom moved on each (data-give, #912)
+            ids: cols.map((c) => c.getAttribute("data-id") ?? ""),
+            give: cols.map((c) => Number(c.getAttribute("data-give")) || 0),
           };
         })).min,
       { timeout: 15_000 },
@@ -428,6 +432,22 @@ test("a saved layout is as wide as its columns: the selection column counts as d
 test("a layout stored with stretched widths before 0.36.1 fits its window again, and its first save changes nothing in view (#805)", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.setExtraHTTPHeaders(adam);
+  // The Last restart text is set by the script: every reload serves the table with this instant in its cells, and
+  // the event stream never connects, so no live update swaps in the estimate of the day while the script reads.
+  await page.addInitScript(() => {
+    (window as unknown as { EventSource: unknown }).EventSource = class {
+      readyState = 0;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    };
+  });
+  let restartAt = "2026-01-01T01:11:00Z";
+  await page.route("**/devices", async (route) => {
+    const res = await route.fetch();
+    const html = (await res.text()).replace(/(class="[^"]*c-restart[^"]*"[^>]*>\s*<span[^>]*><time[^>]*?datetime=")[^"]+/g, `$1${restartAt}`);
+    await route.fulfill({ response: res, body: html });
+  });
   await page.goto(app.url + "/devices");
   try {
     expect(await postPref(page, "table.devices", ownerShown)).toBe(204);
@@ -447,11 +467,22 @@ test("a layout stored with stretched widths before 0.36.1 fits its window again,
       await done;
       await reloaded;
     }
+    restartAt = "2026-12-28T22:48:00Z";
     await page.reload();
     const after = await deviceFrame(page);
     expect(after.scroll).toBeLessThanOrEqual(after.client);
     expect(after.widths.length).toBe(start.widths.length);
-    after.widths.forEach((w, i) => expect(Math.abs(w - start.widths[i]), `column ${i + 1} after the first save`).toBeLessThanOrEqual(1.5));
+    // What a save stores is the width the person set: the drawn width without the room donateRoom moved to a cut
+    // cell or took from a donor (data-give, #912). That room follows the content shown at the fit, so two reloads
+    // draw a column differently when a cell's text changed in between (the Last restart estimate is recomputed from
+    // every reading, #1601; the script set it here, so the case is made on every run). Compared are the person's
+    // widths, as undonate() in tables.js takes them.
+    expect(after.ids, "the same columns, in the same order").toEqual(start.ids);
+    const room = after.ids.indexOf("restart");
+    expect(Math.abs(after.give[room] - start.give[room]), "the Last restart text changed the room its column was given").toBeGreaterThan(1.5);
+    const own = (f: typeof start) => f.widths.map((w, i) => w - f.give[i]);
+    const before = own(start);
+    own(after).forEach((w, i) => expect(Math.abs(w - before[i]), `column ${i + 1} (${start.ids[i]}) after the first save`).toBeLessThanOrEqual(1.5));
   } finally {
     await resetAll(page, "/devices", "table.devices");
   }
