@@ -277,6 +277,15 @@ func setField(v reflect.Value, s string) error {
 		v.SetInt(int64(d))
 	case []string:
 		v.Set(reflect.ValueOf(splitList(s)))
+	case netip.Addr:
+		if s == "" {
+			return nil
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return plain(s + " is not an IP address. Enter one address such as 172.30.32.2.")
+		}
+		v.Set(reflect.ValueOf(a.Unmap()))
 	case []netip.Prefix:
 		var ps []netip.Prefix
 		for _, item := range splitList(s) {

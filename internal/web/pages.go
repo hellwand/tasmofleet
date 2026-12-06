@@ -124,6 +124,8 @@ func signInMethod(method, idp string) string {
 		return "Local password"
 	case auth.MethodHeader:
 		return "Proxy header"
+	case auth.MethodIngress:
+		return "Home Assistant"
 	}
 	if idp != "" {
 		return "SSO (" + idp + ")"
@@ -197,6 +199,9 @@ func usersViewOf(d auth.UsersPageData, now time.Time, nameOf func(subject string
 			row.Source = "Proxy header"
 			row.Name, username = nameOf(u.Subject), u.Subject
 			row.Name = humanName(row.Name, u)
+		case auth.MethodIngress:
+			row.Source = "Home Assistant"
+			row.Name = humanName(nameOf(u.Subject), u)
 		default:
 			row.Name = humanName(nameOf(u.Subject), u)
 			row.Source = "SSO"
@@ -397,6 +402,8 @@ func userMenu(d auth.UsersPageData, u auth.UserRow, i int) ([]ui.MenuItem, []ui.
 		end.Reason = "Use Sign out for your own session"
 	case u.Method == auth.MethodHeader:
 		end.Reason = endHeaderWhy
+	case u.Method == auth.MethodIngress:
+		end.Reason = endIngressWhy
 	case u.Sessions == 0:
 		end.Reason = "No active sessions"
 	}
@@ -653,6 +660,9 @@ const udInfoID = "ud-info"
 // endHeaderWhy is why End all sessions is off for a proxy user (the info banner of that user says the same).
 const endHeaderWhy = "The proxy signs this user in on every request"
 
+// endIngressWhy is the same for a Home Assistant user (#443).
+const endIngressWhy = "Home Assistant signs this user in on every request"
+
 // reasonID is the id of the line that says why the button labelled label is disabled.
 func (v userDetailView) reasonID(label string) string { return v.ReasonIDs[label] }
 
@@ -683,6 +693,10 @@ func userDetailViewOf(d auth.UserDetailData, now time.Time, nameOf func(subject 
 		v.Method, v.Username = "Proxy header", u.Subject
 		v.Title, v.Avatar = nameOf(u.Subject), nameOf(u.Subject)
 		v.Info = "Signed in by the authenticating proxy on every request. No password is stored for this user; the role comes from the proxy’s groups."
+	case auth.MethodIngress:
+		v.Method = "Home Assistant"
+		v.Title, v.Avatar = nameOf(u.Subject), nameOf(u.Subject)
+		v.Info = "Signed in by Home Assistant on every request. No password is stored for this user; only Home Assistant administrators can open TasmoFleet."
 	default:
 		v.Method = "SSO"
 		if d.IdP != "" {
@@ -726,7 +740,7 @@ func userDetailViewOf(d auth.UserDetailData, now time.Time, nameOf func(subject 
 	for _, a := range v.Actions {
 		switch {
 		case !a.Disabled || a.Why == "":
-		case v.Info != "" && u.Method != auth.MethodLocal && (a.Why == managed || a.Why == endHeaderWhy):
+		case v.Info != "" && u.Method != auth.MethodLocal && (a.Why == managed || a.Why == endHeaderWhy || a.Why == endIngressWhy):
 			v.ReasonIDs[a.Label] = udInfoID
 		default:
 			blocked = append(blocked, blockedAction{Label: a.Label, Why: strings.TrimSuffix(a.Why, ".") + "."})

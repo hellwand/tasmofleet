@@ -17,8 +17,8 @@ import (
 // identity is the pair (sign-in method, subject), because subjects are not
 // unique across methods. A local account is read from the account store (role,
 // disabled) and only under the reserved "local:" prefix, which no other method
-// may use. Single sign-on and header users are known by the role in their
-// principal record (written at sign-in, for header users at most every few
+// may use. Single sign-on, header and Home Assistant (ingress) users are known by the role in their
+// principal record (written at sign-in, for header and ingress users at most every few
 // minutes), and only if the record was written by the same method; an unknown
 // method, a missing record, another method's record or no role fails closed.
 type principalResolver struct {
@@ -56,7 +56,7 @@ func (r principalResolver) Current(ctx context.Context, method, subject string) 
 			return model.Principal{}, principalRefusal(fmt.Sprintf("the account %q is disabled", name))
 		}
 		return model.Principal{Subject: subject, Name: name, Role: u.Role, Method: auth.ModeLocal}, nil
-	case auth.ModeOIDC, auth.ModeHeader:
+	case auth.ModeOIDC, auth.ModeHeader, auth.ModeIngress:
 	default:
 		return model.Principal{}, principalRefusal("the sign-in method of the creator is unknown")
 	}
@@ -67,10 +67,7 @@ func (r principalResolver) Current(ctx context.Context, method, subject string) 
 	if err != nil {
 		return model.Principal{}, err
 	}
-	wantKind := auth.MethodHeader
-	if method == auth.ModeOIDC {
-		wantKind = auth.MethodSSO
-	}
+	wantKind := auth.KindOf(method)
 	for _, rec := range recs {
 		if rec.Subject != subject {
 			continue

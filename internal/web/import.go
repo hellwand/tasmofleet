@@ -308,10 +308,11 @@ func joinAnd(parts []string) string {
 	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
-// needsStepUp fails closed: only header principals are exempt.
+// needsStepUp fails closed: only principals whose proxy is the only authority (header, Home Assistant
+// ingress) are exempt.
 func (h *handler) needsStepUp(r *http.Request) bool {
 	p, _ := auth.FromContext(r.Context())
-	if p.Method == "header" {
+	if auth.NoStepUp(p) {
 		return false
 	}
 	su, ok := h.d.Guard.(stepUpper)

@@ -62,10 +62,10 @@ func (h *handler) registerSnapshots(route func(string, func(http.Handler) http.H
 // encrypted device and broker secrets, so the download is never one click.
 const snapAckText = "I understand this file holds secrets."
 
-// snapIsHeader says whether the sign-in is a proxy header.
+// snapIsHeader says whether the sign-in is a proxy header or Home Assistant ingress: no step-up possible.
 func snapIsHeader(r *http.Request) bool {
 	p, _ := auth.FromContext(r.Context())
-	return p.Method == "header"
+	return auth.NoStepUp(p)
 }
 
 // snapStepUpWhat is what the confirmation on the Snapshots page is for: a download changes no field, so the dialog

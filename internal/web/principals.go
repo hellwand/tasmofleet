@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hellwand/tasmofleet/internal/auth"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/store"
 )
@@ -47,16 +48,6 @@ func newPrincipalDir(st store.PrincipalStore) *principalDir {
 	return &principalDir{st: st, byKey: map[string]store.PrincipalRecord{}, seen: map[string]string{}}
 }
 
-func kindOf(method string) string {
-	switch method {
-	case "oidc":
-		return "sso"
-	case "local":
-		return "local"
-	}
-	return "header"
-}
-
 // Record stores the name of p when it is new or has changed. It is called for
 // every authenticated request; an unchanged principal costs a map lookup.
 func (d *principalDir) Record(ctx context.Context, p model.Principal) {
@@ -70,14 +61,14 @@ func (d *principalDir) Record(ctx context.Context, p model.Principal) {
 	if len(name) > 128 {
 		name = name[:128]
 	}
-	sig := name + "|" + kindOf(p.Method)
+	sig := name + "|" + auth.KindOf(p.Method)
 	d.mu.Lock()
 	same := d.seen[p.Subject] == sig
 	d.mu.Unlock()
 	if same {
 		return
 	}
-	if err := d.st.UpsertPrincipal(ctx, store.PrincipalRecord{Subject: p.Subject, DisplayName: name, Kind: kindOf(p.Method)}); err != nil {
+	if err := d.st.UpsertPrincipal(ctx, store.PrincipalRecord{Subject: p.Subject, DisplayName: name, Kind: auth.KindOf(p.Method)}); err != nil {
 		slog.Warn("web: could not record the display name of a user", "err", err) // the page still works, with the short subject
 		return
 	}
@@ -171,6 +162,8 @@ func (d *principalDir) Parts(subject string) whoParts {
 			badge = "SSO"
 		case "header":
 			badge = "Proxy"
+		case auth.MethodIngress:
+			badge = "Home Assistant"
 		}
 		return whoParts{Name: name, Badge: badge, Tip: tip(subject)}
 	}

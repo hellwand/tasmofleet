@@ -305,6 +305,11 @@ func (g fakeGuard) Principal(r *http.Request) (model.Principal, error) {
 	return model.Principal{Subject: "test:" + r.Header.Get("X-Test-Role")}, nil
 }
 
+// Recheck mimics auth.Service.Recheck for a session: Principal on a detached context.
+func (g fakeGuard) Recheck(r *http.Request) (model.Principal, error) {
+	return g.Principal(r.Clone(httpx.Detach(r.Context())))
+}
+
 func (fakeGuard) Require(min model.Role) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

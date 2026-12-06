@@ -132,6 +132,11 @@ func Format(c Config, key string) (string, error) {
 		return shortDuration(v), nil
 	case []string:
 		return strings.Join(v, ","), nil
+	case netip.Addr:
+		if !v.IsValid() {
+			return "", nil
+		}
+		return v.String(), nil
 	case []netip.Prefix:
 		parts := make([]string, len(v))
 		for i, p := range v {

@@ -224,6 +224,53 @@ export function startProxy(target: string, prefix = ""): Promise<{ url: string; 
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server })));
 }
 
+/** The path the Supervisor serves an app's ingress under (the token is fixed for the tests). */
+export const ingressPrefix = "/api/hassio_ingress/e2e-token";
+
+/**
+ * startIngressProxy is a stand-in for the Home Assistant Supervisor's ingress proxy (#443): it serves
+ * ingressPrefix, strips it, connects to the app's ingress listener from 127.0.0.2 (the INGRESS_PEER of the
+ * tests), drops every X-Remote-User-* header the client sent and sets them from the X-Test-HA-User-Id,
+ * X-Test-HA-Name and X-Test-HA-Groups request headers of the test client, and adds X-Ingress-Path. A
+ * request outside the prefix gets 404, like Home Assistant answers it.
+ */
+export function startIngressProxy(target: string): Promise<{ url: string; server: Server }> {
+  const t = new URL(target);
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const path = req.url ?? "/";
+    if (path !== ingressPrefix && !path.startsWith(ingressPrefix + "/")) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    const headers = { ...req.headers };
+    for (const h of Object.keys(headers)) if (h.startsWith("x-remote-user-") || h.startsWith("x-test-ha-")) delete headers[h];
+    const id = req.headers["x-test-ha-user-id"];
+    if (typeof id === "string") {
+      headers["x-remote-user-id"] = id;
+      headers["x-remote-user-name"] = id;
+      const name = req.headers["x-test-ha-name"];
+      if (typeof name === "string") headers["x-remote-user-display-name"] = name;
+      const groups = req.headers["x-test-ha-groups"];
+      if (typeof groups === "string") headers["x-remote-user-groups"] = groups;
+    }
+    headers["x-ingress-path"] = ingressPrefix;
+    const up = httpRequest(
+      { host: t.hostname, port: t.port, path: path.slice(ingressPrefix.length) || "/", method: req.method, headers, localAddress: "127.0.0.2" },
+      (r) => {
+        res.writeHead(r.statusCode ?? 502, r.headers);
+        r.pipe(res);
+      },
+    );
+    up.on("error", () => {
+      res.statusCode = 502;
+      res.end();
+    });
+    req.pipe(up);
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}${ingressPrefix}`, server })));
+}
+
 /** writeTasmoAdminDir writes a devices.csv for the devenv fleet (TasmoAdmin layout) and returns its directory. */
 export function writeTasmoAdminDir(devices: Devenv["devices"]): string {
   const dir = mkdtempSync(join(tmpdir(), "tasmofleet-ta-"));

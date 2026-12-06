@@ -2681,6 +2681,51 @@ default on) can be combined with every mode and are the only method in `local` m
   (`<DATA_DIR>/csrf.key`, 0600, 32 random bytes), so forms survive restarts.
 - Sessions created in another mode are rejected after a mode switch.
 
+**Home Assistant ingress (`INGRESS_LISTEN`, #443)**: not an `AUTH_MODE`, a second listener next to the
+direct one, for the Home Assistant sidebar. Off unless set; the Home Assistant profile sets `:8099`.
+
+- Plain HTTP (the Supervisor's proxy speaks HTTP to the app's `ingress_port`). The same UI as the direct
+  listener (one `web.Handler`, one set of background loops); only the authentication and the proxy trust
+  differ. No `/login`, `/login/sso`, `/oidc/*`, `/logout`, `/setup/account` or `/metrics` on it.
+- Peer pin: `RemoteAddr` must be `INGRESS_PEER` (default `172.30.32.2`, the Supervisor's ingress proxy);
+  any other peer gets 403 on every path. `/healthz`, `/readyz`, `/static/` and `/favicon.ico` need no user,
+  only that peer (the 403 page needs its stylesheet). `BASE_PATH` does not apply: the base path is
+  `X-Ingress-Path`, honoured from that peer only.
+- Identity from the Supervisor's headers (2026.10.4 or later; it strips copies a client sent and sets its
+  own). An older Supervisor is not safe: it forwards an `X-Remote-User-Groups` that the client sent, and
+  before 2026.10.2 it has no `panel_admin` check, so a non-admin Home Assistant user can claim `system-admin`
+  and is admitted. The minimum version is not enforced in code yet; ingress must not be offered in a
+  published app until a version gate (Supervisor API) refuses older Supervisors.
+  `X-Remote-User-Id` and `X-Remote-User-Groups` (comma separated) are required, else 403 with a page that
+  says to open TasmoFleet from the sidebar or update the Supervisor. The name is
+  `X-Remote-User-Display-Name`, else `X-Remote-User-Name`, else the id. The subject is `ha:<id>`, a reserved
+  prefix like `local:` (an IdP or proxy cannot present it).
+- Only Home Assistant administrators (a group element exactly `system-admin`) get in, as admins (product
+  decision on #209). Every other Home Assistant user gets 403 with a page that says so; the refusal is audited
+  once per 10 minutes and the principals row is rewritten without a role, so jobs and Web Push of a demoted
+  admin fail closed. No outbound call to the Supervisor or Core.
+- No session and no cookie: a session cookie of the direct listener, the pre-session login cookie and a
+  header-mode identity header are never read here, not even on the anonymous paths (`/healthz`, `/readyz`,
+  `/static/`, `/favicon.ico`), which carry no principal and no CSRF token. The CSRF token is an
+  HMAC of the subject under the persisted `csrf.key`, like header mode, so forms survive restarts. Like header
+  principals, Home Assistant admins have nothing to confirm with: no step-up; the Users page is view only,
+  pages that need a confirmation ask for an explicit acknowledgement or refuse.
+- Principals kind `ingress` ("Home Assistant" on the Users and audit pages), written at most every 10 minutes
+  per subject. A Home Assistant user demoted or deleted in Home Assistant keeps the last recorded role for
+  queued jobs and Web Push until a request of that user reaches TasmoFleet again. `panel_admin` normally
+  stops such requests at the Supervisor, so in practice the role stays indefinitely; single sign-on and
+  header users whose proxy refuses them have the same limit.
+- An open event stream re-checks every 20 s (`auth.Service.Recheck`). A Home Assistant admin's stream ends at
+  its first re-check: its Supervisor headers never change while it is open, so they cannot show a revocation.
+  The browser reconnects by itself (`retry` 4 s, silent within the 15 s grace of `live.js`) through the
+  Supervisor, which checks the ingress session and `panel_admin` again; the `/events` reconnect resyncs the
+  live regions. Every other principal is re-checked from its session as before. The Supervisor keeps each Home
+  Assistant user record (groups, admin flag) in memory, so a demotion in Home Assistant reaches ingress only
+  when the Supervisor fetches the record again: at the user's next new ingress session (opening the panel
+  again) or a Supervisor restart (Supervisor 2026.12.0: `supervisor/ingress.py` `Ingress.users`,
+  `supervisor/api/ingress.py` `create_session` and `_get_user`). The stream lifetime bounds an open stream to
+  that same limit, not to a stricter one.
+
 **Local accounts (`AUTH_MODE=local`, or alongside oidc/header with `LOCAL_LOGIN=true`)**
 
 - Multiple users, each with role `operator` or `admin`, and a
@@ -2791,8 +2836,8 @@ Example: `Tasmofleet Users` -> operator, `Tasmofleet Admins` -> admin.
 - `PUBLIC_URL` (e.g. `https://tasmofleet.example.com`) is the only source for absolute
   URLs (OIDC redirect, logout redirect, links in notifications).
 - `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix` and `X-Ingress-Path` are
-  honoured only from `TRUSTED_PROXIES`. They affect the base path for links and the
-  scheme seen by logging, never authentication or redirect targets.
+  honoured only from `TRUSTED_PROXIES` (on the ingress listener: from `INGRESS_PEER` only, see §15.1). They
+  affect the base path for links and the scheme seen by logging, never authentication or redirect targets.
 - Base path: `BASE_PATH` (static), or per request `X-Forwarded-Prefix` / `X-Ingress-Path`
   from a trusted proxy. Templates build every URL from it. HTMX requests use the same
   prefix. Static files and SSE live under it.
@@ -3119,21 +3164,22 @@ component, device, job, batch, request_id, remote, user`. No secrets (redactor),
 Phase 1 (#442) is in the tree: `deploy/homeassistant/tasmofleet/` (`config.yaml` with ports `8080/tcp` for
 the UI with self-signed TLS and local sign-in, `80/tcp` mapped to host 8081 for the firmware server,
 `webui`, `backup: cold`, `stage: experimental`; `DOCS.md`, icons, translations), the profile in §16 and the
-runbook `docs/runbooks/home-assistant-app.md`. Ingress, the ingress auth mode, the Supervisor client and the
-app repository follow in #443 and #444; the list below is the plan for those.
+runbook `docs/runbooks/home-assistant-app.md`. Phase 2 (#443): the ingress listener and its sign-in (§15.1,
+"Home Assistant ingress"); the profile opens it on `:8099`. The Supervisor client and the app repository
+follow in #444; the list below is the plan for those.
 
 The design is ingress-ready from M1: base path from `X-Ingress-Path` (trusted proxy
 `172.30.32.2`), relative links everywhere, SSE under the base path. The CSP allows `frame-ancestors 'self'` only, so
 the ingress frame may need a configurable source when M3 is built. M3 adds:
 
-- an add-on repository with `config.yaml` (`ingress: true`, `ingress_port: 8080`, port 80
+- an add-on repository with `config.yaml` (`ingress: true`, `ingress_port: 8099`, port 80
   mapped for firmware, `map: [addon_config]`. The add-on options are bootstrap settings only
   (`TASMOFLEET_*` by a tiny entry script or `/data/options.json`): trusted proxy, listeners, log
   level. Operational settings (device networks, MQTT, firmware, backups, policy) are set on the
   System settings page; the first start can be preseeded with `tasmofleet settings import`
   from the add-on config directory;
-- auth mode `ingress`: trust `X-Remote-User-Id`/`X-Remote-User-Name`/`X-Remote-User-Display-Name`
-  from the supervisor proxy only; HA admins get admin, other HA users operator;
+- ingress sign-in (built in #443, §15.1): a separate listener, not an auth mode; `X-Remote-User-*` from the
+  Supervisor's proxy only; Home Assistant administrators get admin, other Home Assistant users no access;
 - MQTT broker and credentials from the Supervisor services API (`mqtt` service discovery): offered
   as the suggestion in the setup instead of being typed.
 

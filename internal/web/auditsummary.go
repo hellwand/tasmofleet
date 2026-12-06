@@ -26,7 +26,7 @@ const auditSummaryMax = 48
 
 // auditLabels turn the dotted action keys into names a person reads.
 var auditLabels = map[string]string{ //nolint:gosec // G101: words for action keys such as "device.mqtt_password", not credentials
-	"auth.login.local": "Signed in", "auth.login.oidc": "Signed in with SSO", "auth.logout": "Signed out", "auth.login.header": "Signed in by the proxy",
+	"auth.login.local": "Signed in", "auth.login.oidc": "Signed in with SSO", "auth.logout": "Signed out", "auth.login.header": "Signed in by the proxy", "auth.login.ingress": "Opened from Home Assistant",
 	"auth.session.recheck": "Session re-check",
 	"account.stepup":       "Confirm identity", "sysconfig.stepup": "Confirm identity", "restore.stepup": "Confirm identity", "import.stepup": "Confirm identity",
 	"account.password.change": "Password change", "account.manage": "Manage user",

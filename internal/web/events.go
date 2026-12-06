@@ -18,11 +18,11 @@ import (
 	"github.com/hellwand/tasmofleet/internal/model"
 )
 
-// sessionChecker is implemented by *auth.Service: it re-resolves the
-// principal from the stored session, so logout, revocation, a password
-// change or a removed group are seen.
+// sessionChecker is implemented by *auth.Service: Recheck re-resolves the principal of an open stream
+// from the stored session, so logout, revocation, a password change or a removed group are seen. A Home
+// Assistant user's stream always gets an error there and ends; the browser reconnects through the Supervisor.
 type sessionChecker interface {
-	Principal(r *http.Request) (model.Principal, error)
+	Recheck(r *http.Request) (model.Principal, error)
 }
 
 // adminStreamOpen is the re-check of a stream of an admin-only route (network scan, firmware
@@ -33,8 +33,7 @@ func adminStreamOpen(r *http.Request, checker sessionChecker) bool {
 	if checker == nil {
 		return true
 	}
-	// A detached context: the principal cached in the request's context is the one from connect time.
-	p, err := checker.Principal(r.Clone(httpx.Detach(r.Context())))
+	p, err := checker.Recheck(r)
 	return err == nil && p.Role >= model.RoleAdmin
 }
 
@@ -140,9 +139,7 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-tick.C:
 			if checker != nil {
-				// A detached context: the principal cached in the request's
-				// context is the one from connect time.
-				again, err := checker.Principal(r.Clone(httpx.Detach(r.Context())))
+				again, err := checker.Recheck(r)
 				if err != nil {
 					return
 				}

@@ -153,11 +153,11 @@ type sysPage struct {
 	Simple       bool        // Simple mode (#1051): the tab bar leaves out Sign-in and Advanced (listed), General links no hidden page
 }
 
-// sysStepUp is what the principal can do about a confirmation. Header
-// principals can never confirm: the proxy is their only authority and
+// sysStepUp is what the principal can do about a confirmation. Header and
+// Home Assistant principals can never confirm: the proxy is their only authority and
 // tasmofleet has nothing to re-check (docs/security/web-import.md).
 func (h *handler) sysStepUp(r *http.Request) sysconfig.StepUp {
-	if p, _ := auth.FromContext(r.Context()); p.Method == "header" {
+	if p, _ := auth.FromContext(r.Context()); auth.NoStepUp(p) {
 		return sysconfig.StepUp{}
 	}
 	return sysconfig.StepUp{Possible: true, Done: !h.needsStepUp(r)}

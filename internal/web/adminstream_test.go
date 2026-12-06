@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/discovery"
+	"github.com/hellwand/tasmofleet/internal/httpx"
 	"github.com/hellwand/tasmofleet/internal/model"
 )
 
@@ -31,6 +32,11 @@ func (g demotableGuard) Principal(r *http.Request) (model.Principal, error) {
 		p.Role = model.RoleAdmin
 	}
 	return p, nil
+}
+
+// Recheck is fakeGuard's, through this guard's Principal.
+func (g demotableGuard) Recheck(r *http.Request) (model.Principal, error) {
+	return g.Principal(r.Clone(httpx.Detach(r.Context())))
 }
 
 // endsWhenDemoted opens an admin stream, checks that it stays open across several re-checks while

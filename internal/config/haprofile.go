@@ -38,11 +38,12 @@ type haOptions struct {
 
 // haDefaults replace the generic defaults inside an app, unless the environment, the env file
 // or an option sets the key. The Log tab shows plain text, not JSON lines; the two listeners are the
-// container ports the app's port mapping refers to. (The data directory needs no entry: /data is
-// already the default.)
+// container ports the app's port mapping refers to, and the ingress listener is the app's ingress_port.
+// (The data directory needs no entry: /data is already the default.)
 var haDefaults = map[string]string{
 	"LISTEN":          ":8080",
 	"FIRMWARE_LISTEN": ":80",
+	"INGRESS_LISTEN":  ":8099", // the app's ingress_port: the sidebar (#443)
 	"LOG_FORMAT":      "text",
 }
 

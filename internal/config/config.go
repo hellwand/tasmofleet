@@ -64,8 +64,13 @@ type Config struct {
 	// new install stores simple.
 	UIMode string `env:"UI_MODE" ui:"lock" default:"full"`
 
-	TrustedProxies []netip.Prefix `env:"TRUSTED_PROXIES"`           // comma separated CIDRs
-	DeviceNetworks []netip.Prefix `env:"DEVICE_NETWORKS" ui:"true"` // CIDRs devices may live in; required
+	TrustedProxies []netip.Prefix `env:"TRUSTED_PROXIES"` // comma separated CIDRs
+	// IngressListen is the Home Assistant ingress listener (#443); empty means off (the HA profile sets
+	// :8099). Plain HTTP; only IngressPeer may connect, and it signs every request in by the
+	// X-Remote-User-* headers of the Supervisor. The UI listener (LISTEN) never reads those headers.
+	IngressListen  string         `env:"INGRESS_LISTEN"`
+	IngressPeer    netip.Addr     `env:"INGRESS_PEER" default:"172.30.32.2"` // the Supervisor's ingress proxy
+	DeviceNetworks []netip.Prefix `env:"DEVICE_NETWORKS" ui:"true"`          // CIDRs devices may live in; required
 
 	// AuthMode is the primary login method: oidc | header | local. Local
 	// accounts (LocalLogin) can be combined with oidc and header.

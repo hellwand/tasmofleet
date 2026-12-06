@@ -36,8 +36,8 @@ Numbers are cited from code comments ("CLAUDE.md safety rule N"); full text, wit
 2. `Status 0` is never sent by automated code; individual `Status N` queries, one at a time per device.
 3. `Upgrade 1` is never retried blindly; after a lost response the engine probes first.
 4. Device credentials never reach the browser, logs, errors or audit details.
-5. Local accounts: CLI or admins in the UI with step-up; header principals only view; operators never create accounts or raise roles; listing needs no step-up, every change does.
-6. Forwarded headers are trusted only from `TRUSTED_PROXIES` (checked on `RemoteAddr`).
+5. Local accounts: CLI or admins in the UI with step-up; header principals and Home Assistant admins only view; operators never create accounts or raise roles; listing needs no step-up, every change does.
+6. Forwarded headers are trusted only from `TRUSTED_PROXIES` (checked on `RemoteAddr`); the ingress listener trusts `INGRESS_PEER` alone, and the direct listener never reads `X-Remote-User-*`.
 
 ## Working on X: read Y
 

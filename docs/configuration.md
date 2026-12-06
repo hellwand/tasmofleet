@@ -50,6 +50,8 @@ New settings get a page field, not a variable.
 | `TASMOFLEET_PUBLIC_URL`                   | bootstrap |                                | no            | External URL of the UI, e.g. `https://tasmofleet.example.com`. Required for OIDC (redirect and logout target).                                                                                                          |
 | `TASMOFLEET_BASE_PATH`                    | bootstrap |                                | no            | Static URL prefix, e.g. `/tasmofleet` (starts with `/`, no trailing `/`).                                                                                                                                               |
 | `TASMOFLEET_TRUSTED_PROXIES`              | bootstrap |                                | no            | Comma separated CIDRs of the reverse proxy. Forwarded headers and header sign-in are trusted only from these peers. Also switches the listener to HTTP.                                                                 |
+| `TASMOFLEET_INGRESS_LISTEN`               | bootstrap |                                | no            | Home Assistant ingress listener (plain HTTP), e.g. `:8099`. Empty: off; the Home Assistant profile sets `:8099`. Only `INGRESS_PEER` may connect; every request is signed in from the Supervisor's `X-Remote-User-*` headers, and only Home Assistant administrators get in. `BASE_PATH` does not apply to it (the base path is `X-Ingress-Path`). `LISTEN` never reads those headers.|
+| `TASMOFLEET_INGRESS_PEER`                 | bootstrap | `172.30.32.2`                  | no            | The one address allowed to connect to `INGRESS_LISTEN`: the Supervisor's ingress proxy. Any other peer gets 403. One IP address, not a network.                                                                         |
 | `TASMOFLEET_TLS_CERT_FILE`                | bootstrap |                                | no            | Certificate for the UI listener (with `TLS_KEY_FILE`, both or neither). Re-read on SIGHUP.                                                                                                                              |
 | `TASMOFLEET_TLS_KEY_FILE`                 | bootstrap |                                | no            | Private key for `TLS_CERT_FILE`.                                                                                                                                                                                        |
 | `TASMOFLEET_TLS_SANS`                     | bootstrap |                                | no            | Extra DNS names or IPs for the self-signed certificate (localhost, loopback, the hostname and the `PUBLIC_URL` host are always included).                                                                               |
@@ -193,8 +195,17 @@ installs behave as described above.
 - Order of precedence: environment variable, then the env file, then the app option, then the profile
   default.
 - Profile defaults: `TASMOFLEET_LISTEN=:8080`,
-  `TASMOFLEET_FIRMWARE_LISTEN=:80` (the container ports the app maps) and `TASMOFLEET_LOG_FORMAT=text`
+  `TASMOFLEET_FIRMWARE_LISTEN=:80` (the container ports the app maps), `TASMOFLEET_INGRESS_LISTEN=:8099`
+  (the app's ingress port: the Home Assistant sidebar) and `TASMOFLEET_LOG_FORMAT=text`
   (the app's Log tab shows plain text).
+- Ingress sign-in: the ingress listener accepts connections from `TASMOFLEET_INGRESS_PEER` only and signs
+  every request in from the Supervisor's `X-Remote-User-Id`, `X-Remote-User-Display-Name` and
+  `X-Remote-User-Groups` headers (Supervisor 2026.10.4 or later; an older Supervisor forwards a groups header
+  the client sent, so a non-admin can claim `system-admin`, and TasmoFleet does not check the version yet:
+  do not use ingress behind an older Supervisor). Only Home Assistant administrators (group
+  `system-admin`) get in, as TasmoFleet admins with the subject `ha:<user id>`; every other user gets a page
+  that says so. There is no sign-in page, session or cookie on this listener. The direct listener keeps its
+  own sign-in (`TASMOFLEET_AUTH_MODE`) and ignores these headers.
 - Options are bootstrap settings only. Everything else is set on the System settings page.
 
 | Option                   | Sets                                | Purpose                                                                  |

@@ -130,11 +130,14 @@ func localGuards(u store.LocalUser, self bool, enabledAdmins int) UserGuards {
 	return g
 }
 
-// principalGuards: an SSO or proxy user is managed where it comes from.
+// principalGuards: an SSO, proxy or Home Assistant user is managed where it comes from.
 func principalGuards(kind string) UserGuards {
 	why := "Managed by the identity provider."
-	if kind == MethodHeader {
+	switch kind {
+	case MethodHeader:
 		why = "Managed by the authenticating proxy."
+	case MethodIngress:
+		why = "Managed by Home Assistant."
 	}
 	no := Guard{Reason: why}
 	return UserGuards{Role: no, Disable: no, Delete: no, Reset: no, Profile: no}

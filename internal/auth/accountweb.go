@@ -40,7 +40,7 @@ type PasswordPageData struct {
 	ProviderName string
 }
 
-// Sign-in methods of a UserRow.
+// Sign-in methods of a UserRow (MethodIngress is in ingress.go).
 const (
 	MethodLocal  = "local"
 	MethodSSO    = "sso"
@@ -58,7 +58,7 @@ const (
 type UserRow struct {
 	Subject            string // the stable key (audit rows store it); "local:<name>" for local accounts
 	Name               string // local: the username, others: the name captured at the last sign-in
-	Method             string // MethodLocal, MethodSSO or MethodHeader
+	Method             string // MethodLocal, MethodSSO, MethodHeader or MethodIngress
 	Role               string // "admin", "operator"; empty when unknown (SSO user not seen since the column exists)
 	Disabled           bool
 	MustChangePassword bool
@@ -853,13 +853,7 @@ func (s *Service) noteLogin(ctx context.Context, p model.Principal) {
 	if len(name) > 128 {
 		name = name[:128]
 	}
-	kind := MethodHeader
-	switch p.Method {
-	case ModeLocal:
-		kind = MethodLocal
-	case ModeOIDC:
-		kind = MethodSSO
-	}
+	kind := KindOf(p.Method)
 	email := strings.TrimSpace(p.Email)
 	if len(email) > 254 {
 		email = "" // not an address; never stored cut

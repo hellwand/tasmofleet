@@ -113,7 +113,8 @@ type Service struct {
 	noRefreshOnce sync.Once
 	recheckMu     sync.Mutex // serialises OIDC re-checks, see recheck
 	seenMu        sync.Mutex
-	seen          map[string]time.Time // header subject -> last "last login" write
+	seen          map[string]time.Time  // header subject -> last "last login" write
+	refused       map[refusal]time.Time // refusal window -> its start (firstRefusal); never shared with seen
 	setupMu       sync.Mutex
 	setupHash     []byte // SHA-256 of the setup token (setuptoken.go); nil: none
 
@@ -219,6 +220,7 @@ func New(o Options) (*Service, error) {
 		steps:      newStepUps(),
 		oidcSteps:  newStepUps(),
 		seen:       map[string]time.Time{},
+		refused:    map[refusal]time.Time{},
 	}, nil
 }
 
@@ -319,41 +321,61 @@ type ctxInfo struct {
 	passwordGen int64  // local sessions: the generation the session is bound to
 	mustChange  bool   // local user has to change the password first
 	reserved    string // err is ErrReservedSubject: the refused header user
+	ingress     bool   // set by Ingress: the Supervisor is the only source of identity, nothing else is read
 }
 
-// ErrReservedSubject is the refusal of an SSO or proxy identity whose subject starts with "local:",
-// the namespace of local accounts (#380).
-var ErrReservedSubject = fmt.Errorf("%w: the subject is reserved for local accounts", ErrUnauthenticated)
+// ErrIngressRecheck ends an open event stream of a Home Assistant user at its re-check. The Supervisor's
+// headers of an open stream never change, so they cannot show a revocation; the browser reconnects through
+// the Supervisor instead, which checks the ingress session and the panel's admin rule again.
+var ErrIngressRecheck = fmt.Errorf("%w: a Home Assistant stream ends at its re-check and reconnects through the Supervisor", ErrUnauthenticated)
 
-// reservedSubject reports whether subject is in the namespace of local accounts ("local:<name>"). The
-// audit log, the Users page and the principals table tell local accounts by that prefix alone, so an
-// identity provider or proxy must not be able to present one.
-func reservedSubject(subject string) bool { return strings.HasPrefix(subject, localSubjectPrefix) }
+// ErrReservedSubject is the refusal of an SSO or proxy identity whose subject starts with "local:",
+// the namespace of local accounts (#380), or "ha:", the namespace of Home Assistant users (#443).
+var ErrReservedSubject = fmt.Errorf("%w: the subject is reserved for local accounts and Home Assistant users", ErrUnauthenticated)
+
+// reservedSubject reports whether subject is in the namespace of local accounts ("local:<name>") or of
+// Home Assistant users ("ha:<id>", only the ingress listener creates them). The audit log, the Users
+// page and the principals table tell them by that prefix alone, so an identity provider or proxy must
+// not be able to present one.
+func reservedSubject(subject string) bool {
+	return strings.HasPrefix(subject, localSubjectPrefix) || strings.HasPrefix(subject, haSubjectPrefix)
+}
 
 // localSubjectPrefix starts the subject of every local account.
 const localSubjectPrefix = "local:"
 
-// reservedMessage is the page a reserved subject gets instead of a session.
+// reservedMessage is the page a reserved subject gets instead of a session; it names both prefixes.
 func reservedMessage(base string) MessageData {
 	return MessageData{
 		BasePath: base, Title: "Sign-in refused",
-		Text: "The identity your sign-in provider sent starts with \"local:\", which is reserved for local accounts. Ask the administrator of the identity provider for a different username.",
+		Text: "The identity your sign-in provider sent starts with \"local:\" or \"ha:\", which are reserved for local accounts and Home Assistant users. Ask the administrator of the identity provider for a different username.",
 	}
 }
 
-// firstRefusal says whether a refused header user is worth an audit row now: at most one per
-// headerSeenEvery and subject, because a header user is refused on every request.
-func (s *Service) firstRefusal(subject string) bool {
-	key, now := "refused:"+subject, s.o.Clock.Now()
+// refusal is the key of a refusal window: the kind of refusal and the subject. A struct, not a prefixed
+// string, so no subject can name another window or a seen entry, whatever it contains.
+type refusal struct{ kind, subject string }
+
+// The kinds of refusal windows: a header user with a reserved subject, a Home Assistant user who is not
+// an administrator (its window gates the write that takes the role off the principals row).
+const (
+	refusalReserved = "reserved"
+	refusalIngress  = "ingress"
+)
+
+// firstRefusal says whether a refusal is worth an audit row now: at most one per headerSeenEvery and
+// window, because a header or ingress user is refused on every request.
+func (s *Service) firstRefusal(key refusal) bool {
+	now := s.o.Clock.Now()
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
-	if last, ok := s.seen[key]; ok && now.Sub(last) < headerSeenEvery {
+	if last, ok := s.refused[key]; ok && now.Sub(last) < headerSeenEvery {
 		return false
 	}
-	if len(s.seen) >= 1024 {
-		clear(s.seen)
+	if len(s.refused) >= 1024 {
+		clear(s.refused)
 	}
-	s.seen[key] = now
+	s.refused[key] = now
 	return true
 }
 
@@ -402,7 +424,8 @@ func (s *Service) resolve(r *http.Request) ctxInfo {
 //   - local sessions end when LOCAL_LOGIN is off, or the account was deleted,
 //     disabled or had its password changed after the session started. The role
 //     is the account's current role, so a role change applies immediately;
-//   - OIDC sessions are only valid in oidc mode. Their role is recomputed
+//   - OIDC sessions are only valid in oidc mode and with a subject that is
+//     not reserved ("local:", "ha:"). Their role is recomputed
 //     from the stored groups with the current mapping, and every Recheck
 //     interval the groups are re-read at the IdP (see recheck);
 //   - any other session method is refused.
@@ -431,7 +454,9 @@ func (s *Service) revalidate(ctx context.Context, sess store.Session) (p model.P
 		p.Role = u.Role
 		return p, u.MustChangePassword, nil
 	case ModeOIDC:
-		if s.o.Mode != ModeOIDC {
+		// reservedSubject is checked at sign-in; a session stored before "ha:" was reserved (#443) must not
+		// share a subject with a Home Assistant user (or, before #380, a local account) either.
+		if s.o.Mode != ModeOIDC || reservedSubject(p.Subject) {
 			return p, false, ErrUnauthenticated
 		}
 		if sess.RefreshToken != "" && s.o.Clock.Now().Sub(sess.RecheckedAt) >= s.o.Recheck {
@@ -474,12 +499,29 @@ func (s *Service) Principal(r *http.Request) (model.Principal, error) {
 	return ci.p, ci.err
 }
 
+// Recheck re-resolves the principal of an open event stream, every SSERecheck, so a revoked session or a
+// removed group ends it. The principal cached in r's context is the one from connect time, so it is not
+// trusted: a session is resolved again from its cookie on a detached context. A request of the ingress
+// listener has no session, and its Supervisor headers never change while the stream is open, so it always
+// gets ErrIngressRecheck: the stream ends and the browser reconnects through the Supervisor.
+func (s *Service) Recheck(r *http.Request) (model.Principal, error) {
+	if ci, ok := r.Context().Value(infoKey{}).(ctxInfo); ok && ci.ingress {
+		return model.Principal{}, ErrIngressRecheck
+	}
+	return s.Principal(r.Clone(httpx.Detach(r.Context())))
+}
+
 // CSRFToken returns the token expected on unsafe requests: the session's
 // (or header user's) token, else the pre-session login cookie (double
-// submit for /login/local). Empty means no request can pass.
+// submit for /login/local; never on the ingress listener, which has no
+// sign-in). Empty means no request can pass.
 func (s *Service) CSRFToken(r *http.Request) string {
-	if ci := s.resolve(r); ci.err == nil {
+	ci := s.resolve(r)
+	if ci.err == nil {
 		return ci.csrf
+	}
+	if ci.ingress {
+		return ""
 	}
 	if c, err := r.Cookie(s.preCookie(r)); err == nil {
 		return c.Value
@@ -523,7 +565,7 @@ func (s *Service) require(min model.Role, allowMustChange bool) func(http.Handle
 			ci := s.resolve(r)
 			base := httpx.BasePath(r.Context())
 			if errors.Is(ci.err, ErrReservedSubject) {
-				if s.firstRefusal(ci.reserved) {
+				if s.firstRefusal(refusal{refusalReserved, ci.reserved}) {
 					s.record(r, ci.reserved, "auth.login.header", "denied: reserved subject", nil)
 				}
 				s.o.Pages.Message(w, r, http.StatusForbidden, reservedMessage(base))

@@ -74,6 +74,31 @@ func TestResolverSeparatesSignInMethodsThatShareASubject(t *testing.T) {
 	}
 }
 
+// Why (#443): a job an admin queued from the Home Assistant sidebar must run as that admin, and only as
+// long as the principals table says they are one: a "none" row (they lost system-admin) or a row of
+// another method for the same subject refuses the job.
+func TestResolverKnowsHomeAssistantAdmins(t *testing.T) {
+	r := principalResolver{dir: fakeDir{
+		{Subject: "ha:8f3c", Kind: "ingress", Role: "admin", DisplayName: "Anna"},
+		{Subject: "ha:demoted", Kind: "ingress", Role: "none"},
+		{Subject: "ha:hdr", Kind: "header", Role: "admin"},
+	}}
+	ctx := context.Background()
+	p, err := r.Current(ctx, "ingress", "ha:8f3c")
+	if err != nil || p.Role != model.RoleAdmin || p.Method != "ingress" || p.Name != "Anna" {
+		t.Fatalf("ingress admin: %+v %v", p, err)
+	}
+	if _, err := r.Current(ctx, "header", "ha:8f3c"); err == nil {
+		t.Error("a header job for a Home Assistant subject must fail closed")
+	}
+	if _, err := r.Current(ctx, "ingress", "ha:hdr"); err == nil {
+		t.Error("an ingress job for a subject recorded by the header method must fail closed")
+	}
+	if _, err := r.Current(ctx, "ingress", "ha:demoted"); err == nil {
+		t.Error("a demoted Home Assistant user must not run jobs")
+	}
+}
+
 // Why: gone, disabled, no role and never signed in all fail closed.
 func TestResolverFailsClosed(t *testing.T) {
 	r := principalResolver{

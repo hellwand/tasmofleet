@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -253,10 +254,11 @@ func (a *runtime) run(ctx context.Context) error {
 	if err := a.setupAuth(bg); err != nil {
 		return err
 	}
-	handler, err := a.handler()
+	handler, ingressHandler, err := a.handlers()
 	if err != nil {
 		return err
 	}
+	a.startBackground() // once, for both listeners: they share one UI
 
 	tlsCfg, err := a.tlsConfig(bg)
 	if err != nil {
@@ -277,7 +279,7 @@ func (a *runtime) run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("ui listener: %w", err)
 	}
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() {
 		if tlsCfg != nil {
 			errc <- ui.ServeTLS(uiLn, "", "")
@@ -287,6 +289,21 @@ func (a *runtime) run(ctx context.Context) error {
 	}()
 	log := a.log
 	log.Info("ui listening", "addr", uiLn.Addr().String(), "tls", tlsCfg != nil, "base_path", cfg.BasePath, "auth", cfg.AuthMode)
+
+	// The Home Assistant ingress listener (#443): plain HTTP (the Supervisor's proxy speaks HTTP to the
+	// app's ingress_port), its own chain, the same UI. Off without INGRESS_LISTEN.
+	var ingress *http.Server
+	if ingressHandler != nil {
+		ingress = &http.Server{
+			Addr: cfg.IngressListen, Handler: endStreamsOnStop(streamCtx, ingressHandler), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
+		}
+		ingressLn, err := listen(ctx, cfg.IngressListen)
+		if err != nil {
+			return fmt.Errorf("ingress listener: %w", err)
+		}
+		go func() { errc <- ingress.Serve(ingressLn) }()
+		log.Info("ingress listening", "addr", ingressLn.Addr().String(), "peer", cfg.IngressPeer.String())
+	}
 
 	var fw *http.Server
 	if a.cache != nil {
@@ -318,6 +335,9 @@ func (a *runtime) run(ctx context.Context) error {
 	defer cancel()
 	stopStreams()
 	err = ui.Shutdown(shutdownCtx)
+	if ingress != nil {
+		err = errors.Join(err, ingress.Shutdown(shutdownCtx))
+	}
 	if fw != nil {
 		err = errors.Join(err, fw.Shutdown(shutdownCtx))
 	}
@@ -641,15 +661,27 @@ func (a *runtime) metricsHandler() http.Handler {
 		metricsGate(func() string { return a.svc.Sys.Snapshot().MetricsToken }, a.svc.Metrics.Handler()))
 }
 
-func (a *runtime) handler() (http.Handler, error) {
-	cfg := a.cfg
-	deps := a.webDeps(a.authSvc, describeConfig(cfg))
-	ui, err := web.Handler(deps)
+// handlers builds the UI once and the chain of each listener around it: the direct listener's (handler)
+// and, with INGRESS_LISTEN, the ingress listener's (ingressHandler; nil without it). One UI, so its
+// per-instance state (event stream users, rate limits, the principals cache) is shared by both.
+func (a *runtime) handlers() (direct, ingress http.Handler, err error) {
+	ui, err := web.Handler(a.webDeps(a.authSvc, describeConfig(a.cfg)))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if direct, err = a.handler(ui); err != nil {
+		return nil, nil, err
+	}
+	if a.cfg.IngressListen != "" {
+		if ingress, err = a.ingressHandler(ui); err != nil {
+			return nil, nil, err
+		}
+	}
+	return direct, ingress, nil
+}
 
-	mux := http.NewServeMux()
+// healthRoutes are /healthz and /readyz, on both listeners.
+func (a *runtime) healthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -663,6 +695,13 @@ func (a *runtime) handler() (http.Handler, error) {
 		}
 		_, _ = w.Write([]byte("ready\n"))
 	})
+}
+
+// handler is the chain of the direct listener (LISTEN): the sign-in of AUTH_MODE, TRUSTED_PROXIES.
+func (a *runtime) handler(ui http.Handler) (http.Handler, error) {
+	cfg := a.cfg
+	mux := http.NewServeMux()
+	a.healthRoutes(mux)
 	if a.svc.Sys.Snapshot().MetricsToken == "" { // effective: environment or settings page
 		a.log.Warn("no metrics token is set: /metrics answers local scrapers only (set one on the settings page)")
 	}
@@ -697,7 +736,36 @@ func (a *runtime) handler() (http.Handler, error) {
 	h = sec(h)
 	h = httpx.AccessLog(a.log, h)
 	h = a.proxy().Middleware(h)
-	a.startBackground()
+	return h, nil
+}
+
+// ingressHandler is the chain of the Home Assistant ingress listener (#443). It differs from handler
+// only in authentication and proxy trust: the only trusted peer is INGRESS_PEER (forwarded headers such
+// as X-Ingress-Path only from there), and auth.Service.Ingress signs every request in from the
+// Supervisor's headers instead of a session. No sign-in, sign-out or setup routes and no /metrics.
+func (a *runtime) ingressHandler(ui http.Handler) (http.Handler, error) {
+	peer := a.cfg.IngressPeer
+	mux := http.NewServeMux()
+	a.healthRoutes(mux)
+	routes := a.authSvc.Routes()
+	for _, p := range a.authSvc.IngressMountPaths() {
+		mux.Handle(p, routes)
+	}
+	mux.Handle("/", ui)
+	sec, err := httpx.SecurityHeaders(nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := newUnsafeGuard(a.authSvc, a.pages, nil)
+	if err != nil {
+		return nil, err
+	}
+	h := a.countRequests(mux)
+	h = guard(h)
+	h = a.authSvc.Ingress(peer, "/healthz", "/readyz", "/static/", "/favicon.ico")(h) // as public as on the direct listener
+	h = sec(h)
+	h = httpx.AccessLog(a.log, h)
+	h = httpx.Proxy{TrustedProxies: []netip.Prefix{netip.PrefixFrom(peer, peer.BitLen())}}.Middleware(h)
 	return h, nil
 }
 

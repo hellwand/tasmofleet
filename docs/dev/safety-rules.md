@@ -20,6 +20,21 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
 4. Device credentials never reach the browser, logs, errors or audit details.
 5. Local accounts are managed by the CLI or by admins in the UI (`/users`) with step-up: the
    current password for local admins, the IdP re-authentication for OIDC admins. Header
-   principals have no step-up and only view. Operators can never create accounts or raise
-   roles. Listing needs no step-up, every change does.
-6. Forwarded headers are trusted only from `TRUSTED_PROXIES` (checked on `RemoteAddr`).
+   principals and Home Assistant admins (ingress) have no step-up and only view. Operators can never
+   create accounts or raise roles. Listing needs no step-up, every change does.
+6. Forwarded headers are trusted only from `TRUSTED_PROXIES` (checked on `RemoteAddr`). The one
+   other source is the Home Assistant ingress listener (`INGRESS_LISTEN`, #443): it answers only
+   `INGRESS_PEER` (checked on `RemoteAddr`, 403 for every other peer), takes `X-Ingress-Path` and the
+   Supervisor's `X-Remote-User-*` identity from that peer alone, and admits only Home Assistant
+   administrators (`system-admin`). The direct listener never reads `X-Remote-User-*`, and the ingress
+   code is never mounted on it. On the ingress listener nothing else signs a request in: no session
+   cookie, no pre-session login cookie, no header-mode identity, not even on the anonymous paths. An
+   ingress event stream ends at every re-check (`auth.ErrIngressRecheck`) and reconnects through the
+   Supervisor, because its headers cannot change while it is open; the Supervisor caches each Home
+   Assistant user record until the panel is opened again or it restarts (Supervisor 2026.12.0, its
+   `Ingress.users` cache), so that is when a demotion in Home Assistant takes effect. "Only
+   administrators" holds only behind Supervisor 2026.10.4 or later, which strips a client's copy of
+   `X-Remote-User-Groups` and sets its own. An older Supervisor forwards that header as the client sent
+   it, and before 2026.10.2 it has no `panel_admin` check either, so a non-admin Home Assistant user can
+   claim `system-admin` and is admitted. TasmoFleet does not check the Supervisor version yet: ingress
+   must not be offered in a published app until a version gate refuses older Supervisors.
