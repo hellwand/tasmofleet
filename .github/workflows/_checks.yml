@@ -27,7 +27,7 @@ on:
         type: boolean
         default: false
       base:
-        description: PR base sha that safety-race diffs against; empty on a tag
+        description: PR base sha that safety-race diffs against (pr.yml only; empty for main and nightly)
         type: string
         default: ""
       diff_cover:
@@ -68,7 +68,7 @@ jobs:
       # golangci-lint runs staticcheck with its default set plus SA9003, a superset of make
       # staticcheck, so that one is not run again (#479). It also runs govet, but skips generated
       # files, and go vet is the only check of the *_templ.go files: make vet stays.
-      # scripts-test runs on the runner's Node: the registry cleanup's version selection (scripts/, #477).
+      # scripts-test runs the Node unit tests of scripts/ (CI helper logic) on the runner's Node.
       - run: make templ-check fmt-check vet lint deadcode vuln shards-check scripts-test
 
   test:
@@ -187,8 +187,8 @@ jobs:
             e2e/test-results
           retention-days: 7
 
-  # The race tests of the SAFETY packages (Makefile): the ones a PR changed, or
-  # all of them when there is no base to diff against (a tag).
+  # The race tests of the SAFETY packages (Makefile): the ones a PR changed (only pr.yml sets
+  # safety_race, always with base). Without a base, make safety-race runs all of them: the local use.
   safety-race:
     name: safety race tests
     if: inputs.safety_race

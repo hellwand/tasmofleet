@@ -21,8 +21,8 @@ name: main
 on:
   push:
     branches: [main]
-    # Nothing here changes the image or the caches: docs, e2e tests, design files, fixtures and
-    # the workflows of the other triggers. CHANGELOG.md is not on the list: the binary embeds it.
+    # Nothing here changes the image or the caches: docs, e2e tests, design files, fixtures,
+    # the workflows of the other triggers and the repository's GitHub and Renovate settings. CHANGELOG.md is not on the list: the binary embeds it.
     paths-ignore:
       - "README.md"
       - "ROADMAP.md"
@@ -40,6 +40,12 @@ on:
       - ".github/workflows/weekly.yml"
       - ".github/workflows/_mutation.yml"
       - ".github/workflows/pages.yml"
+      - ".github/workflows/claude-review.yml"
+      - ".github/workflows/_failure-issue.yml"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+      - "CODE_OF_CONDUCT.md"
+      - "renovate.json"
 
 permissions:
   contents: read

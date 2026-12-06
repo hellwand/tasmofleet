@@ -5,7 +5,7 @@
 # results in the cache are the ones main.yml's cacheable test run saved (the nightly runs
 # with -count=1 and stores none).
 #
-# Only runs on main save (main.yml, nightly.yml). A cache is visible to its own ref
+# Only runs on main save (main.yml, nightly.yml, weekly.yml). A cache is visible to its own ref
 # and to the default branch only, so one saved under refs/pull/N/merge, a tag or a
 # feature branch is never restored by anything else and only pushes main's caches out
 # of the 10 GB the repository gets (#476). Pull requests and tags restore main's.

@@ -64,7 +64,7 @@ export CHANGED_BASE
 # and go vet is the only check left for the *_templ.go files.
 check: templ-check fmt-check vet lint deadcode test scripts-test agent-refs shards-check-changed migration-append-only changelog-fragments-check integration vuln build
 
-# Unit tests of the registry cleanup's version selection (pure, no registry access). The glob is
+# The Node unit tests of scripts/ (CI helper logic, no network). The glob is
 # expanded by the shell: since Node 21 `node --test scripts/` no longer takes a directory (#477).
 # The tests run with a TMPDIR of their own, and the target fails when they leave anything in it (#552): the
 # temp dirs of an agent's afternoon of runs filled a tmpfs /tmp.

@@ -172,7 +172,11 @@ jobs:
     name: nightly failure issue
     needs: [checks, race, ha-app, ghcr-cleanup, cache-prune]
     # Only the scheduled run on main reports; a manual run, from any branch, never touches the issue.
-    if: ${{ failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    # Report whenever a needed job did not succeed, as weekly.yml does (#729): a job cut off by its timeout-minutes
+    # ends "cancelled", which failure() does not match. "skipped" counts too: no job here has a condition of its own
+    # (cache-prune runs always()), so on a scheduled run a skip only follows a failure; a job given an if: later
+    # must keep that true. !cancelled() keeps out the run that a person or a newer run cancelled as a whole.
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')) && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
       issues: write

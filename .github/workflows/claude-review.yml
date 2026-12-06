@@ -153,7 +153,7 @@ jobs:
             1. Read CLAUDE.md and docs/pitfalls.md (mistakes this project made before; check the PR against them). For a
                change to firmware, OTA, device commands, credentials or auth also read docs/dev/safety-rules.md. For a
                change to MQTT, the transport choice, device identity or topics, reads, backups or restores also read the
-               threat model docs/security/mqtt-transport.md (T1 to T20 and the claims table): check every claim the PR
+               threat model docs/security/mqtt-transport.md (every T claim and the claims table): check every claim the PR
                touches. For UI changes docs/dev/ui-review.md; for package placement docs/dev/architecture.md; for tests
                docs/dev/testing.md.
             2. Read pr.json and the diff.
@@ -178,10 +178,13 @@ jobs:
                No findings and no questions: "No issues found." plus what was checked.
 
             Flag only issues this PR introduces, most important first:
-            - Safety rules 1 to 6 of CLAUDE.md: any code path that bypasses `fwselect.Guard` before `OtaUrl`/`Upgrade`,
-              sends `Status 0` from automated code, retries `Upgrade 1` blindly, lets device credentials reach the
-              browser, logs, errors or audit details, weakens the account and step-up rules, or trusts forwarded headers
-              from outside `TRUSTED_PROXIES`.
+            - Safety rules 1 to 6 of CLAUDE.md: any code path that bypasses `fwselect.Guard` before an `OtaUrl`/`Upgrade`
+              that TasmoFleet sends on its own (the exceptions in rule 1 of docs/dev/safety-rules.md are not findings:
+              console and bulk input, and `restore_ota_url` writing back the device's own OtaUrl after a fresh identity
+              read), sends `Status 0` from automated code, retries `Upgrade 1` blindly, lets device credentials reach the
+              browser, logs, errors or audit details, weakens the account and step-up rules, trusts forwarded headers
+              from outside `TRUSTED_PROXIES`, trusts ingress headers from anyone but `INGRESS_PEER`, or reads
+              `X-Remote-User-*` on the direct listener.
             - Security: command injection into device commands, path traversal, SSRF, missing escaping in templ, HTML or
               JS, secrets in code, unsafe file permissions.
             - Bugs: wrong logic, nil dereference, races, leaked goroutines, timers, connections or handles, I/O without a
@@ -191,10 +194,11 @@ jobs:
               or keep forever, a rate limit that repeated or alternating input defeats, a wait that new input pushes
               back for good. Walk through a sequence of events, not just one call.
             - Hard rules of CLAUDE.md that no tool enforces: a test that cannot fail when the business rule changes or does
-              not say why the behaviour matters, network beyond loopback in tests, `t.Skip` without an issue reference,
-              changes to a contract (`internal/model`, another package's exported API) or a package outside the PR's scope,
-              a new dependency without a justification in the spec, backward-compatibility shims, package boundary
-              violations, a hand-edited `*_templ.go`, a changed migration in `internal/store/migrations/`, non-English text.
+              not say why the behaviour matters, network beyond loopback in tests, `t.Skip` without an issue reference
+              (except a skip for a missing environment or platform precondition that names the reason), changes to a
+              contract (`internal/model`, another package's exported API) or a package outside the PR's scope, a new
+              dependency without a justification in the spec, backward-compatibility shims, package boundary violations,
+              non-English text.
 
             Don't flag style, naming, pre-existing issues, anything CI already checks (gofmt, vet, golangci-lint, templ-check,
             the changelog fragment, migration and link guards), problems that need input no actor in the threat model can

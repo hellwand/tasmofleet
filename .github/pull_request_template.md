@@ -11,7 +11,7 @@ Fixes #
 
 ## Checklist
 
-- [ ] `make check` passes (UI changes: `make e2e` too)
+- [ ] `make check` passes locally, or `required` is green in CI (UI changes: `make e2e-core BASE=origin/main` plus the specs that cover the changed pages)
 - [ ] changelog fragment `changes/unreleased/<issue>-<slug>.md` (outside contributors: `(#N, thanks @handle)`), or `changelog: skip - <reason>` for no user-visible change
 - [ ] UI changes are listed below, with the reason
 

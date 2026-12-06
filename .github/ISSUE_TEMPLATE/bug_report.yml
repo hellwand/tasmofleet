@@ -22,7 +22,7 @@ body:
       options:
         - Unraid Community Applications template
         - Docker / Compose
-        - Home Assistant app
+        - Home Assistant app (experimental, self-built)
         - Other (describe below)
     validations:
       required: true

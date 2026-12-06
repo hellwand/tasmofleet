@@ -1,6 +1,7 @@
 # Pull requests: the FAST tier. One workflow per trigger (docs/dev/ci-tiers.md):
 # pr.yml (this), main.yml (push to main), release.yml (tags), nightly.yml and weekly.yml (cron). The jobs
-# they share are the reusable workflows _checks.yml, _mutation.yml (weekly only), _image.yml and _ha-app.yml; the file
+# they share are the reusable workflows _checks.yml, _mutation.yml (weekly only), _image.yml, _ha-app.yml,
+# _builder-image.yml, _failure-issue.yml, cache-prune.yml and ghcr-cleanup.yml; the file
 # a run comes from says which tier it is, nothing is computed at run time except which
 # parts of the repository the PR touched (job "changes").
 #
@@ -27,7 +28,9 @@
 # (cmdpolicy test reads command-policy.md), docs/configuration.md (configdoc_test checks it
 # against the env tags), docs/spec (design-system.md is read by a test), assets/branding
 # (branding test compares copies), deploy (metrics/config tests read it), design/v2 (token
-# test), testdata, internal/web/static and templates (embedded).
+# test), testdata, internal/web/static and templates (embedded), docs/design/styleguide
+# (styleguide_doc_test checks the screenshots) and docs/dev/releasing.md (scripts/smoke-shots.test.mjs
+# compares its smoke-check page list).
 name: pr
 
 on:
@@ -77,8 +80,10 @@ jobs:
           image=false
           builder=false
           for f in $files; do
+            # Docs that a test reads come first: they are code (see the header list).
             case "$f" in
-              changes/*|docs/research/*|docs/runbooks/*|docs/design/*|site/*|README.md|ROADMAP.md|CONTRIBUTING.md|SECURITY.md|CLAUDE.md|docs/dev/*|NOTICE|LICENSE) ;;
+              docs/design/styleguide/*|docs/dev/releasing.md) code=true ;;
+              changes/*|docs/research/*|docs/runbooks/*|docs/design/*|site/*|README.md|ROADMAP.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|CLAUDE.md|docs/dev/*|NOTICE|LICENSE) ;;
               *) code=true ;;
             esac
             case "$f" in *.go) gocode=true ;; esac
