@@ -12,12 +12,12 @@ classes (`.tone-*`, `.t-bad`, the `--tone`, `--banner-*` and `--note-*` variable
 `TestNoParallelToneClasses` fails when one comes back in the stylesheet, a template, Go, a script or an e2e
 spec. `.notice` is still used (#1091 replaces it).
 Wording follows the prototype
-(plan D14) except for the rows of the wording table below.
+(design plan D14) except for the rows of the wording table below.
 
 This document is the style guide in the repository: tokens, type, spacing, every component with its
 variants and states, the usage rules and the deviations. The same components live on the page
 **`/styleguide`** (linked from About, no menu entry since #1106), open to every signed-in user: it shows
-sample data only (D17). If a component is not on the style guide, it is not part of the design system.
+sample data only (design plan D17). If a component is neither on the style guide nor in Patterns without a style guide section yet, it is not part of the design system.
 
 ## Where things live
 
@@ -25,11 +25,11 @@ sample data only (D17). If a component is not on the style guide, it is not part
 | --- | --- |
 | Tokens | the top of `internal/web/static/app.css`: theme-independent `:root`, then the light block, the no-JS `prefers-color-scheme` block and the explicit dark block |
 | Shell | templ `ui.Shell` (`internal/web/ui/shell.templ`): skip link, top bar, sub-navigation, user menu, phone header, drawer, account sheet, crumbs, live indicator and banners, toast region; one navigation model (`ui/nav.go`: `Groups` lists the pages this role may open, `Trail` the crumbs a page draws) feeds all of them |
-| Components | `internal/web/ui/components.templ` (props in `components.go`), CSS block "Components (design v2, WP F4)" in `app.css` |
+| Components | the templ components of `internal/web/ui` (`components.templ`, `stacks.templ`, `table.templ`, `settings.templ`, `shell.templ`, `statusbar.templ`, `plans.templ`; props beside them), CSS block "Components (design v2, WP F4)" in `app.css` |
 | Style guide page | `internal/web/styleguide.templ` (`sgSections` lists the sections), route `GET /styleguide` |
 | Style guide screenshots | `docs/design/styleguide/`, written by `make styleguide-docs` |
 | Base values against Apple HIG and WCAG | [design-references.md](design-references.md): one row per value (control sizes, type, contrast, focus, targets), the reference it is held to and, where it is weaker, the reason or the proposed change (#1170) |
-| Pages without a prototype screen | templ pages built from the components (plan 3.3), e.g. the notice page (`messagepage.templ`) and the retry page; the live device cells are `cells.templ` |
+| Pages without a prototype screen | templ pages built from the components (design plan 3.3), e.g. the notice page (`messagepage.templ`) and the retry page; the live device cells are `cells.templ` |
 | Tables, Columns chooser, bulk bar | `tableprefs.go`, `tables.js`, `select.js`, the bulk bar partials (WP F5) |
 | Prototype source | `design/v2/` (`template.html`, `prototype-tokens.css`; the self-contained bundle is kept outside the repository) |
 | Fonts | `internal/web/static/geist-latin*.woff2`, `geist-mono-latin*.woff2` (OFL, see `NOTICE`), same origin; versioned with `?v=<hash>` and preloaded |
@@ -104,7 +104,7 @@ Theme-independent tokens (all on `:root`):
 | Radii | `--r-control` 7px, `--r-card` 10px, `--r-panel` 12px, `--r-banner` 9px, `--r-code` 8px, `--r-sm` 6px, `--r-badge` 5px, `--r-xs` 4px, `--r-mark` 2px, `--r-pill` 999px; dots and avatars use `50%`. `--r-mark` is for marks (a pin, a column handle's focus, a locked checkbox); a bar, a track or a count pill whose ends are round uses `--r-pill`. A radius is never a px value and never a `--sp-*` token |
 | Spacing | `--sp-N` is N pixels, for the values the prototype uses: 1-12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40. The prototype is not on a 4px grid, nothing is rounded |
 | Card gap | `--card-gap: var(--sp-16)`: the space between sibling cards, down and across, on every page: card stacks, the device overview, including the tile row's distance to the card below it (the tiles inside the row keep `--sp-10`, see Stat tiles), the policy pages. It is the only card gap: every container that spaces cards (`.cstacks`, `.cstack`, `.devlive`, `.dev-pair`) writes the token, and a card in one of them has no bottom margin of its own, so a gap is one value, not a gap plus a margin. `card-stacks.spec.ts` measures 16 px between sibling cards on the Dashboard, the device overview (tile row included), System settings and the policy pages; `device-layout.spec.ts` fails when two cards come closer |
-| Controls | `--ctl` 34px (44px on phones), `--ctl-sm` 32px (44px on phones), `--ctl-lg` 40px (44px on phones): the tall button and the full-width row targets (fold summaries, the drawer, row menus), `--ctl-pad` 14px, `--ctl-pad-sm` 10px |
+| Controls | `--ctl` 34px (44px on phones), `--ctl-sm` 32px (44px on phones), `--ctl-lg` 40px (44px on phones): the full-width row targets (fold summaries, the drawer, row menus), `--ctl-pad` 14px, `--ctl-pad-sm` 10px |
 | Layout | `--container` 1640px, `--page-pad: clamp(12px, 2.4cqw, 32px)`, `--gutter` 16px, `--hair-w` 1px |
 | Inline values made tokens | `--backdrop`, `--color-scrim`, `--color-on-danger`, `--shadow-knob`, `--shadow-bar`, `--color-console-rule` (theme independent), `--color-grip-hover` (per theme: it mixes the accent), `--color-knob` (per theme: `#fff` in light, `#0b1015` in dark, #1267) |
 | Layers | `--z-sticky` 10, `--z-menu` 20, `--z-header` 30, `--z-header-menu` 40, `--z-dialog` 1000, `--z-toast` 1001 |
@@ -123,7 +123,7 @@ shadow, layer above 4, transition duration, radius or focus ring written as a li
 | Marks | `--r-mark: 2px` |
 | Other | `--lh-tight` 1.15, `--grid-cols` 12, `--busy-ring` (the busy indicator's ring), `--stick-h` (the compact sticky head line, see Sticky page heads) |
 
-The focus ring is held to HIG and WCAG in [design-references.md](design-references.md), rows 55 to 58: inputs, a ring inside a clipping container, and focus hidden by pinned table columns (open, #1275) are weaker than the reference. Focus is kept clear of the sticky header and the fixed status bar by the root's `scroll-padding-block: var(--header-h) calc(var(--sb-h) + var(--sp-8))` (row 57, #1274); a target's own `scroll-margin` adds to it, so none writes a bar's height again. A strip that scrolls sideways (the tab rows, the filter chips) keeps a tab or chip that takes keyboard focus whole and clear of its fade the same way: `scroll-padding-inline: var(--sp-32)`, the fade's width, and a `focusin` handler in `tabs.js` that scrolls it into view (#1274); the browser alone leaves a half-visible one where it is.
+The focus ring is held to HIG and WCAG in [design-references.md](design-references.md), rows 55 to 58: inputs and a ring inside a clipping container (rows 55 and 56) are weaker than the reference; focus hidden by the fixed bars and by pinned table columns is done (rows 57 and 58, #1274, #1275). Focus is kept clear of the sticky header and the fixed status bar by the root's `scroll-padding-block: var(--header-h) calc(var(--sb-h) + var(--sp-8))` (row 57, #1274); a target's own `scroll-margin` adds to it, so none writes a bar's height again. A strip that scrolls sideways (the tab rows, the filter chips) keeps a tab or chip that takes keyboard focus whole and clear of its fade the same way: `scroll-padding-inline: var(--sp-32)`, the fade's width, and a `focusin` handler in `tabs.js` that scrolls it into view (#1274); the browser alone leaves a half-visible one where it is.
 
 No element is a size container (F3 as built): `cqw` in `--page-pad` resolves against the viewport
 width including the scrollbar, which is what the prototype's root measures, and fixed elements
@@ -151,7 +151,9 @@ set the heading sizes, so a heading needs no size of its own unless the table gi
 | Stat tile value | `600 28px/1` (`--fs-stat`), tabular figures, -0.02em |
 | Info tile value that is a word | `600 18px/1.25` (`--fs-word`), -0.01em; the token also sizes the other 18 px text: the about page name, a sensor value, the one-time code, the next-run time, the sign-in brand |
 | List rows, inputs | `400 13.5px` (`--fs-body`) |
-| Buttons, tabs | `500 13px` (`--fs-ui`; primary `600 13px`); tabs and top-bar groups `500 13.5px` (`--fs-body`) |
+| Table cells | `400 13px` (`--fs-ui`) |
+| Buttons | `500 13px` (`--fs-ui`; primary `600 13px`) |
+| Tabs, top-bar groups | `500 13.5px` (`--fs-body`) |
 | Field labels, secondary lines | `500 12.5px` / `400 12.5px` (`--fs-meta`) |
 | Help, error lines, hints | `400 12px` (`--fs-small`) |
 | Badges, counters | `500 11.5px` (`--fs-badge`), also the smallest text: carets, avatar initials, key caps |
@@ -240,11 +242,11 @@ Also: [desktop, dark](../design/styleguide/live-desktop-dark.png) · [phone, lig
 
 The hovered and pressed fill of danger-solid is `--color-danger-solid-hover` (7.57:1 in light, 7.47:1 in dark under the white label); `--color-danger` would give 3.13:1 in dark (WCAG 1.4.3, [design-references.md](design-references.md), row 36, #1266).
 
-Default (surface, strong border, `500 13px`), primary (accent, `600 13px`, padding 14), danger (outlined text in danger-fg), danger-solid (the confirming button of a destructive dialog), ghost, link (text only, 32 px target) and the icon button (⋯). Height `--ctl` (34 px, 44 px on phones), small 32 px (44 px on phones). A Btn with `Href` is a link (it only navigates or opens the dialog named by `Dialog`); without it a `type=button` that never submits by accident. One action, one component; the confirming button repeats the trigger's verb and tone.
+Default (surface, control border `--color-control-border`, `500 13px`), primary (accent, `600 13px`, padding 14), danger (outlined text in danger-fg), danger-solid (the confirming button of a destructive dialog), ghost, link (text only, 32 px target) and the icon button (⋯). Height `--ctl` (34 px, 44 px on phones), small 32 px (44 px on phones). A Btn with `Href` is a link (it only navigates or opens the dialog named by `Dialog`); without it a `type=button` that never submits by accident. One action, one component; the confirming button repeats the trigger's verb and tone.
 
 Component: `ui.Button(Btn{Label, Kind, Href, Rel, Target, Type, Name, Value, Small, Tall, Icon, Aria, Disabled, DisabledReason, ReasonID, ReasonShared, Dialog, Current, Mask, ID, Form, FormAction, NoValidate, Class, Attrs})`. `Tall` is the tall size below; `ID` is the element's id (the single sign-on link, the update start button a script finds), `Form` the id of the form a submit button belongs to when it stands outside it, `FormAction` the address a submit button posts to instead of its form's and `NoValidate` skips the form's validation for that post (single sign-on next to a required password). `Name` and `Value` make a submit button that sends a value (the console's quick commands); `Aria` is the accessible name of an icon button. `Class` is the page's own class after the button's (`bk-del`, the hook of a page selector or test) and `Attrs` the attributes a script or htmx needs and no field covers (`hx-*`, `data-*`, `title`, `download`, `aria-pressed`): text, never markup. Keys a typed field already writes (`class`, `id`, `href`, `type`, `name`, `value`, `data-dialog`, the form and aria names), `style` and `on*` are dropped, and the keys come out sorted after the typed attributes, so a swapped fragment is the same string every time. Children (templ) follow the label (a count, an icon); a button with no label is its children. `Rel` and `Target` belong to a link (a pager's `prev` and `next`; an external link's `noopener noreferrer` and `_blank`). `Current` marks the one a row of buttons is on (the pager's page size): `aria-current="page"` and the class `btn-current`, drawn in the selected look below. `Mask` is `data-visual-mask` for text the pixel comparison cannot reproduce (a version). `Disabled` is the native `<button disabled>`, for a button that is off for a moment and says nothing (a request in flight); a disabled link keeps `aria-disabled`. A button that cannot act now and has a reason sets `DisabledReason` (#1072): the blocked variant is `<button type="button" aria-disabled="true" aria-describedby="<id>">`, so Tab still reaches it, and the reason is visible text, never a `title` alone (a title shows on a mouse hover only). It carries no action (no `href`, `Dialog`, `Name`, `Value`, submit type or `Attrs`), so pressing it does nothing with or without JavaScript. `ReasonID` is the id of the element that holds the reason: its own one-line `span.btn-why` under the button, or, with `ReasonShared`, a line the page shows already (the offline banner, one line that names several buttons such as "Restart and Back up: …"). A button the server always re-renders with its state (the device header, Retry failed, the user page, the Backups tab) uses the blocked variant; one the page follows live without a swap (Refresh identity) keeps its action and gets `aria-disabled` and its reason line from the server and from `live.js`. The click guard for such a button is the one in `select.js` (`[data-needs-device][aria-disabled="true"]`). A blocked button is drawn at half opacity like a disabled one, but while it has keyboard focus it is drawn at full strength (`button.btn[aria-disabled="true"]:focus-visible`, buttons only), because the half opacity would cut the 2px focus ring to about 2:1 against the page, below the 3:1 a focus indicator needs. A blocked button is never `primary`: the focus rule above draws its label in the grey text colour, which on the accent fill of a primary is about 1:1 (a primary that cannot act is the plain look, and "Update 0 devices…" is one). A blocked button in a page header (Retry failed) names a `p.pghead-why` line under the header (`ReasonShared`), so the header's buttons stay side by side.
 
-Sizes: default (`--ctl`), small (`--ctl-sm`) and tall (`--ctl-lg`: the sign-in button and the update
+Sizes: default (`--ctl`), small (`--ctl-sm`) and tall (`--ctl` plus 4 px, 38 px and 48 px on phones: the sign-in button and the update
 preview's start button). A danger link is text in danger-fg for a row's Delete when the row has no other
 button. A button that opens a dialog asking for more input ends with "…" ("Import…", "Make compliant…"); a
 button that only asks for confirmation does not ("Restart", "Delete"). The tall size is `Btn{Tall: true}` (not a
@@ -252,6 +254,12 @@ size enum: `Small` stays the other size, and a button is at most one of them) an
 `Btn{Kind: "danger-link"}`; both have samples on the style guide. A page never writes `btn-tall` itself.
 The Copy button is one component, `ui.CopyButton(CopyData{Label, Text | From, Aria})`: a small default button
 (never primary), hidden in the markup until `copy.js` shows it, so a page without JavaScript has no dead button.
+Named exception: the Copy button beside a value in a key/value list (`.ukv-copy`) is compact from 45rem: 20 px high with
+the badge text size; phones keep `--ctl-sm`. The checksum Copy button of the firmware summary (`.fw-sum`) is 20 px at every
+width, phones included: a known defect against the 44 px phone target (follow-up: gate `.fw-sum .btn.btn-sm` with
+`@media (min-width: 45rem)` like `.ukv-copy`). On desktop both sit under 24 px and meet WCAG 2.5.8 by the spacing
+exception ([design-references.md](design-references.md), row 11, measured at 1280); row 11 proposes at least 28 px
+through the control tokens.
 `Text` is the value; `From` is the selector of an element whose text is copied, for a secret shown once that must
 not be in the markup twice.
 The trigger of a destructive action is a default button (or the danger link in a row); its confirming
@@ -334,24 +342,6 @@ Component: `ui.Card(title, sub)`, `ui.CardOf(CardData{Title, Sub, ID, Class, Ran
 
 Also: [desktop, dark](../design/styleguide/cards-desktop-dark.png) · [phone, light](../design/styleguide/cards-phone-light.png) · [phone, dark](../design/styleguide/cards-phone-dark.png)
 
-### Card stacks
-
-Rule (maintainer, 2026-10-31, #391): in every card grid the cards stack directly under each other per column. A short card next to a tall one never leaves an empty gap below it, so a grid of cards is never laid out in aligned rows. A page lists its cards column by column; `ui.CardStacks(cols)` holds one `ui.CardStack(span)` per column (span 1 or 2 columns, or `ui.SpanAll` for a full-width stack). From 75 rem the stacks sit side by side, from 45 rem two balanced columns flow through the cards in document order, below that there is one column. A page whose cards do not balance in two half columns takes the full row for them (the Users list, the About components) or goes to one column between 45 and 75 rem (What's new, with the running version first), or keeps its stacks as two real columns between 45 and 75 rem because a self-refresh changes card heights and a card must not change sides (GPIO templates, #549; the device Settings form, #1120, which takes the same rule). The document order is therefore the phone reading order: list the cards in the order a person should read them, or give a card another phone place with `ui.StackRank(n)` (`.r1` to `.r8`). The gap between cards is the 16 px token. A page never copies the CSS (`.cstacks`, `.cstack` in `app.css`); a new card grid uses the component. `e2e/tests/card-stacks.spec.ts` checks that no card has more than the gap above it within its column (`cardStackGaps`), at 1280, 1000, 600 and 375 px.
-
-Component: `ui.CardStacks(cols)`, `ui.CardStack(span)`, `ui.StackRank(n)`. Used by the System Settings tabs (Notifications included), About, the Dashboard, the device Overview, the device Settings tab, Replace device, Users and What's new.
-
-The device Settings form (#1120) is two stacks from 45 rem and reads top to bottom: the first stack (Names, MQTT, Network), then the second (Time, Power, Advanced Tasmota options). The cards are listed in that reading order in `settingsCards` (`internal/web/settings.go`) and drawn in that order, with no phone ranks, so the markup order, the desktop order and the phone order are one order; `e2e/tests/device-settings-order.spec.ts` checks it at 1280, 1000, 720 and 375 px. Its stacks stay two real columns between 45 and 75 rem (the Policy expects line and the messages change a card's height when the form refreshes), as on the GPIO templates page.
-
-### Card widths follow their content
-
-Rule (maintainer, #419): a card is as wide as its content needs, and a page fills the width the app gives it.
-
-- **Content use.** Measured at 1280 px, a card that takes the full content width must use at least 60 % of it: its max-content width divided by its actual width. A card that uses less sits in a narrower column stack next to other cards (`ui.CardStacks`), not alone across the page. Deliberate exceptions carry a reason: the Relays card, the Console terminal and one-line bars (the device Settings save bar, the "Reset all settings" strip). For a card that holds a list in several equal columns the rendered extent of its content counts too (the larger of the two figures), because the max-content width of such a list can be one column.
-- **Page width.** A page uses the Dashboard's content width (1204 px at 1280, the app's capped content width on larger screens), never wider and never a fixed narrower card. The exceptions are the single-form and confirmation pages, which stay narrow on purpose: device edit, device delete, `ui.ConfirmPage` and add user. Replace device is not one of them: it uses the full content width. Its form is one card of three numbered steps (the new device's address, what to copy, Preview; the four copy options are disabled information inside the form, with a line that these always come along), the old-device rule is said once in bold above the button that acts on it, and a refusal is a banner above the card with at most one action ("Open Backups", or "Open the entry at this address" when exactly one other entry sits at that address and port: the button claims the address, not that the entry is the board that answered). Banners keep their 820 px reading width above the stacks.
-- **Activity history** (61 % today) stays as it is; the guard lets it fall to 50 %, not further.
-
-`e2e/tests/card-widths.spec.ts` (FULL tier) measures the pages it lists (the devenv fleet, `measureCards` in `e2e/support/card-widths.ts`) at 1280 px and fails for a full-width card under 60 %, for cards that do not span the content width, and, for a page that does span it at 1280, for cards that stop short of the capped content width at 1920 px (so a fixed `max-width` shows). A page breaks a rule only through an entry on the test's exemption list. The list is in blocks, one per reason: deliberate exceptions, narrow single-form pages, and one block per group of #419 pages not converted yet. A change that converts a group deletes its block; an entry whose page now passes fails the test, so the list cannot outlive the pages. Not measured: the narrow single-form and confirmation pages other than device edit (device delete, `ui.ConfirmPage`, add user), sign-in and first-run setup, error pages, states that need data the devenv fleet does not have (an empty fleet, the Replace preview, which needs a spare board of the same chip family and an old device that no longer answers: replace.spec.ts measures it), Drift (a table without a card), the phone and tablet widths (the card stacks have their own guard, `card-stacks.spec.ts`), and pages of other roles.
-
 ### Form fields
 
 Label above (`500 12.5px`, text-2), the control (34 px, radius 7, strong border), then the help line (`400 12px`, text-3) or, when the server rejected the value, the error (`400 12px`, danger-fg) instead of the help. A rejected input carries `aria-invalid` and `aria-describedby` pointing at its message; validation stays on the server. Mono fields for addresses and ports. Forms lay out in a grid of 260 px columns (`gap 14px 18px`); the style guide sample is at most 820 px wide, the add-user form 760 px.
@@ -372,7 +362,7 @@ Also: [desktop, dark](../design/styleguide/forms-desktop-dark.png) · [phone, li
 
 The knob is `--color-knob` (`#fff` in light, `#0b1015` in dark): 3:1 or more on the accent, the off and the warn track in both themes (WCAG 1.4.11, #1267, [design-references.md](design-references.md), rows 47 and 49); the setting switch target is below HIG, row 60.
 
-Radio cards (auth method) are `label > input[type=radio]` with a title and a line; the checked card takes the accent tint. The radio cards of the update flow (the release choice, drawn by `ui.RadioCards`, the preview's When card and its build choice) draw the unselected border with `--color-control-border` (`.upd-rel .rcard`, `.upd-when .rcard`, `.upd-prow-build .rcard`, #1135: 3:1 against the card, both themes); the other `.rcard` keep the hairline colour, see deviation 13. Segmented controls (Advisory / Required, Operator / Admin, Side by side / Unified) are radio inputs in one frame, so they work without JavaScript; the theme switch in the shell is the same look. Checkboxes are 16 px in the accent colour. There are two switches and no third (#1096). A setting switch is a checkbox with `role=switch` (38 x 22, knob `--shadow-knob`; on a phone its target reaches 44 x 44): `ui.Toggle(ToggleData{Name, Value, ID, Label, Text, On, Disabled, Attrs})` draws the setting's card with a `Label`, and the switch alone without one, for a setting whose label is drawn elsewhere (System settings and the broker's TLS, named by their `<label for>`; the rule editor's Enabled). It posts `Value` ("true" unless a page names another) when on and nothing when off. The power switch of a row, a card, the header and a relay is `ui.PowerSwitch(PowerSwitchData{Label or LabelledBy, On, Disabled, Submit, Class, Attrs})`, 34 x 20 inside a 48 x 44 px target (44 px wide where a row has several relays), disabled while the device is offline. Every switch has one off state, the `--color-control-border` fill, and the accent when on (a setting that warns takes `--color-warn-fg`: `--color-warn` is 2.19:1 on a light card). `Attrs` of both are `hx-*`, `data-*`, `aria-describedby` and the like; `role`, `aria-checked`, `checked` and the keys the component writes are its own. A row's power switch is `role="switch"` with `aria-checked` (the state is never in its name) and is named by its row through `aria-labelledby`: the device name in the Name cell (`dvn-<id>`) and the page's hidden `relay N` text (`rly-N`), so the live fragment the stream sends needs no device name and carries no id of its own (#1074).
+Radio cards (auth method) are `label > input[type=radio]` with a title and a line; the checked card takes the accent tint. The radio cards of the update flow (the release choice, drawn by `ui.RadioCards`, the preview's When card and its build choice) draw the unselected border with `--color-control-border` (`.upd-rel .rcard`, `.upd-when .rcard`, `.upd-prow-build .rcard`, #1135: 3:1 against the card, both themes); the other `.rcard` keep the hairline colour, see deviation 13. Segmented controls (Advisory / Required, Operator / Admin, Side by side / Unified) are radio inputs in one frame, so they work without JavaScript; the theme switch in the shell is the same look. Checkboxes are 18 px in the accent colour. There are two switches and no third (#1096). A setting switch is a checkbox with `role=switch` (38 x 22, knob `--shadow-knob`; on a phone its target reaches 44 x 44): `ui.Toggle(ToggleData{Name, Value, ID, Label, Text, On, Disabled, Attrs})` draws the setting's card with a `Label`, and the switch alone without one, for a setting whose label is drawn elsewhere (System settings and the broker's TLS, named by their `<label for>`; the rule editor's Enabled). It posts `Value` ("true" unless a page names another) when on and nothing when off. The power switch of a row, a card, the header and a relay is `ui.PowerSwitch(PowerSwitchData{Label or LabelledBy, On, Disabled, Submit, Class, Attrs})`, 34 x 20 inside a 48 x 44 px target (44 px wide where a row has several relays), disabled while the device is offline. Every switch has one off state, the `--color-control-border` fill, and the accent when on (a setting that warns takes `--color-warn-fg`: `--color-warn` is 2.19:1 on a light card). `Attrs` of both are `hx-*`, `data-*`, `aria-describedby` and the like; `role`, `aria-checked`, `checked` and the keys the component writes are its own. A row's power switch is `role="switch"` with `aria-checked` (the state is never in its name) and is named by its row through `aria-labelledby`: the device name in the Name cell (`dvn-<id>`) and the page's hidden `relay N` text (`rly-N`), so the live fragment the stream sends needs no device name and carries no id of its own (#1074).
 
 The weekday picker of a schedule (Snapshots and Device backups, `sysDayChips`, #1119) is a group of seven `ui.Chip`
 checkboxes in a grid of seven equal columns (`.cks.chips.days`), so the row never wraps (it used to leave "Sun" alone on a
@@ -438,19 +428,6 @@ Component: `ui.PageHeader(title, sub)`, `ui.Crumbs(trail, base)`, `ui.Tabs(label
 
 Also: [desktop, dark](../design/styleguide/tabs-desktop-dark.png) · [phone, light](../design/styleguide/tabs-phone-light.png) · [phone, dark](../design/styleguide/tabs-phone-dark.png)
 
-### Sticky page heads
-
-A page head that holds the title and the page's own navigation sticks under the top bar once the page is scrolled, and shrinks to one line, so the person still sees where they are and can switch tab or act (#1305: the device head). Only the device head follows the rules below (marker, `data-stick`, compact one-line head). The Activity pages (#1243, #1487) use plain `position: sticky` from 45rem, no marker and no compact line: `.stick-head` on the Activity list, `.upd-top` (head and progress) on a job's page, see The page of one job. Both patterns keep focus clear (see Focus stays visible). The markup is a sentinel and the head: `<div class="…-sentinel" data-stick-sentinel aria-hidden="true">` followed by the head element with `data-stick`. The rules:
-
-- **One implementation.** `tabs.js` watches every sentinel with one `IntersectionObserver` and sets `data-stuck` on the head that follows it while the sentinel is above the window. No scroll listener, no timer, no new script; without JavaScript or the observer the head stays in the flow. The state is derived again on every load, swap and resize and never stored; a boosted navigation watches the new page's sentinels from scratch, so no state outlives its node.
-- **No pixel tops.** The head sticks at `top: var(--header-h)` with `z-index: var(--z-sticky)` and the page's background (`--color-bg`), a hairline under it, and the page's side padding so it spans the content. The sentinel is a 1 px element with `top: calc(-1 * var(--header-h))`, so it leaves the window at the moment the head would touch the bar; nothing in the script or the stylesheet writes a bar's height a second time (see the focus rule in Tokens). A page head with its own top (110 px, a literal) is not one of these.
-- **The same elements, restyled.** The compact line is the head's own title, status, tabs and actions laid out in one row by CSS (`display: contents` on the wrappers, `order`), never a second copy: a copy would duplicate every control and id and could drift. The notes and the address line (`.devhd-meta`, the moved, why and ACL notes) are hidden while stuck and are back at the top. Below 45rem the line holds the name, the status and the tabs; the actions stay at the top of the page (the phone's "⋯" menu among them).
-- **The strip follows its width.** The tab strip gets only what the name and the buttons leave, so its width changes when the head sticks. `tabs.js` watches every strip with a `ResizeObserver` (not a scroll listener) that centres the current tab and sets the fade flags again, so the line still says which tab is current and that more are cut off. Below 45rem the name keeps up to 60 % of the line (the actions are gone there).
-- **Known exception: focus order (WCAG 2.4.3).** On screen the line reads name, tabs, actions (flex `order`); in the DOM the actions sit in `#devhd`, before the tabs, so the Tab key reaches the actions first. `reading-flow: flex-visual` on the head was tried and has no effect in Chromium 159 because the wrappers are `display: contents`: it reorders only items that are direct children of the flex container (verified: with name and actions moved up to be direct children, the order follows the screen). Fixing it needs the actions and the tabs in one flat container, which the live swap of `#devhd` rules out; each control still exists once and is reachable. Revisit when a head's markup is built flat.
-- **The content does not move.** The line is shorter than the head was; `tabs.js` measures the height it lost (`--stick-lost`, `getBoundingClientRect`, so a fraction survives) and the head gives it back as a bottom margin. Without it the page would jump up by that height, scroll anchoring would pull the sentinel back into view, and the head would unstick and stick again. The value is measured again when the head's content (a live swap) or the window changes.
-- **Focus stays visible (WCAG 2.4.11).** `--stick-h` (`--ctl` plus `--sp-8` plus the hairline) is both the compact line's `block-size` and the addition to `scroll-padding-block-start` while a head is stuck (`:root:has([data-stuck])`): one token, so a taller button or a larger zoom cannot let a focused control slip under the line. `device-layout.spec.ts` walks the keyboard focus upward through the page and checks that each control is hit-testable. The Activity pages' blocks vary in height, so `tabs.js` measures it into `--stick-block-h` (a `ResizeObserver`) and `:root:has(.stick-head, .upd-top)` adds it to `scroll-padding-block-start` the same way; `activity-rows.spec.ts` walks the focus and checks that each row link lies below the block.
-- **Where it sticks.** The head sticks within its parent, so the head and the page body are siblings in `<main>`. A page that wraps its head in a section of its own would unstick at that section's end.
-
 ### Menus
 
 A row menu is a `<details>` with the ⋯ button and a 250 px panel (radius 10, `--shadow-lg`); items are links or buttons (`400 13px`), destructive ones in danger-fg after a rule, disabled ones in text-3 with the reason on a second line (a `<button type="button" aria-disabled="true">` that carries the reason in its own text and no action, so Tab still reaches it). It is a plain disclosure, not an ARIA menu: no `role="menu"` or `role="menuitem"` (they promise arrow keys and roving focus that `menu.js` does not have; a source test fails when a template claims them), and the trigger is named by its row, `Actions for <name>` (#1074). `menu.js` keeps one menu open, closes on Escape and on a click elsewhere; `up` opens above the button (the server marks the last rows, the script decides by the viewport). The style guide shows menus open in the flow with `data-static`, which every script leaves alone.
@@ -494,7 +471,7 @@ Also: [desktop, dark](../design/styleguide/dialogs-desktop-dark.png) · [phone, 
 
 ### Empty, no match and loading
 
-An empty list shows an icon tile, a heading, one line and up to three buttons in a dashed frame; one primary at most, and none where the viewer may not act (the dashboard of an empty fleet has one, Add devices, for an admin and "An admin adds them." for an operator, and no button in its header). Where the first run has an order, the line is a numbered list of plain sentences instead (the empty Devices page: connect the broker, add the devices, back them up, with Add devices as the primary button and MQTT settings beside it); an operator keeps the one line. A filter without results says so and offers Clear filters. The skeleton is only for lazily loaded fragments (D12); server-rendered pages never show it. Its shimmer stops under reduced motion.
+An empty list shows an icon tile, a heading, one line and up to three buttons in a dashed frame; one primary at most, and none where the viewer may not act (the dashboard of an empty fleet has one, Add devices, for an admin and "An admin adds them." for an operator, and no button in its header). Where the first run has an order, the line is a numbered list of plain sentences instead (the empty Devices page: connect the broker, add the devices, back them up, with Add devices as the primary button and MQTT settings beside it); an operator keeps the one line. A filter without results says so and offers Clear filters. The skeleton is only for lazily loaded fragments (design plan D12); server-rendered pages never show it. Its shimmer stops under reduced motion.
 
 Component: `ui.Empty(title, text)`, `ui.EmptySteps(title, steps)`, `ui.NoMatch(text, clearHref)`, `ui.Skeleton(label, rows)`.
 
@@ -521,9 +498,9 @@ Also: [desktop, dark](../design/styleguide/errors-desktop-dark.png) · [phone, l
 
 ### Sign-in card
 
-Sign-in, setup and password pages: the brand above, a 420 px card (radius 12, padding 24) with the h1 (`600 20px`), banners, fields and the button, and the footer "TasmoFleet x.y.z · host" in mono (D15).
+Sign-in, setup and password pages: the brand above, a 420 px card (radius 12, padding 24) with the h1 (`600 20px`), banners, fields and the button, and the footer "TasmoFleet x.y.z · host" in mono (design plan D15).
 
-The same card carries the short messages that come before any role is known, so they draw no navigation: a failed or refused single sign-on (`messagePage`), the answer to a person who signed in without a role (Sign out is its one button, a primary `ui.Button` in its own form) and the stale form (`stalePage`, #1084: "This page is out of date", a form whose sign-in changed since it was opened). Their ways on are one `ui.ButtonRow` of `ui.Button`s at the default size, the way back first and primary: Back to sign-in, then "Sign out of <provider>" (the provider's end-session link, only when it has one) on the refused sign-on; Reload (the page the form was on) and Dashboard on the stale form. The tall full-width size stays with the sign-in and password forms until #1092 makes it a `Btn` option.
+The same card carries the short messages that come before any role is known, so they draw no navigation: a failed or refused single sign-on (`messagePage`), the answer to a person who signed in without a role (Sign out is its one button, a primary `ui.Button` in its own form) and the stale form (`stalePage`, #1084: "This page is out of date", a form whose sign-in changed since it was opened). Their ways on are one `ui.ButtonRow` of `ui.Button`s at the default size, the way back first and primary: Back to sign-in, then "Sign out of <provider>" (the provider's end-session link, only when it has one) on the refused sign-on; Reload (the page the form was on) and Dashboard on the stale form. The tall size is `Btn{Tall: true}` (see Buttons); the sign-in card makes it full width (`.auth-card .btn-tall`).
 
 Component: `ui.AuthCard(base, version, host)`.
 
@@ -533,7 +510,7 @@ Also: [desktop, dark](../design/styleguide/auth-desktop-dark.png) · [phone, lig
 
 ### Console
 
-The console is a terminal panel in `--color-term-*` in both themes, with its own focus ring in `--color-term-cmd` (about 9:1; the page's accent ring is 3.04:1 on the light theme's panel). The header holds the live dot, the connection and Clear. Under it, in `--color-term-dim`, the line "Send a command straight to the device." (the prompt's `aria-describedby`). The lines sit in a `role="log"` with `aria-live="polite"`, each with its time; commands are in `term-cmd`, refusals in `term-err`. A reply of several lines (a device's JSON, indented) is a native `details`, open, with its first line as the summary; no script. A reply that holds only relay states is followed by "Relay N is now on/off". The quick commands sit inside the panel, above the prompt, each with a short description in `term-dim` ("Status 5 · network", "Status 11 · state", "TelePeriod 300 · report every 5 min", "Power TOGGLE · switch the relay"); they are submit buttons that send their command (no JavaScript). The placeholder and the quick commands never offer `Status 0` (D9). Restart 1 is a link to its confirmation. Clear history is a bordered small button. Chips and small buttons are 28 px with a pointer and `--ctl-sm` (44 px) on phones. The panel is as tall as its lines, at least 320 px, and the lines never scroll inside it (#1121).
+The console is a terminal panel in `--color-term-*` in both themes, with its own focus ring in `--color-term-cmd` (about 9:1; the page's accent ring is 3.04:1 on the light theme's panel). The header holds the live dot, the connection and Clear. Under it, in `--color-term-dim`, the line "Send a command straight to the device." (the prompt's `aria-describedby`). The lines sit in a `role="log"` with `aria-live="polite"`, each with its time; commands are in `term-cmd`, refusals in `term-err`. A reply of several lines (a device's JSON, indented) is a native `details`, open, with its first line as the summary; no script. A reply that holds only relay states is followed by "Relay N is now on/off". The quick commands sit inside the panel, above the prompt, each with a short description in `term-dim` ("Status 5 · network", "Status 11 · state", "TelePeriod 300 · report every 5 min", "Power TOGGLE · switch the relay"); they are submit buttons that send their command (no JavaScript). The placeholder and the quick commands never offer `Status 0` (design plan D9). Restart 1 is a link to its confirmation. Clear history is a bordered small button. Chips and small buttons are 28 px with a pointer and `--ctl-sm` (44 px) on phones. The panel is as tall as its lines, at least 320 px, and the lines never scroll inside it (#1121).
 
 Component: `ui.Console(ConsoleData{...})`.
 
@@ -571,12 +548,12 @@ Also: [desktop, dark](../design/styleguide/notes-desktop-dark.png) · [phone, li
 
 ### Data tables
 
-A sort link in a header is at least 24 x 24 px (`min-width`, `min-height`; WCAG 2.5.8, #1272, [design-references.md](design-references.md), row 10), and the device list's name link wraps in full, with no line clamp, so the text-spacing override of WCAG 1.4.12 loses none of it (row 25, #1273). Pinned columns can still hide a focused cell: row 58, open (#1275).
+A sort link in a header is at least 24 x 24 px (`min-width`, `min-height`; WCAG 2.5.8, #1272, [design-references.md](design-references.md), row 10), and the device list's name link wraps in full, with no line clamp, so the text-spacing override of WCAG 1.4.12 loses none of it (row 25, #1273). Pinned columns keep a focused cell clear (row 58, #1275, the `focusin` handler in `tables.js`).
 
 A table sits in a card frame edge to edge (no inner padding), with a hairline under the header and between
 rows. Header cells are `500 12px` text-2, sentence case, on a `--color-surface-2` band 38 px tall: the prototype's
 header and the one style of every table (the base `thead th` rule; no page paints another). A sortable header
-carries the sort icon (3:1 against the header) and `aria-sort`. Rows are at least 44 px tall, cells `400 13.5px`,
+carries the sort icon (3:1 against the header) and `aria-sort`. Rows are at least 44 px tall, cells `400 13px` (`--fs-ui`),
 values that are addresses, MACs, versions, ids and commands in mono (a device name is not: it is a link in the page font); an empty cell reads "-". At most two row actions, more go
 into the row menu (⋯). Pinned columns, column widths and the Columns chooser come from `tableprefs.go`. Below
 45rem a table either scrolls sideways (`.dense` tables with few columns) or turns into phone cards, one block
@@ -680,7 +657,7 @@ A tag is a read-only outlined label (`--color-border-strong`, radius 5, `500 11.
 badge, and a tag has no tone. `TagOf` adds a hint, a link or the mono font.
 
 Component: `ui.Chip(ui.ChipData{Label, Count, Sub, Long, Title, Name, Value, Form, Radio, Checked, Href, Current,
-Remove, Attrs})` (`Attrs` of a chip around an input go on its input, where a script finds the control),
+Remove, AriaLabel, Attrs})` (`AriaLabel` is the input's name for a chip whose text is one or two letters; `Attrs` of a chip around an input go on its input, where a script finds the control),
 `ui.Tag(label)`, `ui.TagOf(ui.TagData{Label, Title, Href, Mono, Attrs})` (#1095). They replaced `label.chip`,
 `.ucheck.chip`, `.dv-chip`, `.add-chip`, `.pol-pill` and `.tag`; `static/policy.js` builds the same classes
 (`chip`, `chip-l`, `chip-n`, `chip-x`, `chip-on`, `tag`) for the pills it adds in the browser, and
@@ -695,7 +672,38 @@ Also: [desktop, dark](../design/styleguide/chips-desktop-dark.png) · [phone, li
 
 The sections below describe patterns the app uses every day that `/styleguide` does not show yet. Each gets
 its style guide section, its screenshots and, where named, its component with the issue in brackets; until
-then the rule here is the reference for new markup.
+then the rule here is the reference for new markup. Card stacks, Card widths and Sticky page heads are among them.
+
+### Card stacks
+
+Rule (maintainer, 2026-10-31, #391): in every card grid the cards stack directly under each other per column. A short card next to a tall one never leaves an empty gap below it, so a grid of cards is never laid out in aligned rows. A page lists its cards column by column; `ui.CardStacks(cols)` holds one `ui.CardStack(span)` per column (span 1 or 2 columns, or `ui.SpanAll` for a full-width stack). From 75 rem the stacks sit side by side, from 45 rem two balanced columns flow through the cards in document order, below that there is one column. A page whose cards do not balance in two half columns takes the full row for them (the Users list, the About components) or goes to one column between 45 and 75 rem (What's new, with the running version first), or keeps its stacks as two real columns between 45 and 75 rem because a self-refresh changes card heights and a card must not change sides (GPIO templates, #549; the device Settings form, #1120, which takes the same rule). The document order is therefore the phone reading order: list the cards in the order a person should read them, or give a card another phone place with `ui.StackRank(n)` (`.r1` to `.r8`). The gap between cards is the 16 px token. A page never copies the CSS (`.cstacks`, `.cstack` in `app.css`); a new card grid uses the component. `e2e/tests/card-stacks.spec.ts` checks that no card has more than the gap above it within its column (`cardStackGaps`), at 1280, 1000, 600 and 375 px.
+
+Component: `ui.CardStacks(cols)`, `ui.CardStack(span)`, `ui.StackRank(n)`. Used by the System Settings tabs (Notifications included), About, the Dashboard, the device Overview, the device Settings tab, Replace device, Users and What's new.
+
+The device Settings form (#1120) is two stacks from 45 rem and reads top to bottom: the first stack (Names, MQTT, Network), then the second (Time, Power, Advanced Tasmota options). The cards are listed in that reading order in `settingsCards` (`internal/web/settings.go`) and drawn in that order, with no phone ranks, so the markup order, the desktop order and the phone order are one order; `e2e/tests/device-settings-order.spec.ts` checks it at 1280, 1000, 720 and 375 px. Its stacks stay two real columns between 45 and 75 rem (the Policy expects line and the messages change a card's height when the form refreshes), as on the GPIO templates page.
+
+### Card widths follow their content
+
+Rule (maintainer, #419): a card is as wide as its content needs, and a page fills the width the app gives it.
+
+- **Content use.** Measured at 1280 px, a card that takes the full content width must use at least 60 % of it: its max-content width divided by its actual width. A card that uses less sits in a narrower column stack next to other cards (`ui.CardStacks`), not alone across the page. Deliberate exceptions carry a reason: the Relays card, the Console terminal and one-line bars (the device Settings save bar, the "Reset all settings" strip). For a card that holds a list in several equal columns the rendered extent of its content counts too (the larger of the two figures), because the max-content width of such a list can be one column.
+- **Page width.** A page uses the Dashboard's content width (1204 px at 1280, the app's capped content width on larger screens), never wider and never a fixed narrower card. The exceptions are the single-form and confirmation pages, which stay narrow on purpose: device edit, device delete, `ui.ConfirmPage` and add user. Replace device is not one of them: it uses the full content width. Its form is one card of three numbered steps (the new device's address, what to copy, Preview; the four copy options are disabled information inside the form, with a line that these always come along), the old-device rule is said once in bold above the button that acts on it, and a refusal is a banner above the card with at most one action ("Open Backups", or "Open the entry at this address" when exactly one other entry sits at that address and port: the button claims the address, not that the entry is the board that answered). Banners keep their 820 px reading width above the stacks.
+- **Activity history** (61 % today) stays as it is; the guard lets it fall to 50 %, not further.
+
+`e2e/tests/card-widths.spec.ts` (FULL tier) measures the pages it lists (the devenv fleet, `measureCards` in `e2e/support/card-widths.ts`) at 1280 px and fails for a full-width card under 60 %, for cards that do not span the content width, and, for a page that does span it at 1280, for cards that stop short of the capped content width at 1920 px (so a fixed `max-width` shows). A page breaks a rule only through an entry on the test's exemption list. The list is in blocks, one per reason: deliberate exceptions, narrow single-form pages, and one block per group of #419 pages not converted yet. A change that converts a group deletes its block; an entry whose page now passes fails the test, so the list cannot outlive the pages. Not measured: the narrow single-form and confirmation pages other than device edit (device delete, `ui.ConfirmPage`, add user), sign-in and first-run setup, error pages, states that need data the devenv fleet does not have (an empty fleet, the Replace preview, which needs a spare board of the same chip family and an old device that no longer answers: replace.spec.ts measures it), Drift (a table without a card), the phone and tablet widths (the card stacks have their own guard, `card-stacks.spec.ts`), and pages of other roles.
+
+### Sticky page heads
+
+A page head that holds the title and the page's own navigation sticks under the top bar once the page is scrolled, and shrinks to one line, so the person still sees where they are and can switch tab or act (#1305: the device head). Only the device head follows the rules below (marker, `data-stick`, compact one-line head). The Activity pages (#1243, #1487) use plain `position: sticky` from 45rem, no marker and no compact line: `.stick-head` on the Activity list, `.upd-top` (head and progress) on a job's page, see The page of one job. Both patterns keep focus clear (see Focus stays visible). The markup is a sentinel and the head: `<div class="…-sentinel" data-stick-sentinel aria-hidden="true">` followed by the head element with `data-stick`. The rules:
+
+- **One implementation.** `tabs.js` watches every sentinel with one `IntersectionObserver` and sets `data-stuck` on the head that follows it while the sentinel is above the window. No scroll listener, no timer, no new script; without JavaScript or the observer the head stays in the flow. The state is derived again on every load, swap and resize and never stored; a boosted navigation watches the new page's sentinels from scratch, so no state outlives its node.
+- **No pixel tops.** The head sticks at `top: var(--header-h)` with `z-index: var(--z-sticky)` and the page's background (`--color-bg`), a hairline under it, and the page's side padding so it spans the content. The sentinel is a 1 px element with `top: calc(-1 * var(--header-h))`, so it leaves the window at the moment the head would touch the bar; nothing in the script or the stylesheet writes a bar's height a second time (see the focus rule in Tokens). A page head with its own top (110 px, a literal) is not one of these.
+- **The same elements, restyled.** The compact line is the head's own title, status, tabs and actions laid out in one row by CSS (`display: contents` on the wrappers, `order`), never a second copy: a copy would duplicate every control and id and could drift. The notes and the address line (`.devhd-meta`, the moved, why and ACL notes) are hidden while stuck and are back at the top. Below 45rem the line holds the name, the status and the tabs; the actions stay at the top of the page (the phone's "⋯" menu among them).
+- **The strip follows its width.** The tab strip gets only what the name and the buttons leave, so its width changes when the head sticks. `tabs.js` watches every strip with a `ResizeObserver` (not a scroll listener) that centres the current tab and sets the fade flags again, so the line still says which tab is current and that more are cut off. Below 45rem the name keeps up to 60 % of the line (the actions are gone there).
+- **Known exception: focus order (WCAG 2.4.3).** On screen the line reads name, tabs, actions (flex `order`); in the DOM the actions sit in `#devhd`, before the tabs, so the Tab key reaches the actions first. `reading-flow: flex-visual` on the head was tried and has no effect in Chromium 159 because the wrappers are `display: contents`: it reorders only items that are direct children of the flex container (verified: with name and actions moved up to be direct children, the order follows the screen). Fixing it needs the actions and the tabs in one flat container, which the live swap of `#devhd` rules out; each control still exists once and is reachable. Revisit when a head's markup is built flat.
+- **The content does not move.** The line is shorter than the head was; `tabs.js` measures the height it lost (`--stick-lost`, `getBoundingClientRect`, so a fraction survives) and the head gives it back as a bottom margin. Without it the page would jump up by that height, scroll anchoring would pull the sentinel back into view, and the head would unstick and stick again. The value is measured again when the head's content (a live swap) or the window changes.
+- **Focus stays visible (WCAG 2.4.11).** `--stick-h` (`--ctl` plus `--sp-8` plus the hairline) is both the compact line's `block-size` and the addition to `scroll-padding-block-start` while a head is stuck (`:root:has([data-stuck])`): one token, so a taller button or a larger zoom cannot let a focused control slip under the line. `device-layout.spec.ts` walks the keyboard focus upward through the page and checks that each control is hit-testable. The Activity pages' blocks vary in height, so `tabs.js` measures it into `--stick-block-h` (a `ResizeObserver`) and `:root:has(.stick-head, .upd-top)` adds it to `scroll-padding-block-start` the same way; `activity-rows.spec.ts` walks the focus and checks that each row link lies below the block.
+- **Where it sticks.** The head sticks within its parent, so the head and the page body are siblings in `<main>`. A page that wraps its head in a section of its own would unstick at that section's end.
 
 ### Folds
 
@@ -715,7 +723,7 @@ A `[data-select-keep="<form id>"]` scope of `select.js` keeps its selection acro
 
 ### Bars fixed to the bottom
 
-The status bar (`ui.StatusBar`, #307) is one `--sb-line` row at the bottom of every signed-in page: broker,
+The status bar (`ui.StatusBarView`, with `ui.StatusBarOOB` for the out-of-band refresh, #307) is one `--sb-line` row at the bottom of every signed-in page: broker,
 running jobs, backups, the Live pill and the version, each a 32 px item with a tone; on a phone one line that
 opens a sheet. The phone line is a `<details>` summary: a dot, the one sentence, and the word "Status" with the caret,
 which names the control (the caret alone is `aria-hidden`); the browser exposes its expanded state, no attribute
@@ -768,13 +776,13 @@ The info button (ⓘ) sits after a label and opens a popover with one or two sen
 (44 px on phones) even where the drawing is 16 px. It is never the only place a rule is stated, and it never repeats the
 field's help line: a field has a help line or an info button. The copy button is a small default button
 "Copy" after the value, hidden without JavaScript; it confirms with a toast. A file drop zone is a dashed
-`--color-border-strong` frame, radius 10, with "Drop a … here, or choose a file"; the file input is the link.
+`--color-border-strong` frame, radius 9 (`--r-banner`), with "Drop a … here, or choose a file"; the file input is the link.
 
 ### Steps and progress
 
 A multi-step flow (setup, new update) numbers its steps ("4 · When") in reading order; the current step is
 accent, done steps carry ✓. Progress is `ui.SegBar` (done, failed, running; the segments differ by more than
-hue and reach 3:1 against the track), a native `<progress>` (flat, full width, accent fill, radius 2) or `ui.MiniBar`
+hue and reach 3:1 against the track), a native `<progress>` (flat, full width, accent fill, radius 4 (`--r-xs`), a hairline `--color-border-strong` frame) or `ui.MiniBar`
 (one value, with its percentage; a bar that stands alone is wrapped in an element with `role="progressbar"`, an
 `aria-label`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow` and the counts as `aria-valuetext`, like the prefetch
 run's). In a
@@ -825,7 +833,7 @@ same ring until the page arrives.
   an operator keeps 25); the Deviate and Not judged views keep 25 rows, because Make compliant can only post the rows
   the server draws (#1140).
 - **Theme.** `ui.Shell` renders `<html data-theme-auto>` unless the user chose Light or Dark (stored
-  per user, D11). Dark tokens apply only under `:root[data-theme="dark"]` or, without JavaScript,
+  per user, design plan D11). Dark tokens apply only under `:root[data-theme="dark"]` or, without JavaScript,
   under `prefers-color-scheme: dark` while `data-theme-auto` is present, so "Auto" follows the system
   live. The token blocks also select `[data-theme]`, so a part of a page can show the other theme.
 - **CSRF.** A GET fallback never sits in a POST form that carries the `csrf` field. The
@@ -851,15 +859,15 @@ same ring until the page arrives.
   640 px) folded into the list in #1102; the queries of the rules that style classes no page uses any more
   (`.cols`, `.sysform fieldset.fgrid`, `.kv-row`) went instead.
 - **Tones.** There are five: ok, warn, danger, neutral, accent. The classes are `.t-ok` ... `.t-accent`
-  (the `Tone` of `ui`, `Tone.class()`); each sets `--t` (fill: dots, bars, borders), `--t-bg` and `--t-fg`
+  (the `Tone` of `ui`, `Tone.class()`); each sets `--t` (fill: dots, borders), `--t-bg` and `--t-fg`
   (text). Badges, dots, avatars, banners, toasts, notes and the status bar read these three variables
   and no other: there is no `--banner-*`, `--note-*` or `--tone`. The names "bad", "info", "success" and
   "error" are not tone names: not in a `.t-*` class, a `ui.Tone`, a toast tone (`tfToast`, `data-toast-tone`, the
   `HX-Trigger` toast) or a script (`toast.js` draws a name outside the five as neutral, as `Tone.class()` does); a state that is
   in progress is accent, a failure danger. The status bar's dot, edge and tinted item take `t-warn` and
   `t-danger` like everything else (the old `sb-warn`, `sb-bad`, `.warn` and `.bad` are gone). Two
-  exceptions, both named: the job bar (`ui.SegBar`) fills with `--t-fg`, because `--t` on its track
-  measures 2.2 to 2.7:1 and a graphic needs 3:1 (#1073); and a neutral banner (`.banner.t-neutral`, a state
+  exceptions, both named: the bars (`ui.SegBar`, `ui.HealthBar`, `ui.ComplianceBar`) fill with `--t-fg`, because `--t` on
+  their tracks measures 2.1 to 2.9:1 for some tones in the light theme and a graphic needs 3:1 (#1073, #1268); and a neutral banner (`.banner.t-neutral`, a state
   that is neither good nor bad, such as a deactivated user) keeps its grey surface (`--color-surface-3`
   with `--color-text-2`) instead of the neutral badge's pair. How the fills measure against their grounds is
   in [design-references.md](design-references.md) (rows 50 to 52).
@@ -944,15 +952,15 @@ same ring until the page arrives.
   setup that is used now and then, so they are the last tab and no Policy tab. Their page (`/devices/templates`) has
   its own h1 "GPIO templates" and no Policy header; the entry is named Templates, and the h1 keeps "GPIO templates"
   because Policy's New rule page already uses "templates" for rule templates. The old `/policy/templates` addresses
-  answer 308 to the same path below `/devices/templates` (a removable shim, see principles.md).
+  answer 308 to the same path below `/devices/templates` (a removable shim, see [principles.md](../dev/principles.md)).
 - **Components take text, not markup.** No `templ.Raw`, no style attribute, no inline script; sizes
   from data are SVG attributes. `components_test.go` feeds a hostile string through every
   text-carrying component.
 
 ## Wording
 
-The prototype's wording is the default (D14); the product name is "TasmoFleet" in all UI and docs text
-(D15). The deliberate changes (kept in sync with the plan, section 0.1):
+The prototype's wording is the default (design plan D14); the product name is "TasmoFleet" in all UI and docs text
+(design plan D15). The deliberate changes:
 
 | Prototype term | Our term | Reason |
 | --- | --- | --- |
@@ -960,8 +968,8 @@ The prototype's wording is the default (D14); the product name is "TasmoFleet" i
 | Warn (policy severity) | Advisory | Our `warn` is the stronger level; reusing the word would invert its meaning. |
 | (the policy severity itself) | Level | The column of the rule table, the group of the rule editor and the row of the read-only rule page are all called "Level"; its options are Advisory and Required, and what each means is help text under the control, never part of the option (#1137). |
 | Chip families (the scope's chip field) | Device type | People pick a kind of device, not a "chip family": the field says "Leave empty for all types", ESP8266 and "ESP32 (any)" are the choices and the ESP32 variants hang under the group (#1140). The rules list and the summary line still print the policy package's "ESP32 (all variants)" (one wording to unify when `internal/policy` is next open). |
-| `Status 0` (console quick command and placeholder) | `Status 5` | Safety rule 2: `Status 0` bursts corrupt ESP8266 heap and replies (D9). |
-| "tasmofleet" (product name in text) | TasmoFleet | D15. Identifiers stay lower case. |
+| `Status 0` (console quick command and placeholder) | `Status 5` | Safety rule 2: `Status 0` bursts corrupt ESP8266 heap and replies (design plan D9). |
+| "tasmofleet" (product name in text) | TasmoFleet | Design plan D15. Identifiers stay lower case. |
 
 Results, ids and dates (one word per thing; #1105 and #1104 bring the app in line):
 
@@ -985,7 +993,7 @@ alike. Messages live in one place per package. Details: [ground-rules](../dev/gr
 
 ## Deviations from the prototype
 
-The structure deviations S1-S7 are listed with their reasons in the plan (section 0.2); in short:
+The structure deviations S1-S7 (numbered in the design port plan, which is not in the repository) are, in short:
 
 1. S1: `/styleguide` (the prototype's UI-states screen, open to every signed-in user) is linked from
    About and is no menu entry (#1106: a developer's page, not a task).
@@ -1006,7 +1014,7 @@ The structure deviations S1-S7 are listed with their reasons in the plan (sectio
    percentages), not on `body`.
 10. Geist Mono ships without the box-drawing subset of the prototype bundle; the app draws no box
     characters.
-11. Pages without a prototype screen (plan 3.3: notices such as "Nothing to retry", the retry
+11. Pages without a prototype screen (design plan 3.3: notices such as "Nothing to retry", the retry
     confirmation, backup view, prune, restore progress and others) are built from the
     components above (page header, card, confirmation card, banner, buttons); they have no
     pixel reference and are checked by their handler tests, e2e specs and the layout guards.
@@ -1020,8 +1028,8 @@ The structure deviations S1-S7 are listed with their reasons in the plan (sectio
     Contrast) asks for the boundary of a UI component. The new values give 3.51:1 / 3.69:1 on the card surface
     and stay at 3.1:1 or more on the page and inset surfaces (light 3.22 on `--color-bg`, 3.13 on
     `--color-surface-2`; dark 3.95 on `--color-bg`, 3.44 on `--color-surface-2`). `--color-border-strong` is
-    unchanged and still draws dividers, card edges, dialog and menu panels, dashed drop zones and other
-    decoration. `design/v2` is not edited, so `make visual` reports these controls as a known difference
+    unchanged and still draws menu and dialog panels, tags, dashed drop zones and other
+    decoration; card edges and dividers use the hairline `--color-border`. `design/v2` is not edited, so `make visual` reports these controls as a known difference
     (#829, #860). The radio cards `.rcard` keep `--color-border` (1.29:1) outside the update flow; inside it the release
     choice, the When card and the build choice use the control border (#1135). Open: the other `.rcard` (sign-in method) is below 3:1 still.
 14. `--color-knob` and `--color-danger-solid-hover` are not in the prototype, and `--color-knob` is a theme token. The prototype's white knob is 2.66:1 on the dark accent track and 1.89:1 on the dark warn track, below the 3:1 of WCAG 1.4.11 (#1267): the dark knob is `#0b1015` (7.18:1 on the accent, 3.96:1 on the off track, 12.06:1 on the warn track), the light knob stays `#fff`. The prototype fills a hovered or pressed danger-solid button with `--color-danger`, which gives its white label 3.13:1 in dark, below the 4.5:1 of WCAG 1.4.3 (#1266): the fill is the darker `--color-danger-solid-hover` (7.57:1 light, 7.47:1 dark). `TestTokensEqualThePrototype` lists both in its `extra` map; `TestDesignSystemTokenTableEqualsStylesheet` checks both theme values against the Tokens table, which is what covers `--color-knob` now that it is not on the base `:root` block.
