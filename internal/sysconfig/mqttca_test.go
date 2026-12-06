@@ -409,9 +409,14 @@ func TestConnectCauseWordsTheCertificateCauses(t *testing.T) {
 		{"wrong name, wrapped", errors.Join(errors.New("x"), mqttbus.ErrCertName), true, false, "The certificate is not valid for mqtt.home.example.", nil},
 	}
 	for _, c := range cases {
-		got := ConnectCause(c.err, url, c.hasCA, c.inSet)
+		got := ConnectCause(c.err, url, c.hasCA, c.inSet, false)
 		if !strings.HasPrefix(got, c.starts) {
 			t.Errorf("%s: %q", c.name, got)
+		}
+		// The test result has its own whole sentence for the same case (it follows "Could not connect: "), not the
+		// card's sentence with a changed first letter.
+		if lead, want := ConnectCause(c.err, url, c.hasCA, c.inSet, true), strings.ToLower(c.starts[:1])+c.starts[1:]; !strings.HasPrefix(lead, want) {
+			t.Errorf("%s: the test wording %q, want it to start %q", c.name, lead, want)
 		}
 		for _, h := range c.has {
 			if !strings.Contains(got, h) {
@@ -420,7 +425,7 @@ func TestConnectCauseWordsTheCertificateCauses(t *testing.T) {
 		}
 	}
 	for _, other := range []error{nil, errors.New("no MQTT broker reachable at x"), errors.New("the broker answered but refused the credentials")} {
-		if got := ConnectCause(other, url, false, false); got != "" {
+		if got := ConnectCause(other, url, false, false, false); got != "" {
 			t.Errorf("%v: %q, want the error's own words", other, got)
 		}
 	}

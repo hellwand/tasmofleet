@@ -191,8 +191,10 @@ func (h *handler) sysData(r *http.Request, posted map[string]string, errs map[st
 		if v, ok := posted[st.Key]; ok && !st.Secret {
 			row.Posted = v
 		}
-		if st.Verbatim && row.Err != "" {
-			row.Posted = st.Value // a refused text (a private key pasted by mistake) is never shown back: the field shows what is saved
+		if st.Verbatim && (row.Err != "" || !verbatimShowable(row.Posted)) {
+			// A refused text (a private key pasted by mistake) is never shown back: the field shows what is saved. The
+			// text is judged here too, because another field (the broker port) can refuse the form before the text is.
+			row.Posted = st.Value
 		}
 		rows[st.Key] = row
 		if st.PendingRestart {

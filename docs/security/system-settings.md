@@ -41,7 +41,8 @@ refuses: certificates only, no private key anywhere in the text (refused, never 
 TLS broker with a CA: a changed CA (or a CA added to, or removed from, a TLS broker that has a stored password) refuses the
 save until the admin types the password again, removes it with Reset to default, or ticks the keep option, which rebinds it;
 the keep option is the one a changed broker already has, so no second dialog exists. An environment CA that changes
-between starts gives the existing "entered for ..., the target is now ..." notice and the same way out. The connection
+between starts gives the existing "entered for ..., the target is now ..." notice, and the admin must type the password
+again or remove it (the keep option is offered only for a CA changed on the page). The connection
 test sends the stored password only when the target it would use equals the stored one, so a CA typed into the form
 and not saved gets no stored password.
 

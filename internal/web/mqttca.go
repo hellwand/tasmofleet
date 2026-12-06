@@ -18,7 +18,7 @@ import (
 const (
 	caKeepBroker = "Broker changed: keep the stored password for the new broker"
 	caKeepCA     = "CA changed: keep the stored password for the new CA"
-	caKeepReason = "Only if you trust this CA: any server with a certificate from it for "
+	caKeepReason = "Only if you trust this CA: any server with a certificate from it for {host} would get the password."
 	caHelp       = "For a broker with your own CA: paste its certificate, never its key."
 	caInfo       = "Only needed when the broker’s certificate comes from your own CA. Paste that CA’s certificate (BEGIN CERTIFICATE), never its key. Public CAs are always trusted."
 	caListLabel  = "Certificates in this field"
@@ -82,9 +82,10 @@ func sysCAWords(text string) string {
 	return strconv.Itoa(len(certs)) + " certificates"
 }
 
-// brokerCause words why the live MQTT client is not connected, for the Broker card: the certificate causes in the words
-// the connection test uses (sysconfig.ConnectCause), any other cause in its own words with a capital. Empty while the
-// client is connected, before a first failed attempt and while MQTT is off, and when the page has no source for it.
+// brokerCause words why the live MQTT client is not connected, for the Broker card, when the cause is a certificate
+// one (sysconfig.ConnectCause): the card names those two and says nothing for any other failure (the status bar
+// already shows a disconnected broker). Empty while the client is connected, before a first failed attempt and while
+// MQTT is off, and when the page has no source for it.
 func (h *handler) brokerCause(brokerURL, ca string) string {
 	if h.d.MQTTConnectError == nil {
 		return ""
@@ -93,10 +94,7 @@ func (h *handler) brokerCause(brokerURL, ca string) string {
 	if err == nil {
 		return ""
 	}
-	if s := sysconfig.ConnectCause(err, brokerURL, strings.TrimSpace(ca) != "", false); s != "" {
-		return s
-	}
-	return upperFirst(err.Error())
+	return sysconfig.ConnectCause(err, brokerURL, strings.TrimSpace(ca) != "", false, false)
 }
 
 // sysCertsID is the id of the list of certificates under a CA field.
@@ -113,4 +111,15 @@ func sysCADescribe(row sysRow, hasCerts bool) templ.Attributes {
 		ids = sysCertsID(row.Key) + " " + ids
 	}
 	return templ.Attributes{"aria-describedby": ids}
+}
+
+// verbatimShowable reports whether a posted Verbatim text (the CA bundle, the only one) may be drawn back into its
+// textarea: blank, or text config.CABundle accepts. Anything else (a private key, a cut-off certificate) is never
+// shown back, whichever field refused the form.
+func verbatimShowable(text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return true
+	}
+	_, err := config.CABundle(text)
+	return err == nil
 }

@@ -651,7 +651,7 @@ templ sysKeepStored(p sysPage) {
 			<span data-keep-broker hidden?={ p.MQTT.CAOnly }>{ caKeepBroker }</span>
 			<span data-keep-ca hidden?={ !p.MQTT.CAOnly }>{ caKeepCA }</span>
 		</label>
-		<small class="ufield-help" data-keep-why hidden?={ !p.MQTT.CAChanged }>{ caKeepReason }<span data-keep-host>{ p.MQTT.CAKeepHost }</span> would get the password.</small>
+		<small class="ufield-help" data-keep-why data-template={ caKeepReason } hidden?={ !p.MQTT.CAChanged }>{ strings.ReplaceAll(caKeepReason, "{host}", p.MQTT.CAKeepHost) }</small>
 	}
 }
 

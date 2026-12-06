@@ -147,9 +147,9 @@
     }
     if (keepWhy) {
       keepWhy.hidden = !(changed && caChanged);
-      var named = keepWhy.querySelector("[data-keep-host]");
-      if (named && host) {
-        named.textContent = host.value;
+      var tpl = keepWhy.getAttribute("data-template");
+      if (tpl && host) {
+        keepWhy.textContent = tpl.replace("{host}", host.value);
       }
     }
     if (!changed) {

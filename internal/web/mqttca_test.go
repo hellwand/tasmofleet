@@ -128,6 +128,32 @@ func TestRefusedCANeverComesBackInThePage(t *testing.T) {
 	}
 }
 
+// Why (#856): the promise is that a pasted private key never comes back in a page, whatever else is wrong with the
+// form. A broker port that fails first refuses only the URL, the CA text is never judged, and the key must still not
+// be drawn into the textarea of the refusing page (both on save and on the plain-form connection test).
+func TestRefusedCANeverComesBackWhenAnotherFieldFailsFirst(t *testing.T) {
+	good := capem.New(t, "Home Lab Root CA", time.Time{})
+	e, _, _ := caEnv(t, nil, nil)
+	if r, body := e.do(t, "POST", "/settings/system", "admin", caForm(url.Values{"v.MQTT_CA": {good}, "reuse.MQTT_PASSWORD": {"1"}})); r.StatusCode != 303 {
+		t.Fatalf("setup: %d %s", r.StatusCode, body)
+	}
+	form := func() url.Values {
+		return caForm(url.Values{"v.MQTT_CA": {good + capem.PrivateKey(caMarker)}, "mqtt.port": {"99999"}})
+	}
+	for name, path := range map[string]string{"save": "/settings/system", "test": "/settings/system/mqtt-test"} {
+		r, page := e.do(t, "POST", path, "admin", form())
+		if r.StatusCode != 422 {
+			t.Fatalf("%s: status %d", name, r.StatusCode)
+		}
+		if strings.Contains(page, caMarker) {
+			t.Errorf("%s: the page repeats the pasted key", name)
+		}
+		if got := caText(t, page); got != strings.TrimSuffix(good, "\n") {
+			t.Errorf("%s: the field shows %q, want the saved CA", name, got)
+		}
+	}
+}
+
 // Why (#856): while the environment fixes the CA the page shows a locked row with the certificates and no text: 20
 // lines of base64 say nothing, and the value is not the admin's to edit. A forged post is refused and nothing stored.
 func TestCAFromTheEnvironmentIsALockedRowWithoutText(t *testing.T) {
@@ -180,7 +206,8 @@ func TestCAFieldFollowsTheTLSSwitch(t *testing.T) {
 }
 
 // Why (#856): the cause the Broker card shows is the one the connection test would name, and nothing is shown while
-// the client is connected or has not failed. One text per cause; any other cause keeps its own words.
+// the client is connected or has not failed. Only the two certificate causes get a block (the status bar already says
+// the broker is disconnected); an unreachable broker draws nothing here.
 func TestBrokerCardNamesWhyItIsNotConnected(t *testing.T) {
 	a := capem.New(t, "Home Lab Root CA", time.Time{})
 	var cause error
@@ -201,8 +228,8 @@ func TestBrokerCardNamesWhyItIsNotConnected(t *testing.T) {
 		t.Errorf("untrusted, no CA: %s", got)
 	}
 	cause = errors.New("no MQTT broker reachable at mqtt.home.example:8883")
-	if got := card(); !strings.Contains(got, "No MQTT broker reachable at mqtt.home.example:8883") {
-		t.Errorf("another cause: %s", got)
+	if got := card(); strings.Contains(got, "Not connected") || strings.Contains(got, "No MQTT broker reachable") {
+		t.Errorf("another cause must draw no block: %s", got)
 	}
 	// With a saved CA the same untrusted certificate reads differently: the CA is not the one that made it.
 	if r, body := e.do(t, "POST", "/settings/system", "admin", caForm(url.Values{"v.MQTT_CA": {a}, "reuse.MQTT_PASSWORD": {"1"}})); r.StatusCode != 303 {
@@ -279,7 +306,7 @@ func TestChangingTheCAAsksAboutTheStoredPassword(t *testing.T) {
 	a := capem.New(t, "Home Lab Root CA", time.Time{})
 	e, svc, _ := caEnv(t, nil, nil)
 	_, page := e.do(t, "GET", "/settings/system?tab=mqtt", "admin", nil)
-	for _, want := range []string{`data-keep-broker`, `data-keep-ca`, `data-keep-why`, "Broker changed: keep the stored password for the new broker", "CA changed: keep the stored password for the new CA", "Only if you trust this CA: any server with a certificate from it for "} {
+	for _, want := range []string{`data-keep-broker`, `data-keep-ca`, `data-keep-why`, "Broker changed: keep the stored password for the new broker", "CA changed: keep the stored password for the new CA", ">Only if you trust this CA: any server with a certificate from it for mqtt.home.example would get the password.<", `data-template="Only if you trust this CA: any server with a certificate from it for {host} would get the password."`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the keep option lacks %q", want)
 		}
@@ -314,7 +341,7 @@ func TestChangingTheCAAsksAboutTheStoredPassword(t *testing.T) {
 // Why (#856): the setup wizard has no CA field, so its test names where one is added instead of pointing at a
 // field the page does not have.
 func TestSetupConnectionTestPointsToTheSettingsForACA(t *testing.T) {
-	text := sysconfig.ConnectCause(mqttbus.ErrCertUntrusted, "ssl://mqtt.home.example:8883", false, true)
+	text := sysconfig.ConnectCause(mqttbus.ErrCertUntrusted, "ssl://mqtt.home.example:8883", false, true, false)
 	if !strings.Contains(text, "System, Settings, MQTT, CA certificate") {
 		t.Fatalf("%q", text)
 	}

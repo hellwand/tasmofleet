@@ -17,3 +17,4 @@
 ^github\.com/hellwand/tasmofleet/internal/testutil/quarantine .+$ # test kit: skips a quarantined test except in the nightly quarantine job
 ^github\.com/hellwand/tasmofleet/internal/testutil/redactguard .+$ # test kit: fails a test whose read sends the bare form of a command whose reply the router masks
 ^github\.com/hellwand/tasmofleet/internal/testutil/flipdns .+$ # test kit: a DNS answer that changes between two lookups, for the tests of the resolve-once write path (#1461)
+^github\.com/hellwand/tasmofleet/internal/testutil/capem .+$ # test kit: throwaway CA certificates and a TLS broker for the MQTT CA setting tests (#856)

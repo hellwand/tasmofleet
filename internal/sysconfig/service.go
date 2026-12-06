@@ -888,8 +888,8 @@ func (s *Service) TestMQTT(ctx context.Context, req TestRequest) (string, error)
 	}
 	if err != nil {
 		text := err.Error()
-		if cause := ConnectCause(err, p.URL, p.CA != "", req.InSetup); cause != "" {
-			text = lowerFirst(cause)
+		if cause := ConnectCause(err, p.URL, p.CA != "", req.InSetup, true); cause != "" {
+			text = cause
 		}
 		if p.Password != "" {
 			text = strings.ReplaceAll(text, p.Password, "***")
