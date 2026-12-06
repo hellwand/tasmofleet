@@ -101,7 +101,8 @@ test("a device in safeboot says so, greys what cannot work and comes back with i
   await expect(head.locator(".bdg", { hasText: "Safeboot" })).toBeVisible();
   await expect(head.locator(".devhd-meta")).not.toContainText("(safeboot)"); // the version was read from the app, no suffix is invented
   await expect(page.locator("#dev-limited")).toContainText("This device runs its safeboot firmware.");
-  await expect(page.locator("#dev-limited")).toContainText("A plain restart starts safeboot again");
+  await expect(page.locator("#dev-limited")).toContainText("Restarting from TasmoFleet starts safeboot again");
+  await expect(page.locator("#dev-limited")).toContainText("Restart in the device's own web UI switches back to the normal firmware if it is intact");
   const why = "Not available while the device runs safeboot firmware";
   for (const tab of ["Settings", "Changes"]) {
     const t = page.locator(`.utabs [aria-disabled=true]`, { hasText: tab });
@@ -114,7 +115,7 @@ test("a device in safeboot says so, greys what cannot work and comes back with i
   await expect(page.getByRole("link", { name: "Restart", exact: true })).toBeVisible();
   await shoot(page, "overview-safeboot");
 
-  // Restart is how a person brings the device back to its app, so it must reach the device (#1395): the stored identity
+  // Restart must reach the device (#1395): the stored identity
   // is regular, Status 5 answers Unknown, and the MAC check once refused it ("could not be shown to be"). The device's
   // port closes while it reboots: that is the proof it restarted, not only that the link is there.
   const reboot = watchForReboot(env.devices[name].addr);
@@ -123,7 +124,7 @@ test("a device in safeboot says so, greys what cannot work and comes back with i
   await expect(page.getByText("Restart sent.")).toBeVisible();
   expect(await reboot, "the device never restarted").toBe(true);
   const addr = env.devices[name].addr;
-  await expect // a plain restart starts safeboot again
+  await expect // the TasmoFleet Restart (Restart 1) changes no partition, so safeboot starts again
     .poll(async () => (await fetch(`http://${addr}/`).then((r) => r.text()).catch(() => "")).includes("MINIMAL firmware"), { timeout: 30_000 })
     .toBe(true);
 

@@ -59,9 +59,11 @@ func msgSettingsLimited(variant, nothing string) string {
 	return fmt.Sprintf("The device runs %s, which cannot read or change settings. %s Its settings can be changed once the normal firmware is back.", limitedName(variant), nothing)
 }
 
-// limitedBannerTitle and limitedBannerText are the overview's banner of a device on limited firmware. A plain restart
-// starts safeboot again; a firmware upload or an update leaves it (docs/research/tasmota-minimal-and-ota.md); minimal is
-// the first step of a two-step update, and finishing the update brings the normal firmware back.
+// limitedBannerTitle and limitedBannerText are the overview's banner of a device on limited firmware. A restart from
+// TasmoFleet (Restart 1) changes no partition, so safeboot starts again; Restart in the device's own web UI switches back to
+// the normal firmware if it is intact (an invalid image is refused and safeboot starts again), and a firmware upload or an
+// update brings it back otherwise (#1613, docs/research/tasmota-minimal-and-ota.md, "Leaving safeboot without an upload"); minimal is the first step of a
+// two-step update, and finishing the update brings the normal firmware back.
 func limitedBannerTitle(variant string) string {
 	if variant == "minimal" {
 		return "This device runs its minimal firmware."
@@ -74,7 +76,7 @@ func limitedBannerText(variant string) string {
 	if variant == "minimal" {
 		return "It is the first step of a two-step update; finishing the update brings the normal firmware back. " + dead
 	}
-	return dead + "A plain restart starts safeboot again; a firmware upload or an update brings the normal firmware back."
+	return dead + "Restarting from TasmoFleet starts safeboot again. Restart in the device's own web UI switches back to the normal firmware if it is intact; otherwise a firmware upload or an update brings it back."
 }
 
 // consoleLimitedHint is the Console's line for a device on limited firmware, "" for any other.

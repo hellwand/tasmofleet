@@ -1,6 +1,7 @@
 package web
 
 import (
+	"html"
 	"net/url"
 	"regexp"
 	"strings"
@@ -65,7 +66,9 @@ func tabOf(t *testing.T, page, label string) (tag string, link bool) {
 // Why (#1328): the page offered Settings, Changes and Back up on a device that cannot do any of them, and each ended
 // in a failure after the click. A person must see, before clicking, that the device runs its recovery firmware, why
 // those are off, and that Restart, the Console and Replace (which never contacts the old device) still work. The two
-// variants say different things: a plain restart starts safeboot again and an upload or an update leaves it, minimal is the first step of an
+// variants say different things: a restart from TasmoFleet (Restart 1) starts safeboot again, Restart in the device's own web UI
+// switches back to the normal firmware if it is intact (#1613: a person stuck in safeboot must learn the way back that
+// needs no upload, and what to do when it fails), and minimal is the first step of an
 // update that brings the normal firmware back; neither text may claim the relays are inactive, because they keep their
 // PowerOnState (docs/research/tasmota-minimal-and-ota.md).
 func TestADeviceOnLimitedFirmwareIsSaidAndWhatCannotWorkThereIsGreyed(t *testing.T) {
@@ -73,7 +76,7 @@ func TestADeviceOnLimitedFirmwareIsSaidAndWhatCannotWorkThereIsGreyed(t *testing
 		running, badge, banner string
 		limited                bool
 	}{
-		{"safeboot", "Safeboot", "A plain restart starts safeboot again; a firmware upload or an update brings the normal firmware back.", true},
+		{"safeboot", "Safeboot", "Restarting from TasmoFleet starts safeboot again. Restart in the device's own web UI switches back to the normal firmware if it is intact; otherwise a firmware upload or an update brings it back.", true},
 		{"minimal", "Minimal firmware", "It is the first step of a two-step update; finishing the update brings the normal firmware back.", true},
 		{"tasmota", "", "", false},
 	} {
@@ -87,7 +90,7 @@ func TestADeviceOnLimitedFirmwareIsSaidAndWhatCannotWorkThereIsGreyed(t *testing
 					t.Errorf("no warn badge %q in the header:\n%s", c.badge, head)
 				}
 				body := visibleText(page)
-				if !strings.Contains(body, "This device runs its "+c.running+" firmware.") || !strings.Contains(body, c.banner) {
+				if !strings.Contains(body, "This device runs its "+c.running+" firmware.") || !strings.Contains(html.UnescapeString(body), c.banner) { // the page escapes the apostrophe
 					t.Errorf("the overview lacks the banner for %s:\n%s", c.running, body)
 				}
 				if strings.Contains(body, "relays are not active") || strings.Contains(body, "Relays, ") {

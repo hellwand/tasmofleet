@@ -112,8 +112,8 @@ func TestARestartOfASafebootDeviceGoesOutOverHTTP(t *testing.T) {
 
 // Why (#1328, #1395): an identity read from limited firmware is never stored (#558), so a device of the inventory that
 // rebooted into safeboot is still stored as regular firmware, and its Status 5 answers Unknown. The Restart its page
-// offers is how a person brings it back to its app; before the fix the MAC check refused it ("could not be shown to
-// be"), because only the stored variant counted as limited firmware. It now goes out after the question and the device
+// offers (Restart 1) must reach the device although it does not leave safeboot; before the fix the MAC check refused it
+// ("could not be shown to be"), because only the stored variant counted as limited firmware. It now goes out after the question and the device
 // restarts; any other write is still refused and nothing but the question reaches the device.
 func TestARestartReachesARegularStoredDeviceNowInSafeboot(t *testing.T) {
 	s := newMACSim(t, simulator.DeviceSpec{Name: "safe", Profile: simulator.ProfileESP32, Variant: "minimal"}, "tasmota", "")

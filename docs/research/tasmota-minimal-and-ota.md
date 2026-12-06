@@ -228,6 +228,27 @@ below) when `GET /up` shows `upl(this)`. "Push where possible" uses the download
 Status 4 `Free` is too small for the image (and for an ESP32 whose `/up` cannot be read), and a refusal by
 the device ends the job at once.
 
+### Leaving safeboot without an upload (SRC v16.0.0, no device, #1613)
+
+Read in the v16.0.0 tag (`tasmota/tasmota_support/support_command.ino`, `support_esp32.ino`,
+`tasmota_xdrv_driver/xdrv_01_9_webserver.ino`):
+
+* `Restart 1` (`CmndRestart`, `support_command.ino:1387-1390`) only sets `restart_flag`; it switches no partition.
+  `EspPrepRestartToSafeBoot` (`support_esp32.ino:266-271`) has erased `otadata`, so the device boots safeboot again.
+  This is what the TasmoFleet Restart sends.
+* The Restart button of the device's own web page: the safeboot page (`FIRMWARE_MINIMAL`) offers Firmware Upgrade,
+  Console and Restart (`xdrv_01_9_webserver.ino:1750-1764`); the button submits `rst` in a GET form (1115-1123), which
+  `HandleRoot` sends to `WebRestart(0)` (1428-1429). `WebRestart(0)` sets `prep_switch_partition` (1257-1258) and calls
+  `EspPrepSwitchPartition(1)` before the restart (1310), which makes the next OTA partition the boot partition when the
+  device runs the factory partition (`support_esp32.ino:285-291`).
+* `Restart 3` (`support_command.ino:1398-1403`) toggles between safeboot and the normal firmware the same way, and
+  `GET /u4?u4=ota` (`HandleSwitchBootPartition`, `xdrv_01_9_webserver.ino:3857-3877`) restarts into the OTA partition on
+  the single-OTA layout without an upload (tasmofleet uses it for the recovery above).
+* `esp_ota_set_boot_partition` validates the app image and returns `ESP_ERR_OTA_VALIDATE_FAILED` for an invalid one
+  (`esp_ota_ops.h:241-243` in the arduino-esp32 libs). Tasmota ignores the return value (`support_esp32.ino:285-291`,
+  `xdrv_01_9_webserver.ino:3870-3874`), so after a failed or interrupted upload into safeboot the Restart button,
+  `/u4?u4=ota` and `Restart 3` boot safeboot again, and only an upload brings the normal firmware back.
+
 ### Telling the layouts apart from `GET /up` (research for #30, SRC v16.0.0, no device)
 
 Verified by reading the v16.0.0 tag (`1c21739`), `xdrv_01_9_webserver.ino` and

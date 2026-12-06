@@ -326,8 +326,8 @@ data directory (TasmoAdmin lesson A4).
   The answer is only read by the page (`policy.LimitedFirmware`), never written back into the device, so update and
   firmware selection still see the stored identity. Nothing is persisted: the marks end when the app has seen a regular
   build again. The header carries a warn badge ("Safeboot", "Minimal firmware"); the version is left as stored (it was
-  read from the normal firmware). The Overview has a banner: a plain restart starts safeboot again, a firmware
-  upload or an update leaves it; minimal is the first step of a two-step update that brings the normal firmware back. Neither says the relays
+  read from the normal firmware). The Overview has a banner: a restart from TasmoFleet (Restart 1) starts safeboot again, Restart in the
+  device's own web UI switches back to the normal firmware if it is intact, otherwise a firmware upload or an update brings it back (#1613); minimal is the first step of a two-step update that brings the normal firmware back. Neither says the relays
   are inactive (they keep their PowerOnState), but the relay switches are disabled because this firmware takes no switch
   command from TasmoFleet. The Policy tile says why no rule was read. Back up, Settings and Changes are disabled with
   "Not available while the device runs safeboot firmware" (or "minimal"); Restart, the Console (which says that safeboot
