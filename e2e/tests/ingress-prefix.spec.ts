@@ -156,10 +156,11 @@ test("an HTMX post and a backup download stay under the prefix", { tag: "@core" 
   expect(seen.outside, "requests outside the ingress prefix").toEqual([]);
 });
 
-// Why: an upload is the one request the Supervisor has to carry whole. The largest upload the app accepts (a
-// custom firmware, 8.25 MiB; the import takes 3 MiB, the builder 1 MiB) stays below the 16 MiB the Supervisor
-// buffers, which is why config.yaml has no ingress_stream: this sends a refused but full-size body through the
-// proxy and expects the app's own answer (a reason), not the proxy's or a reset.
+// Why: an upload is the one request the Supervisor has to carry whole. This proves that the upload path and the
+// prefix work: a refused but full-size body goes through the proxy and the app's own answer (a reason) comes back.
+// It does not measure the Supervisor's buffer. The largest upload the app accepts (a custom firmware, 8.25 MiB;
+// the import takes 3 MiB, the builder 1 MiB) stays below the 16 MiB the Supervisor documents as its buffer limit,
+// which is why config.yaml has no ingress_stream; that limit is taken from its documentation, not measured here.
 test("a custom firmware upload and an import upload reach the app through the prefix", { tag: "@core" }, async ({ page }) => {
   test.setTimeout(90_000);
   await page.setExtraHTTPHeaders(admin);

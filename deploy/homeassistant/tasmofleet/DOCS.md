@@ -5,7 +5,7 @@ a compliance view, safe firmware updates (single devices or in bulk) and fleet-w
 
 **Status: experimental.** TasmoFleet opens from the Home Assistant sidebar and signs in with your Home Assistant
 user. The MQTT broker, the firmware address and the device networks are not filled in for you, and the
-Supervisor integration (an app repository, update notices) is not there yet; those come later (#444, #946).
+Supervisor integration (an app repository, update notices) is not there yet; those come later (#444, #209).
 
 ## Open the web interface
 

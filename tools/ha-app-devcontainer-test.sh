@@ -39,6 +39,9 @@ image=${1:?usage: ha-app-devcontainer-test.sh <ha image>}
 name=${DEVC_NAME:-tf-hadev-ci}
 devimage=${DEVC_IMAGE:-ghcr.io/home-assistant/devcontainer:5-apps}
 channel=${DEVC_SUPERVISOR_CHANNEL:-beta}
+# seconds the watchdog must stay quiet: two of the Supervisor's 120 s intervals plus a margin (the test of this script
+# shortens it, nothing else should)
+window=${DEVC_WATCHDOG_WINDOW:-270}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 data=/mnt/supervisor/apps/data/local_tasmofleet
@@ -212,8 +215,8 @@ ingress_check member || fail "the non-administrator check failed"
 
 phase "watchdog quiet"
 step "3. the app stays started over two watchdog intervals"
-# 2 x 120 s plus a margin, counted from the moment the watchdog was switched on
-while [ $((SECONDS - window_start)) -lt 270 ]; do
+# counted from the moment the watchdog was switched on
+while [ $((SECONDS - window_start)) -lt "$window" ]; do
 	[ "$(started_at)" = "$started_before" ] || fail "the app was restarted during the watchdog window"
 	[ "$(d inspect -f '{{.State.Running}}' app_local_tasmofleet)" = true ] || fail "the app container stopped during the watchdog window"
 	sleep 10
@@ -221,7 +224,7 @@ done
 [ "$(started_at)" = "$started_before" ] || fail "the app was restarted during the watchdog window"
 lines=$(watchdog_lines)
 [ -z "$lines" ] || fail "the Supervisor's log has watchdog lines for the app: $lines"
-echo "ok: no restart and no watchdog warning in $((SECONDS - window_start)) s (2 intervals of 120 s)"
+echo "ok: no restart and no watchdog warning in $((SECONDS - window_start)) s (the window is $window s, 2 intervals are 240 s)"
 healthz || fail "/healthz is not 200 after the window"
 
 phase "direct port"

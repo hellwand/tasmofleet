@@ -1,6 +1,6 @@
 # Roadmap
 
-The plan up to 0.65, one theme per minor release, in the order they ship. Each release is a
+The plan up to 0.66, one theme per minor release, in the order they ship. Each release is a
 [GitHub milestone](https://github.com/hellwand/tasmofleet/milestones) with the full list of issues; this file
 says what each one is about. No dates. Bug fixes and small changes go into the next release as they come,
 without changing the plan.
@@ -24,7 +24,7 @@ without changing the plan.
 | **0.53.0 Point Reyes** | **Flows with fewer steps (UI audit).** Bulk Restart and Power in one dialog (#1145), restore as one decision, a new update on one page, a shorter rule editor, Activity pages that show why a device failed. |
 | **0.54.0 Kinnaird Head** | **Firmware builder, stage 1.** Build profiles from existing `user_config_override.h` / `platformio_tasmota_cenv.ini` files (#895) and from a shared and a per-device part (#1049), built in an optional builder container that is never part of the main image (#896), served for OTA only to devices of the matching chip family (#897). Background: #217, Discussion #311. |
 | **0.55.0 Jeddah Light** | **Firmware builder, stage 2, and the flasher.** Rebuild each profile for every new Tasmota release, with release and development channels (#898); flash a blank ESP from the browser and hand it straight to TasmoFleet (#899, Discussion #312). |
-| **0.56.0 Cape Palliser** | **Home Assistant app, stage 1.** Install TasmoFleet as an app on Home Assistant OS (experimental, from a local repository), open it from the sidebar (ingress) and sign in with your Home Assistant user, administrators only; the direct port is optional and off by default (#209, #443, #465). |
+| **0.56.0 Cape Palliser** | **Home Assistant app, stage 1.** Install TasmoFleet as an app on Home Assistant OS (experimental, from a local repository), open it from the sidebar (ingress) and sign in with your Home Assistant user, administrators only; the direct port is optional and off by default (#443, #465). |
 | **0.57.0 Tillamook Rock** | **MQTT security and the live log.** Trust a custom CA for a TLS broker (#856) and switch devices to TLS from TasmoFleet (#857); help the admin give every MQTT client its own identity and only the topic permissions it needs on an external broker (#1010); a view-only role and a fleet-wide read-only mode (#708); the device page's live log console over MQTT (#1048). |
 | **0.58.0 Peggys Point** | **Quick wins and CI.** The flaky offline-actions e2e test (#1340) and the HA app devcontainer test that waits for a Supervisor that never starts (#1291); the push Remove confirmation from the shared builder (#1262); each Activity run records the TasmoFleet version that ran it (#1009); the boot loop warning can be acknowledged (#1232); a more compact "Needs attention" card on the dashboard (#1327); a guide for bridging a remote Mosquitto broker into the one TasmoFleet uses (#1349). |
 | **0.59.0 Lindesnes** | **Accessibility beyond AA.** AAA text contrast and a wider focus ring inside clipping containers (#1269), larger hit targets and more space between buttons (#1270), larger type and WCAG line heights on phones (#1271). |
@@ -34,7 +34,7 @@ without changing the plan.
 | **0.63.0 Neist Point** | **Locations, stages 3 and 4.** Device, location and top status where only production devices count, location tiles on the dashboard and the top status in the header (#1343); the locations and status API for external monitoring (#1344). |
 | **0.64.0 Ar-Men** | **What a device does and how it differs.** Timers and Rules read-only on the device page (#1248), the settings of two devices side by side (#1202), a suggested name for devices still called "Tasmota" (#948). |
 | **0.65.0 Kõpu** | **MQTT and policy.** A restore writes the files of a backup over MQTT where the firmware supports it (#1066); the policy live view picks up foreign changes on SetOption4 1 devices (#781); the chosen GPIO template reference per group is stored and later deviations show as policy drift (#448). |
-| **0.66.0 Macquarie** | **Home Assistant app, stage 2.** Supervisor integration (#444), an app repository with stable and beta channels and publishing the app, which needs the Supervisor 2026.10.4 or later as a hard condition (an older Supervisor forwards a client-sent `X-Remote-User-Groups`, so a non-administrator could claim the group); time zone, NTP server, broker and temperature unit suggested from Home Assistant (#946). |
+| **0.66.0 Macquarie** | **Home Assistant app, stage 2.** Supervisor integration (#444), an app repository with one stable channel and publishing the app (#209), which needs the Supervisor 2026.10.4 or later as a hard condition (an older Supervisor forwards a client-sent `X-Remote-User-Groups`, so a non-administrator could claim the group). |
 
 ## Towards 1.0
 
