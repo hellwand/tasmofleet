@@ -1,6 +1,8 @@
 package firmware
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -192,5 +194,60 @@ func TestFleetNeedsSaysPlainlyThatACustomBuildIsOnlyReplacedOnRequest(t *testing
 		if strings.Contains(got.Skip, internal) {
 			t.Errorf("the reason %q shows the internal text %q", got.Skip, internal)
 		}
+	}
+}
+
+// Why (#1593): the Firmware page prints Skip after the device name, so it must be a plain clause for every refusal
+// Select can give a device, never the wrapped internal text ("no build can be chosen: select: ...: fwselect: ...").
+// The build choice of an ESP32-S2 wraps ErrUnknownHardware, so it must be told apart from truly unknown hardware: the
+// person is asked to choose a build there, and "unknown hardware" would send them looking for a fault that is none.
+// Equally, a device TasmoFleet never read (silent, or behind a wrong password) must not be said to have hardware it
+// cannot match: nothing was looked at, and the fix is reachability or credentials.
+func TestFleetNeedsSaysEveryRefusalInAPlainClause(t *testing.T) {
+	rel := Release{Version: "16.1.0", Files: []string{"tasmota.bin.gz", "tasmota32.bin", "tasmota32c3.bin"}}
+	cases := []struct {
+		name string
+		id   model.Identity
+		want string // a word of the clause that belongs to this refusal only
+	}{
+		{"never-probed", model.Identity{Family: model.ChipUnknown, Version: "16.0.0"}, "has not been read yet"},
+		{"p4-out-of-range", model.Identity{Family: model.ChipESP32P4, Hardware: "ESP32-P4 v2.0", Version: "16.0.0", Image: "release-tasmota32", Variant: "tasmota", LanguageKnown: true}, "cannot match"},
+		{"s2-without-build", model.Identity{Family: model.ChipESP32S2, Version: "16.0.0", Image: "release-tasmota32", Variant: "tasmota", LanguageKnown: true}, "build chosen"},
+		{"language-unread", model.Identity{Family: model.ChipESP8266, Version: "16.0.0", Image: "release-tasmota", Variant: "tasmota"}, "language choice"},
+		{"custom-build", model.Identity{Family: model.ChipESP32, Version: "16.0.0", Image: "tasmota32-gate0540b", Variant: "unknown", LanguageKnown: true}, "custom or unrecognised"},
+		{"language-build-in-use", model.Identity{Family: model.ChipESP8266, Version: "16.0.0", Image: "release-tasmota", Variant: "tasmota", Language: "EN", LanguageKnown: true}, "different build"},
+		{"variant-not-built", model.Identity{Family: model.ChipESP32C3, Version: "16.0.0", Image: "release-sensors", Variant: "sensors", LanguageKnown: true}, "does not build"},
+	}
+	seen := map[string]string{}
+	for _, c := range cases {
+		got := FleetNeeds(rel, []model.Device{dev(1, c.name, c.id)}).Devices[0]
+		if len(got.Files) != 0 || got.Skip == "" {
+			t.Errorf("%s: skip %q files %v, want a refusal with a reason", c.name, got.Skip, got.Files)
+			continue
+		}
+		for _, internal := range []string{"fwselect:", "select:", "no build can be chosen", "refusing to guess", `"`} {
+			if strings.Contains(got.Skip, internal) {
+				t.Errorf("%s: the reason %q shows the internal text %q", c.name, got.Skip, internal)
+			}
+		}
+		if !strings.Contains(got.Skip, c.want) {
+			t.Errorf("%s: the reason %q does not say %q", c.name, got.Skip, c.want)
+		}
+		seen[c.name] = got.Skip
+	}
+	if seen["never-probed"] == seen["p4-out-of-range"] {
+		t.Errorf("a device never read and one whose hardware is known but unmatched share the reason %q: the first needs its reachability or credentials looked at, the second is a hardware limit", seen["never-probed"])
+	}
+	if s := seen["s2-without-build"]; strings.Contains(strings.ToLower(s), "hardware") {
+		t.Errorf("the S2 build choice reads as a hardware fault: %q", s)
+	}
+}
+
+// Why: an error this package does not know must not leak its text to the page; the fallback is the guard for a refusal
+// that fwselect gains later.
+func TestSkipReasonKeepsTheTextOfAnUnknownErrorOffThePage(t *testing.T) {
+	got := skipReason(fmt.Errorf("select: something new: %w", errors.New("fwselect: brand new refusal")))
+	if got != skipFallback || strings.Contains(got, "fwselect") || strings.Contains(got, "select:") {
+		t.Errorf("skip reason %q, want the fallback %q", got, skipFallback)
 	}
 }

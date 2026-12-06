@@ -226,6 +226,35 @@ func TestFirmwarePageNamesACustomBuildInASentence(t *testing.T) {
 	}
 }
 
+// Why (#1593): every device the card lists as needing no file gets one plain clause. The page runs the clause through
+// humanReason, whose keyword table would replace a clause that merely mentions "unknown hardware": the ESP32-S2 whose
+// build the person has to choose was shown as "Unknown hardware, not updatable", a dead end that it is not. The
+// clauses stay out of that table, so the page shows them as the firmware package worded them.
+func TestFirmwarePageNamesEveryRefusalInItsOwnClause(t *testing.T) {
+	fleet := append(mixedFleet()[:1],
+		model.Device{ID: 5, Name: "mystery-chip", Address: "10.0.0.5", Identity: model.Identity{Family: model.ChipUnknown, Version: "15.0.0", Variant: "tasmota"}},
+		model.Device{ID: 6, Name: "two-builds", Address: "10.0.0.6", Identity: model.Identity{LanguageKnown: true, Family: model.ChipESP32S2, Version: "16.0.0", Image: "release-tasmota32", Variant: "tasmota"}},
+		model.Device{ID: 7, Name: "odd-variant", Address: "10.0.0.7", Identity: model.Identity{LanguageKnown: true, Family: model.ChipESP32C3, Version: "16.0.0", Image: "release-sensors", Variant: "sensors"}},
+	)
+	e := fwEnvWithUpdates(t, &fakeMgrFW{releases: baseRelease()}, fleet)
+	_, body := e.do(t, "GET", "/firmware", "operator", nil)
+	card := fwSection(t, body, "release")
+	for _, want := range []string{
+		"mystery-chip (Has not been read yet, so TasmoFleet does not know its chip and firmware)",
+		"two-builds (Needs its build chosen, because two builds report the same image name)",
+		"odd-variant (Runs a variant that Tasmota does not build for this chip)",
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("missing %q in:\n%s", want, card)
+		}
+	}
+	for _, internal := range []string{"fwselect", "Select:", "No build can be chosen", "Unknown hardware", "refusing to guess"} {
+		if strings.Contains(card, internal) {
+			t.Errorf("the card shows the internal text %q:\n%s", internal, card)
+		}
+	}
+}
+
 // Why: the cached files are where an admin frees space. Each row says what the file is and
 // whether a transaction needs it; a needed file links its transaction and has no Delete, the
 // others open a confirmation that says who would download it again.

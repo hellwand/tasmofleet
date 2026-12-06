@@ -59,6 +59,10 @@ test("prefetch for my fleet, then delete a cached file and all unused ones", asy
   await expect(page.locator("#release-16\\.1\\.0")).toContainText("Latest");
   // devices without a version are named, not silently left out (finding 30)
   await expect(page.locator("#release .fw-note", { hasText: "No file needed for" })).toContainText("silent-unknown");
+  // and the reason is one plain clause, not the wrapped selection error (#1593)
+  const note = page.locator("#release .fw-note", { hasText: "No file needed for" });
+  await expect(note).toContainText("silent-unknown (Has not been read yet, so TasmoFleet does not know its chip and firmware)");
+  await expect(note).not.toContainText(/fwselect|select:|no build can be chosen/i);
   await expect(page.getByText("Nothing cached yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Prefetch for my fleet" }).click();

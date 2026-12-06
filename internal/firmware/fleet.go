@@ -3,6 +3,7 @@ package firmware
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -105,7 +106,8 @@ func FleetNeeds(rel Release, devs []model.Device) ReleaseNeeds {
 		case d.OTAExcluded:
 			n.Skip = "excluded from OTA"
 		case err != nil:
-			n.Skip = err.Error()
+			n.Skip = skipReason(err)
+			slog.Debug("firmware: device needs no file", "device", d.ID, "release", rel.Version, "err", err)
 			n.NeedsChoice = errors.Is(err, errLanguageChoice) || errors.Is(err, fwselect.ErrBuildChoiceNeeded)
 		default:
 			n.Files = files
@@ -132,6 +134,43 @@ var errLanguageChoice = errors.New("language choice needed")
 // device name and the update preview builds its advice on, so the two say the same.
 var ErrCustomFirmware = errors.New("runs a custom or unrecognised firmware, which is only replaced on request")
 
+// errIdentityUnread is why a device whose chip, firmware version or variant TasmoFleet never read has no file
+// (fwselect.ErrUnknownHardware for an identity that is not Known). It is a device that never answered or whose
+// credentials failed, not hardware TasmoFleet looked at and could not match, so the admin looks at reachability and
+// credentials first.
+var errIdentityUnread = errors.New("has not been read yet, so TasmoFleet does not know its chip and firmware")
+
+// skipClauses are the reasons deviceFiles can give, worded for the Firmware page, which shows one after the device
+// name. Order matters: a more specific error comes before the one it wraps (ErrBuildChoiceNeeded wraps
+// ErrUnknownHardware, ErrVariantChoiceNeeded wraps ErrVariantChange). The clauses stay free of the words
+// the web package's knownReason replaces ("unknown hardware", "safeboot", "timeout" ...) and of hyphens, so the page
+// shows them as written, only with a capital first letter.
+var skipClauses = []struct {
+	err    error
+	clause string
+}{
+	{errIdentityUnread, errIdentityUnread.Error()},
+	{errLanguageChoice, errLanguageChoice.Error()},
+	{ErrCustomFirmware, ErrCustomFirmware.Error()},
+	{fwselect.ErrBuildChoiceNeeded, "needs its build chosen, because two builds report the same image name"},
+	{fwselect.ErrUnknownHardware, "has hardware that TasmoFleet cannot match to a Tasmota build"},
+	{fwselect.ErrVariantChange, "would need a different build than the one it runs, which is only done on request"},
+	{fwselect.ErrNoSuchVariant, "runs a variant that Tasmota does not build for this chip"},
+}
+
+// skipFallback covers an error no clause above knows, so internal text never reaches the page.
+const skipFallback = "has no firmware build that TasmoFleet can choose"
+
+// skipReason is the plain clause for an error of deviceFiles. The raw error is for the log, not for the page.
+func skipReason(err error) string {
+	for _, c := range skipClauses {
+		if errors.Is(err, c.err) {
+			return c.clause
+		}
+	}
+	return skipFallback
+}
+
 func deviceFiles(release string, d model.Device) ([]string, error) {
 	id := d.Identity
 	c := fwselect.Choice{Release: release, Policy: model.PolicyOnlyNewer}
@@ -144,6 +183,9 @@ func deviceFiles(release string, d model.Device) ([]string, error) {
 	}
 	if errors.Is(err, fwselect.ErrVariantChoiceNeeded) {
 		return nil, ErrCustomFirmware
+	}
+	if errors.Is(err, fwselect.ErrUnknownHardware) && !id.Known() {
+		return nil, errIdentityUnread
 	}
 	if err != nil {
 		return nil, fmt.Errorf("no build can be chosen: %w", err)
