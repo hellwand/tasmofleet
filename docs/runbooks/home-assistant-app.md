@@ -56,7 +56,10 @@ was verified (2026-11-01), without VS Code:
 loads the image into a local registry, checks that the Supervisor accepts `config.yaml` (ports, `webui`, schema),
 installs and starts the app with the option `initial_admin_password` (the log must show the admin created from it),
 checks `/readyz` on the mapped port, and runs the backup, uninstall, install, restore round trip (the `secret.key` of
-the first install must come back). Every wait is bounded; the whole script is limited to 25 minutes. The workflow
+the first install must come back). Every wait is bounded; the whole script is limited to 25 minutes. A failed run ends with one line
+`ha-app-devcontainer-test: FAILED in phase <name>` (workspace, devcontainer start, Supervisor ready, registry push,
+config accepted, install, start, readyz, backup, then reinstall, second start and second readyz for the round trip, restore), also when `set -e`, the timeout or a cancel stops it; the nightly's
+failure issue copies that line, so it says where the run stopped. The workflow
 job `ha-app` of `.github/workflows/nightly.yml` runs it nightly and by `workflow_dispatch`, never on pull requests, with no secrets.
 
 An update through the firmware port, done by hand on 2026-11-01 (#442), in the same devcontainer:

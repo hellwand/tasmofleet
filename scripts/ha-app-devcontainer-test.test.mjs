@@ -9,7 +9,7 @@
 // (supervisor/api/backups.py), only knows the slug that the create call returned.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   mkdtempSync,
   writeFileSync,
@@ -42,6 +42,8 @@ const args = process.argv.slice(2);
 const line = args.join(" ");
 fs.appendFileSync(state + "/docker.log", line + "\\n");
 const read = (n) => fs.readFileSync(state + "/" + n, "utf8").trim();
+// A test switches one failure on by writing its name to the file "fail" in the state directory.
+const failure = fs.existsSync(state + "/fail") ? read("fail") : "";
 const ok = (s = "") => { process.stdout.write(s); process.exit(0); };
 const bad = (msg, code = 1) => { process.stderr.write(msg + "\\n"); process.exit(code); };
 
@@ -61,6 +63,7 @@ function ha(a) {
     return ok("slug: " + (yamlQuotes(slug) ? '"' + slug + '"' : slug) + "\\n");
   }
   if (c1 === "backups" && c2 === "restore") {
+    if (failure === "restore") bad("Error: restore failed");
     if (a[2] !== fs.readFileSync(state + "/created", "utf8")) {
       bad("Error: Backup does not exist");
     }
@@ -72,6 +75,14 @@ function ha(a) {
     return ok(["name: TasmoFleet", "stage: experimental", "webui: https://[HOST]:8080", "8080/tcp: 8080", "80/tcp: 8081", "options:", "- name: initial_admin_password", ""].join("\\n"));
   }
   if (c1 === "apps" && c2 === "logs") return ok("created the initial admin account from INITIAL_ADMIN_PASSWORD\\n");
+  // the Supervisor never comes up: the script's bounded retry loop keeps waiting
+  if (failure === "no-supervisor" && c1 === "store" && c2 === "reload") bad("Error: no supervisor");
+  // a command that hangs: what the step timeout really finds. It leaves a marker so the test signals it only now.
+  if (failure === "hang-supervisor" && c1 === "store" && c2 === "reload") {
+    fs.writeFileSync(state + "/hanging", "1");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+    process.exit(0);
+  }
   if ((c1 === "store" && c2 === "reload") || (c1 === "apps" && ["install", "uninstall", "start", "stop"].includes(c2))) return ok();
   fs.writeFileSync(state + "/unexpected", line);
   bad("fake docker: unexpected ha " + a.join(" "), 99);
@@ -81,6 +92,7 @@ const i = args.indexOf("hassio_cli");
 if (i >= 0 && args[i + 1] === "ha") ha(args.slice(i + 2));
 if (i >= 0 && args[i + 1] === "sh") ok('{"result":"ok"}');
 if (args[0] === "exec" && args.includes("sha256sum")) {
+  if (failure === "sha256sum") bad("sha256sum: no such file", 1);
   const n = Number(fs.existsSync(state + "/hashes") ? read("hashes") : 0);
   fs.writeFileSync(state + "/hashes", String(n + 1));
   // before, the fresh install, after the restore: the restore brings the original back
@@ -100,7 +112,8 @@ const fakeCurl = `#!/bin/sh
 exit 0
 `;
 
-function run({ slug, createMode = "ok" }) {
+// Sets up the state directory and the fakes; `fail` is the failure the fake docker plays (see above).
+function setup({ slug, createMode = "ok", fail = "" }) {
   const dir = mkdtempSync(join(tmpdir(), "ha-dev-test-"));
   made.push(dir);
   for (const [n, body] of [
@@ -112,21 +125,28 @@ function run({ slug, createMode = "ok" }) {
   }
   writeFileSync(join(dir, "slug"), slug);
   writeFileSync(join(dir, "create-mode"), createMode);
+  if (fail) writeFileSync(join(dir, "fail"), fail);
   const tmp = join(dir, "tmp");
   spawnSync("mkdir", [tmp]);
+  const env = {
+    ...process.env,
+    PATH: `${dir}:${process.env.PATH}`,
+    STATE: dir,
+    TMPDIR: tmp,
+  };
+  const file = (n) =>
+    existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "";
+  return { dir, env, file };
+}
+
+function run(opts) {
+  const { env, file } = setup(opts);
   const r = spawnSync("bash", [script, "tasmofleet-ha:test"], {
     encoding: "utf8",
     // The script's retry loops run for minutes when a command keeps failing: fail the test instead of hanging.
     timeout: 30000,
-    env: {
-      ...process.env,
-      PATH: `${dir}:${process.env.PATH}`,
-      STATE: dir,
-      TMPDIR: tmp,
-    },
+    env,
   });
-  const file = (n) =>
-    existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "";
   return {
     ...r,
     docker: file("docker.log"),
@@ -163,4 +183,77 @@ test("a create answer without a slug stops before anything is uninstalled", () =
   assert.equal(r.status, 1);
   assert.match(r.stderr, /FAIL: no backup slug/);
   assert.doesNotMatch(r.docker, /apps uninstall/);
+});
+
+// Why this matters (#465): the nightly's issue named the ha-app job and nothing else, so the person reading it opened
+// a 20 minute log to learn whether the devcontainer, the Supervisor, the install or the restore broke. The script
+// ends a failed run with one line that names the phase; tools/failure-issue-body.sh copies it into the issue.
+const phaseLines = (r) =>
+  r.stderr.split("\n").filter((l) => l.startsWith("ha-app-devcontainer-test: FAILED"));
+
+test("a green run prints no FAILED line", () => {
+  const r = run({ slug: "a1b2c3d4" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout + r.stderr, /FAILED in phase/);
+});
+
+test("a failure by fail() names its phase once, and the run stays failed", () => {
+  // The backup answer has no slug: fail() ends the run in the phase "backup". The exit status must survive the
+  // cleanup that the trap runs, or the job would turn green.
+  const r = run({ slug: "a1b2c3d4", createMode: "no-slug" });
+  assert.equal(r.status, 1);
+  assert.deepEqual(phaseLines(r), ["ha-app-devcontainer-test: FAILED in phase backup"]);
+});
+
+test("a failed restore is reported in the phase restore", () => {
+  const r = run({ slug: "a1b2c3d4", fail: "restore" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /FAIL: restore of backup a1b2c3d4 failed/);
+  assert.deepEqual(phaseLines(r), ["ha-app-devcontainer-test: FAILED in phase restore"]);
+});
+
+test("a set -e exit without fail() is reported too: the failing secret.key hash is in phase readyz", () => {
+  // keyhash runs in a command substitution, so `set -e` ends the script without a FAIL line; it is the case where
+  // only the phase line says anything.
+  const r = run({ slug: "a1b2c3d4", fail: "sha256sum" });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stderr, /FAIL:/);
+  assert.deepEqual(phaseLines(r), ["ha-app-devcontainer-test: FAILED in phase readyz"]);
+});
+
+// TERM hits the script in one of two places: while the retry loop sleeps between two attempts, or while a retried
+// call runs. The second is the one that a timeout finds (a hung install or a Supervisor that never answers), and
+// there the script's own stderr is redirected to /dev/null by the retry call; the line must still reach the log.
+async function termGroup(fail, ready) {
+  // GNU timeout signals the whole group, so the fake docker and the `sleep` of the retry loop end with the script.
+  const { dir, env } = setup({ slug: "a1b2c3d4", fail });
+  const child = spawn("bash", [script, "tasmofleet-ha:test"], { env, detached: true });
+  let err = "";
+  child.stderr.on("data", (d) => (err += d));
+  const done = new Promise((resolve) => child.on("close", (code, sig) => resolve({ code, sig })));
+  const until = Date.now() + 15000;
+  while (Date.now() < until && !ready(dir)) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(ready(dir), "the script never reached the state the test signals in");
+  process.kill(-child.pid, "SIGTERM");
+  const { code } = await Promise.race([
+    done,
+    new Promise((_, rej) => setTimeout(() => rej(new Error("the script ignored TERM")), 15000)),
+  ]);
+  return { code, err };
+}
+
+test("a TERM to the process group while the retry loop sleeps reports the phase and exits 143", async () => {
+  const { code, err } = await termGroup("no-supervisor", (dir) =>
+    /store reload/.test(existsSync(join(dir, "docker.log")) ? readFileSync(join(dir, "docker.log"), "utf8") : ""),
+  );
+  assert.equal(code, 143, err);
+  assert.match(err, /ha-app-devcontainer-test: FAILED in phase Supervisor ready/);
+});
+
+test("a TERM while a retried command hangs (the step timeout) still reports the phase", async () => {
+  // The case the issue exists for: the 25 minute timeout stops the script inside `retry ... ha store reload`, whose
+  // output is redirected to /dev/null. Without the saved stderr the run is red and the issue names only the step.
+  const { code, err } = await termGroup("hang-supervisor", (dir) => existsSync(join(dir, "hanging")));
+  assert.equal(code, 143, err);
+  assert.match(err, /ha-app-devcontainer-test: FAILED in phase Supervisor ready/);
 });

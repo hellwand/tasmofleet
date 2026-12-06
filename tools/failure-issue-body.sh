@@ -18,21 +18,33 @@ sha=${SHA:-$(jq -r .head_sha <<<"$run")}
 run_url=${RUN_URL:-$(jq -r .html_url <<<"$run")}
 
 printf 'Run: %s\n\nFailed jobs:\n\n' "$run_url"
-# Per failed job: the failed tests from its log, Playwright's numbered detail blocks
-# ("1) [chromium] > file > title") and Go's "--- FAIL: Test". Without them the job name stands alone.
-# A job that is "cancelled" while its run was not is a job timeout: the caller reports only runs
-# that nobody cancelled. It has no failed tests to read from its log, only the minutes it ran.
-gh run view "$id" --json jobs | jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | [.databaseId, .name, .conclusion, ((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601) | . / 60 | floor)] | @tsv' |
-	while IFS=$'\t' read -r jid name conclusion minutes; do
+# Per failed job: the steps that failed (a job is often one long step, so the step says where), then from its log
+# the failed tests, Playwright's numbered detail blocks ("1) [chromium] > file > title") and Go's "--- FAIL: Test",
+# and the line "ha-app-devcontainer-test: FAILED in phase <name>" of the Home Assistant app job (#465). Without
+# them the job name stands alone. A job that is "cancelled" while its run was not hit its job timeout: the caller
+# reports only runs that nobody cancelled. It is listed with the minutes it ran and the step that the timeout
+# stopped, and its log is read too: the phase line is written even when the script is stopped.
+# The issue job has five minutes in all, so the logs get a budget: once it is spent, later jobs are listed without
+# their log and say so (the job names and steps are still there).
+budget=${LOG_BUDGET_SECONDS:-150}
+gh run view "$id" --json jobs | jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .conclusion as $c | [.databaseId, .name, .conclusion, ((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601) | . / 60 | floor), ([.steps[]? | select(.conclusion == "failure" or ($c == "cancelled" and .conclusion == "cancelled")) | "`" + .name + "`"] | join(", "))] | @tsv' |
+	while IFS=$'\t' read -r jid name conclusion minutes steps; do
 		if [ "$conclusion" = cancelled ]; then
-			printf -- '- %s: cancelled after %s min, it hit its job timeout\n' "$name" "$minutes"
+			printf -- '- %s: cancelled after %s min, it hit its job timeout' "$name" "$minutes"
+			if [ -n "$steps" ]; then printf ', stopped in step %s' "$steps"; fi
+		else
+			printf -- '- %s' "$name"
+			if [ -n "$steps" ]; then printf ': failed in step %s' "$steps"; fi
+		fi
+		printf '\n'
+		if [ "$SECONDS" -ge "$budget" ]; then
+			printf '  - (log not read: the time for the logs was used up)\n'
 			continue
 		fi
-		printf -- '- %s\n' "$name"
 		tests=$(curl -fsSL --max-time 60 -H "Authorization: Bearer $token" \
 			"https://api.github.com/repos/$repo/actions/jobs/$jid/logs" 2>/dev/null |
 			sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g; s/^[^0-9]*[0-9T:.-]+Z //' |
-			grep -E '^ *[0-9]+\) \[|--- FAIL:' |
+			grep -E '^ *[0-9]+\) \[|--- FAIL:|^ha-app-devcontainer-test: FAILED in phase [A-Za-z ]+$' |
 			sed -E 's/^ *[0-9]+\) //; s/^ +//; s/ [─]+$//; s/ +$//' | sort -u | head -15 || true)
 		if [ -n "$tests" ]; then printf '%s\n' "$tests" | sed 's/^/  - \x60/; s/$/\x60/'; fi
 	done

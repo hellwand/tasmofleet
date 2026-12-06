@@ -9,8 +9,17 @@
 #   3. backup, uninstall, install, start (a new secret.key), restore: secret.key is the original again,
 #      /readyz is 200
 # Every wait is bounded. No secrets: the passwords below are fake and the container is deleted at the end.
+# A failed run ends with one line "ha-app-devcontainer-test: FAILED in phase <name>" (also when `set -e`, the
+# timeout of the workflow step or a cancel ends it): tools/failure-issue-body.sh copies it into the issue that
+# the failed nightly opens (#465), so the issue says where the run stopped without anyone opening the log. The
+# phases are workspace, devcontainer start, Supervisor ready, registry push, config accepted, install, start,
+# readyz, backup, reinstall, second start, second readyz and restore; the names are constants, never command output.
 # Usage: tools/ha-app-devcontainer-test.sh <image of the Dockerfile target "ha">
 set -euo pipefail
+# fd 3 is the original stderr. `retry` and a few other calls run shell functions with `>/dev/null 2>&1`, which bash sets up in
+# this shell itself; a TERM that lands while such a call runs would send the FAILED line to /dev/null (the timeout is
+# likely to hang in exactly such a call), so the trap writes to fd 3.
+exec 3>&2
 
 image=${1:?usage: ha-app-devcontainer-test.sh <ha image>}
 name=${DEVC_NAME:-tf-hadev-ci}
@@ -23,6 +32,9 @@ data=/mnt/supervisor/apps/data/local_tasmofleet
 d() { docker exec "$name" docker "$@"; }
 ha() { docker exec "$name" docker exec hassio_cli ha "$@"; }
 step() { printf '\n== %s\n' "$*"; }
+# phase <name>: what the run is doing now; the EXIT trap reports it when the run does not end well.
+current_phase=
+phase() { current_phase=$1; }
 fail() {
 	echo "FAIL: $*" >&2
 	dump
@@ -41,7 +53,16 @@ cleanup() {
 	for v in docker containerd sup; do docker volume rm -f "$name-$v" >/dev/null 2>&1 || true; done
 	rm -rf "$work"
 }
-trap cleanup EXIT
+# The exit status is read first and handed back after the cleanup: a failed run must stay failed. A timeout or a
+# cancel of the workflow step sends TERM or INT, which ends the script with 143 so this trap runs for them too.
+on_exit() {
+	local rc=$?
+	if [ "$rc" -ne 0 ]; then echo "ha-app-devcontainer-test: FAILED in phase ${current_phase:-before the first phase}" >&3; fi
+	cleanup
+	exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM INT
 
 # retry <seconds> <command...>: run until it succeeds, at most <seconds>.
 retry() {
@@ -60,6 +81,7 @@ set_option() {
 	docker exec "$name" docker exec hassio_cli sh -c "wget -qO- --header \"Authorization: Bearer \$SUPERVISOR_TOKEN\" --header 'Content-Type: application/json' --post-data '{\"options\":{\"initial_admin_password\":\"$1\"}}' http://supervisor/addons/local_tasmofleet/options" >"$work/option.out" && grep -q '"result":"ok"' "$work/option.out"
 }
 
+phase workspace
 step "workspace: a copy of the app folder whose image is a registry inside the devcontainer"
 mkdir -p "$work/ws"
 cp -r "$repo/deploy/homeassistant/tasmofleet" "$work/ws/"
@@ -67,6 +89,7 @@ cp -r "$repo/deploy/homeassistant/tasmofleet" "$work/ws/"
 sed -i 's#^image: .*#image: localhost:5000/tasmofleet-ha#' "$work/ws/tasmofleet/config.yaml"
 grep -q '^image: localhost:5000/tasmofleet-ha$' "$work/ws/tasmofleet/config.yaml" || fail "config.yaml has no image line to rewrite"
 
+phase "devcontainer start"
 step "devcontainer $devimage (Supervisor channel $channel)"
 docker run -d --name "$name" --privileged \
 	-v "$name-docker:/var/lib/docker" -v "$name-containerd:/var/lib/containerd" -v "$name-sup:/mnt/supervisor" \
@@ -74,12 +97,14 @@ docker run -d --name "$name" --privileged \
 	-e WORKSPACE_DIRECTORY=/mnt/supervisor/apps/local/ws -e SUPERVISOR_CHANNEL="$channel" \
 	--tmpfs /tmp "$devimage" >/dev/null
 retry 120 docker exec "$name" docker info || fail "the inner Docker did not start within 120 s"
+phase "Supervisor ready"
 docker exec -u vscode -e WORKSPACE_DIRECTORY=/mnt/supervisor/apps/local/ws "$name" bash devcontainer_bootstrap >/dev/null 2>&1 || true
 docker exec -d -u vscode -e WORKSPACE_DIRECTORY=/mnt/supervisor/apps/local/ws -e SUPERVISOR_CHANNEL="$channel" \
 	"$name" bash -c 'timeout 1500 supervisor_run > /tmp/supervisor_run.log 2>&1'
 retry 600 ha store reload || fail "the Supervisor did not come up within 600 s"
 echo "supervisor: $(d inspect -f '{{.Config.Image}}' hassio_supervisor)"
 
+phase "registry push"
 step "registry with the app image"
 docker save "$image" | docker exec -i "$name" docker load >/dev/null
 d run -d --name reg -p 5000:5000 registry:2 >/dev/null
@@ -88,11 +113,13 @@ retry 60 curl -s http://127.0.0.1:5000/v2/ 2>/dev/null || true
 d tag "$image" localhost:5000/tasmofleet-ha:dev
 retry 120 d push localhost:5000/tasmofleet-ha:dev || fail "could not push the image to the registry"
 
+phase "config accepted"
 step "1. the Supervisor accepts config.yaml"
 retry 120 ha store reload || fail "store reload"
 store=$(ha store apps 2>&1) || fail "ha store apps: $store"
 grep -Eq 'slug: local_tasmofleet' <<<"$store" || fail "the store does not list local_tasmofleet"
 
+phase install
 step "2. install, option, start, /readyz"
 retry 300 ha apps install local_tasmofleet || fail "install failed"
 # what the Supervisor made of config.yaml (ports, webui, option schema); only an installed app shows it
@@ -102,7 +129,9 @@ for want in "8080/tcp: 8080" "80/tcp: 8081" "webui: https://\[HOST\]:8080" "stag
 done
 echo "$info" | grep -E '^(name|stage|webui|rating|version_latest|ingress|host_network)|8080/tcp|80/tcp|initial_admin_password' | sed 's/^/  /'
 set_option "fake-devcontainer-pw-1" || fail "could not set the option"
+phase start
 ha apps start local_tasmofleet >/dev/null || fail "start failed"
+phase readyz
 retry 120 readyz || fail "/readyz is not 200 on the mapped port 8080"
 # (no `cmd | grep -q`: with pipefail, grep closing the pipe early would fail the pipeline)
 logs=$(ha apps logs local_tasmofleet 2>&1) || fail "ha apps logs"
@@ -111,6 +140,7 @@ grep -q 'created the initial admin account from INITIAL_ADMIN_PASSWORD' <<<"$log
 before=$(keyhash)
 echo "secret.key sha256 before: $before"
 
+phase backup
 step "3. backup, uninstall, install, restore"
 # --raw-json: the CLI's YAML output quotes a string that YAML would read as a number (a slug like 03148410 or
 # 123456e7), so scraping "slug:" handed the restore a slug with literal quotes: "Backup does not exist" (#833).
@@ -120,10 +150,14 @@ out=$(ha backups new --app local_tasmofleet --name ci-roundtrip --raw-json 2>"$w
 slug=$(jq -er .data.slug <<<"$out") || fail "no backup slug in: $out"
 [ -n "$slug" ] || fail "no backup slug in: $out"
 ha apps uninstall local_tasmofleet >/dev/null || fail "uninstall failed"
+phase reinstall
 retry 300 ha apps install local_tasmofleet || fail "second install failed"
+phase "second start"
 ha apps start local_tasmofleet >/dev/null || fail "second start failed"
+phase "second readyz"
 retry 120 readyz || fail "/readyz after reinstall"
 fresh=$(keyhash)
+phase restore
 [ "$fresh" != "$before" ] || fail "a fresh install must create a new secret.key (the restore would prove nothing)"
 ha apps stop local_tasmofleet >/dev/null || true
 ha backups restore "$slug" --app local_tasmofleet >/dev/null || fail "restore of backup $slug failed"
