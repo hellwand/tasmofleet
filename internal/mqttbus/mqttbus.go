@@ -107,6 +107,9 @@ type Options struct {
 	// is nil; Connect checks every connection attempt against it when set (the
 	// address is checked on the resolved IP right before connect, so DNS tricks do not help).
 	AllowAddr func(netip.Addr) bool
+	// CACerts is a PEM bundle of CA certificates trusted for an ssl:// broker in addition to the system pool; empty
+	// trusts the system pool only. The broker's host name is always verified. See CAPool for what is accepted.
+	CACerts string
 }
 
 // Connect starts the connection to the broker and keeps reconnecting until
@@ -130,6 +133,10 @@ func Connect(ctx context.Context, o Options) (Bus, error) {
 		host, _ := os.Hostname() // only used to build a default client ID
 		o.ClientID = "tasmofleet-" + host
 	}
+	pool, err := caPoolFor(o.CACerts)
+	if err != nil {
+		return nil, err
+	}
 	b := &bus{codec: codec, subs: make(map[int]*sub), retained: newRetainedCache(), wills: newWillLedger(maxWillTopics), known: o.Known, onDropped: o.OnDropped}
 	po := paho.NewClientOptions().
 		AddBroker(o.BrokerURL).
@@ -140,7 +147,8 @@ func Connect(ctx context.Context, o Options) (Bus, error) {
 		SetConnectRetryInterval(5 * time.Second).
 		SetMaxReconnectInterval(time.Minute).
 		SetKeepAlive(30 * time.Second).
-		SetOrderMatters(true)
+		SetOrderMatters(true).
+		SetTLSConfig(brokerTLS(u.Hostname(), pool))
 	if o.Username != "" {
 		po.SetUsername(o.Username).SetPassword(o.Password)
 	}
@@ -177,6 +185,20 @@ func Connect(ctx context.Context, o Options) (Bus, error) {
 		b.subscribed.Store(false)
 		slog.Warn("mqtt connection lost", "err", err)
 	})
+	po.SetConnectionNotificationHandler(func(c paho.Client, n paho.ConnectionNotification) {
+		switch n := n.(type) {
+		case paho.ConnectionNotificationFailed:
+			// Sent synchronously by paho for every failed attempt. Only the classified answer is kept.
+			e := classifyProbeError(u.Host, n.Reason)
+			b.lastConnErr.Store(&e)
+		case paho.ConnectionNotificationConnected:
+			// Sent from a goroutine: a late one must not wipe the error of a newer failed attempt, so it clears only
+			// while the connection is really open.
+			if c.IsConnectionOpen() {
+				b.lastConnErr.Store(nil)
+			}
+		}
+	})
 	b.client = paho.NewClient(po)
 	b.client.Connect() // result is reported through the OnConnect handler; retries run in the background
 	go func() {
@@ -210,6 +232,9 @@ type bus struct {
 	subscribed atomic.Bool
 	// subscribedAt is when subscribed was last set (Unix nanoseconds); read only while subscribed (ConnectedSince).
 	subscribedAt atomic.Int64
+	// lastConnErr is the classified reason of the latest failed connection attempt (LastConnectError); set by every
+	// failed attempt, cleared by a successful connect, nil at the start. Memory only.
+	lastConnErr atomic.Pointer[error]
 
 	mu     sync.RWMutex
 	nextID int
@@ -242,6 +267,14 @@ func (b *bus) ConnectedSince() time.Time {
 		return time.Time{}
 	}
 	return time.Unix(0, b.subscribedAt.Load())
+}
+
+// LastConnectError implements ConnectErrorer.
+func (b *bus) LastConnectError() error {
+	if e := b.lastConnErr.Load(); e != nil {
+		return *e
+	}
+	return nil
 }
 
 // WillsHeard implements WillLedger.

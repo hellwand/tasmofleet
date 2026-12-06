@@ -2,7 +2,7 @@ package mqttbus
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -43,6 +43,10 @@ func Probe(ctx context.Context, o Options) error {
 	if err := refuseWebsocket(u); err != nil {
 		return errors.New("websocket brokers are not supported; use tcp:// or ssl://")
 	}
+	pool, err := caPoolFor(o.CACerts)
+	if err != nil {
+		return err
+	}
 	host, port := u.Hostname(), u.Port()
 	ip, err := probeAddr(ctx, host, o.AllowAddr)
 	if err != nil {
@@ -59,7 +63,7 @@ func Probe(ctx context.Context, o Options) error {
 	pinned.User = nil
 	po := paho.NewClientOptions().
 		AddBroker(pinned.String()).
-		SetTLSConfig(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}).
+		SetTLSConfig(brokerTLS(host, pool)).
 		SetClientID("tasmofleet-probe").
 		SetCleanSession(true).
 		SetAutoReconnect(false).
@@ -154,9 +158,18 @@ func unreachable(host string) error {
 	return fmt.Errorf("no MQTT broker reachable at %s", host)
 }
 
-// classifyProbeError reduces paho's detailed errors to two answers: the broker
-// refused the credentials, or nothing usable answered.
+// classifyProbeError reduces paho's detailed errors to a few coarse answers: the certificate is not trusted, the
+// certificate is for another name, the broker refused the credentials, or nothing usable answered. The certificate
+// causes are told apart by type (paho keeps the x509 error wrapped with %w), not by the wording of Go's errors.
 func classifyProbeError(host string, err error) error {
+	var unknownCA x509.UnknownAuthorityError
+	if errors.As(err, &unknownCA) {
+		return ErrCertUntrusted
+	}
+	var badName x509.HostnameError
+	if errors.As(err, &badName) {
+		return &certNameError{host: badName.Host}
+	}
 	low := strings.ToLower(err.Error())
 	for _, m := range []string{"not authorized", "bad user name", "identifier rejected", "unacceptable protocol", "credentials"} {
 		if strings.Contains(low, m) {
