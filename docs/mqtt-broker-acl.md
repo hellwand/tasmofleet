@@ -93,7 +93,7 @@ What each line does, and what happens without it:
 - `topic read stat/#` and `topic read tele/#`: the device's answers (`stat/<topic>/RESULT`, `FILEDOWNLOAD`, `STATUS<n>`) and its state, online marker (`tele/<topic>/LWT`) and telemetry. Without them reads, backups and the device list over MQTT stop working.
 - `topic read tasmota/discovery/+/config`: the retained discovery message of each device, which is how TasmoFleet finds new devices.
 - `user tasmota` with `topic read cmnd/#`: each device subscribes to its own `cmnd/<topic>/#`, its group topics and its fallback topic. All devices share this login here, so each can read the commands of the others (see the stricter variant below).
-- `topic write stat/#`, `topic write tele/#`: answers and telemetry. `topic write tasmota/discovery/#`: the retained discovery messages (`config`, `sensors`).
+- `topic write stat/#`, `topic write tele/#`: answers and telemetry, also the answers on the fallback topic (`stat/<MqttClient>_fb/`). `topic write tasmota/discovery/#`: the retained discovery messages (`config`, `sensors`).
 - `user homeassistant`: the internal login of the Mosquitto app. `topic write cmnd/#` lets it switch things; there is deliberately no `topic read cmnd/#`.
 - `topic read stat/#`, `topic read tele/#`, `topic readwrite tasmota/discovery/#`: what the Tasmota integration subscribes to, and the discovery messages it clears.
 - `topic deny stat/+/FILEDOWNLOAD` and `FILEUPLOAD`: a `deny` beats every other rule of the login, so Home Assistant does not receive the dump of a backup although it reads the rest of `stat/`.
@@ -195,7 +195,7 @@ They are correct for a version that enforces `acl_file`.
 
 With one login for all devices every device can read the commands (and so the secrets) sent to the others, and a
 stolen device login can read and write every `stat` and `tele` topic. Worth it when the devices are not all yours or
-live on a network you do not control; it costs one login and three lines per device. The login name must be the
+live on a network you do not control; it costs one login and four lines per device. The login name must be the
 device's **Topic**; the `pattern` lines apply `%u` (the login's name) to every login:
 
 <!-- Read by tools/mqtt-acl-check.sh (the info string "acl-strict"). -->
@@ -222,19 +222,39 @@ pattern read cmnd/%u/#
 pattern write stat/%u/#
 pattern write tele/%u/#
 
-# One block per device (dev-1 is the device's Topic, MqttUser dev-1): discovery and the default group topic.
+# One block per device (dev-1 is the device's Topic, MqttUser dev-1). Its own discovery messages (its MAC), the default
+# group topic, and its fallback topic in both directions: commands in on cmnd/<MqttClient>_fb, answers out on stat/<MqttClient>_fb.
 user dev-1
-topic write tasmota/discovery/#
+topic write tasmota/discovery/A4CF12000001/#
 topic read cmnd/tasmotas/#
+topic read cmnd/DVES_000001_fb/#
+topic write stat/DVES_000001_fb/#
 
 user dev-2
-topic write tasmota/discovery/#
+topic write tasmota/discovery/A4CF12000002/#
 topic read cmnd/tasmotas/#
+topic read cmnd/DVES_000002_fb/#
+topic write stat/DVES_000002_fb/#
 ```
 
-Limits: a device may still write any discovery message (Mosquitto cannot tie a MAC to a login); the fallback topic of a
-device (`cmnd/DVES_xxxxxx_fb/`) is not covered; `%u` must not contain MQTT wildcards, so give logins plain names (the
-app 7.x sets `auth_plugin_deny_special_chars false`, check the name you choose).
+The device-specific lines are per device because Mosquitto accepts `%u` and `%c` only as a whole topic level, and
+`_fb` is a suffix, not a level. They need two facts from each device:
+
+- **The MAC** in `tasmota/discovery/<MAC>/#`: 12 upper-case hex digits, the topic is case sensitive. Take it from the
+  device's retained `tasmota/discovery/<MAC>/config`. A device can then announce only itself: a stolen login can no
+  longer forge the discovery message of another device (Tasmota 16.0.0, `xdrv_12_discovery.ino`: `config` and
+  `sensors` under `tasmota/discovery/<MAC>/`).
+- **The fallback name**: Tasmota builds the fallback topic from `MqttClient`, not from the MAC. `DVES_` plus the last
+  six hex digits of the MAC is only its default. Take the name from the `FallbackTopic` the device reports in its
+  `tele/<topic>/INFO1` message (or `MqttClient` from `Status 6`), and change the two lines when you change `MqttClient`.
+
+The fallback topic works in both directions: a command to `cmnd/<MqttClient>_fb/` makes the device answer on
+`stat/<MqttClient>_fb/` (Tasmota 16.0.0, `support_tasmota.ino` `GetTopic_P`, `support_command.ino`), so the login needs
+the read of the one and the write of the other. With only `stat/%u/#` the answers to a fallback command are dropped
+without a trace.
+
+Limits: `%u` must not contain MQTT wildcards, so give logins plain names (the app 7.x sets
+`auth_plugin_deny_special_chars false`, check the name you choose).
 
 ## Plain Mosquitto
 
@@ -256,6 +276,154 @@ mosquitto_passwd /etc/mosquitto/passwd homeassistant
 Put the ACL from above in `/etc/mosquitto/acl`, restart, and run the check. The ACL file is read at start; send
 `SIGHUP` to reload it. Home Assistant's MQTT integration then uses the `homeassistant` login you created. Verified with
 Mosquitto 2.1.2: `make mqtt-acl-check` (below).
+
+## Dynamic Security (Mosquitto 2.1)
+
+Mosquitto's Dynamic Security plugin keeps logins and rights in a JSON file and changes them while the broker runs, with
+`mosquitto_ctrl`. It is an alternative to the password file and `acl_file` above for a broker you run yourself; the
+rights are the same as in the two ACL blocks. The commands below are for you to run against your broker: TasmoFleet
+neither sets up nor changes the broker, and has no login for `mosquitto_ctrl`.
+
+Four things differ from the file, and each one leaves an open broker when it is missed:
+
+1. **Set the default access to deny.** After `mosquitto_ctrl dynsec init` delivery is open by default
+   (`publishClientReceive` is `allow`, found with Mosquitto 2.1.2): a login receives whatever its `subscribePattern`
+   lets it subscribe to, and a missing delivery rule closes nothing. The first block closes `publishClientSend`,
+   `publishClientReceive` and `subscribe`, so a login has exactly the rights it is given and a client no role names has
+   none.
+2. **A deny needs a higher priority than the allow it overlaps.** Dynamic Security takes the ACL with the highest
+   priority that matches; an ACL without a priority has priority 0. The file ACL lets a `deny` beat every other rule
+   of the login whatever the order, Dynamic Security does not: the two `deny` lines for Home Assistant carry priority
+   10 over the `stat/#` allows at 0.
+3. **`%u` in a role needs Mosquitto 2.1.** The per-device variant uses it; the other blocks do not.
+4. **The admin that `init` creates reads everything.** Its role has `#` for receive and subscribe, so it reads every
+   command and every backup dump. The first block removes both and keeps `$CONTROL/dynamic-security/#`: without it
+   `mosquitto_ctrl` gets no answer. Until you have run it, do not use that login for anything else.
+
+Set up: `mosquitto.conf` loads the plugin instead of `password_file` and `acl_file` (the path of the plugin differs by
+distribution), `mosquitto_ctrl dynsec init` writes the file with the first login, and you run the blocks below as that
+admin. The connection options (`-h BROKER -p 8883 -u admin -P ...`, and `--cafile` for TLS: `mosquitto_ctrl` warns that
+passwords cross the network in clear without it) go between `mosquitto_ctrl` and `dynsec`, or into the file `-o` names;
+the lines below leave them out. `createClient` asks for the password; give each login its own strong one.
+
+```text
+listener 1883
+allow_anonymous false
+plugin /usr/lib/mosquitto_dynamic_security.so
+plugin_opt_config_file /var/lib/mosquitto/dynamic-security.json
+```
+
+```sh
+mosquitto_ctrl dynsec init /var/lib/mosquitto/dynamic-security.json admin   # asks for the admin's password
+```
+
+<!-- Read by tools/mqtt-acl-check.sh (the info strings "dynsec", "dynsec-devices", "dynsec-strict") and by a test in internal/mqttbus. -->
+
+First, the defaults, the admin, TasmoFleet and Home Assistant (the same rights as the `acl` block):
+
+```dynsec
+# Close what init leaves open: a client no role names gets nothing, not even deliveries.
+mosquitto_ctrl dynsec setDefaultACLAccess publishClientSend deny
+mosquitto_ctrl dynsec setDefaultACLAccess publishClientReceive deny
+mosquitto_ctrl dynsec setDefaultACLAccess subscribe deny
+
+# The admin of init reads everything; keep only $CONTROL/dynamic-security/#.
+mosquitto_ctrl dynsec removeRoleACL admin publishClientReceive #
+mosquitto_ctrl dynsec removeRoleACL admin subscribePattern #
+
+# TasmoFleet: sends commands, reads what the devices answer and report.
+mosquitto_ctrl dynsec createRole tasmofleet
+mosquitto_ctrl dynsec addRoleACL tasmofleet publishClientSend cmnd/# allow
+mosquitto_ctrl dynsec addRoleACL tasmofleet subscribePattern stat/# allow
+mosquitto_ctrl dynsec addRoleACL tasmofleet publishClientReceive stat/# allow
+mosquitto_ctrl dynsec addRoleACL tasmofleet subscribePattern tele/# allow
+mosquitto_ctrl dynsec addRoleACL tasmofleet publishClientReceive tele/# allow
+mosquitto_ctrl dynsec addRoleACL tasmofleet subscribePattern tasmota/discovery/+/config allow
+mosquitto_ctrl dynsec addRoleACL tasmofleet publishClientReceive tasmota/discovery/+/config allow
+mosquitto_ctrl dynsec createClient tasmofleet
+mosquitto_ctrl dynsec addClientRole tasmofleet tasmofleet
+
+# Home Assistant: sends commands, reads state and discovery, never a command, never a transfer.
+mosquitto_ctrl dynsec createRole homeassistant
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientSend cmnd/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientSend tasmota/discovery/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientSend homeassistant/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant subscribePattern stat/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientReceive stat/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant subscribePattern tele/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientReceive tele/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant subscribePattern tasmota/discovery/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientReceive tasmota/discovery/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant subscribePattern homeassistant/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientReceive homeassistant/# allow
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientReceive stat/+/FILEDOWNLOAD deny 10
+mosquitto_ctrl dynsec addRoleACL homeassistant publishClientReceive stat/+/FILEUPLOAD deny 10
+mosquitto_ctrl dynsec createClient homeassistant
+mosquitto_ctrl dynsec addClientRole homeassistant homeassistant
+```
+
+Then **one** of the two device variants. All devices with one login (the `acl` block's `user tasmota`):
+
+```dynsec-devices
+mosquitto_ctrl dynsec createRole tasmota
+mosquitto_ctrl dynsec addRoleACL tasmota subscribePattern cmnd/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota publishClientReceive cmnd/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota publishClientSend stat/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota publishClientSend tele/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota publishClientSend tasmota/discovery/# allow
+mosquitto_ctrl dynsec createClient tasmota
+mosquitto_ctrl dynsec addClientRole tasmota tasmota
+```
+
+Or one login per device (the `acl-strict` block; read [Stricter: one login per device](#stricter-one-login-per-device)
+for the MAC and the fallback name first). Do not run both: the shared `tasmota` role reads every device's commands and
+would undo the strict variant. `tasmota-self` is the role of every device login (`%u` needs Mosquitto 2.1), the role of
+each device holds what is its alone:
+
+```dynsec-strict
+# Every device login, for its own name only: its commands in, its answers and telemetry out.
+mosquitto_ctrl dynsec createRole tasmota-self
+mosquitto_ctrl dynsec addRoleACL tasmota-self subscribePattern cmnd/%u/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota-self publishClientReceive cmnd/%u/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota-self publishClientSend stat/%u/# allow
+mosquitto_ctrl dynsec addRoleACL tasmota-self publishClientSend tele/%u/# allow
+
+# One role and one client per device (dev-1 is the device's Topic, MqttUser dev-1): its discovery messages, the default
+# group topic and its fallback topic in both directions.
+mosquitto_ctrl dynsec createRole dev-1
+mosquitto_ctrl dynsec addRoleACL dev-1 publishClientSend tasmota/discovery/A4CF12000001/# allow
+mosquitto_ctrl dynsec addRoleACL dev-1 subscribePattern cmnd/tasmotas/# allow
+mosquitto_ctrl dynsec addRoleACL dev-1 publishClientReceive cmnd/tasmotas/# allow
+mosquitto_ctrl dynsec addRoleACL dev-1 subscribePattern cmnd/DVES_000001_fb/# allow
+mosquitto_ctrl dynsec addRoleACL dev-1 publishClientReceive cmnd/DVES_000001_fb/# allow
+mosquitto_ctrl dynsec addRoleACL dev-1 publishClientSend stat/DVES_000001_fb/# allow
+mosquitto_ctrl dynsec createClient dev-1
+mosquitto_ctrl dynsec addClientRole dev-1 tasmota-self
+mosquitto_ctrl dynsec addClientRole dev-1 dev-1
+
+mosquitto_ctrl dynsec createRole dev-2
+mosquitto_ctrl dynsec addRoleACL dev-2 publishClientSend tasmota/discovery/A4CF12000002/# allow
+mosquitto_ctrl dynsec addRoleACL dev-2 subscribePattern cmnd/tasmotas/# allow
+mosquitto_ctrl dynsec addRoleACL dev-2 publishClientReceive cmnd/tasmotas/# allow
+mosquitto_ctrl dynsec addRoleACL dev-2 subscribePattern cmnd/DVES_000002_fb/# allow
+mosquitto_ctrl dynsec addRoleACL dev-2 publishClientReceive cmnd/DVES_000002_fb/# allow
+mosquitto_ctrl dynsec addRoleACL dev-2 publishClientSend stat/DVES_000002_fb/# allow
+mosquitto_ctrl dynsec createClient dev-2
+mosquitto_ctrl dynsec addClientRole dev-2 tasmota-self
+mosquitto_ctrl dynsec addClientRole dev-2 dev-2
+```
+
+A read in the ACL file is two things here: the `subscribePattern` (may subscribe) and the `publishClientReceive` (gets the
+messages). Leave one out and the device or TasmoFleet silently receives nothing. Then run the check of
+[the ACL section](#check-that-it-works) with the logins you created. `make mqtt-acl-check` runs these lines, as
+they stand in this page, against a throwaway Mosquitto 2.1 with the dynsec plugin and tries the same cases as for the
+file.
+
+> [!NOTE]
+> **Dynamic Security in the Home Assistant Mosquitto app is not verified.** The app's authentication plugin answers
+> every permission check with "allowed" before the broker's own rules are asked (see the caution above), which may also
+> bypass Dynamic Security. Nothing here was tried with it; do not assume the blocks work there. Use a broker you run
+> yourself.
 
 ## EMQX
 
@@ -283,7 +451,15 @@ Checked on 2026-11-15:
   (`make mqtt-acl-check`) extracts the `acl` and `acl-strict` blocks of this page, starts a throwaway broker on a free
   loopback port and tries every line of the tables above with `mosquitto_pub` and `mosquitto_sub`: what each login may
   subscribe to, which messages reach whom, and that a login without rights and Home Assistant never receive a command or
-  a transfer. It needs `mosquitto` installed and is not part of `make check`.
+  a transfer. Since 2026-12-06 it also tries what the strict variant promises: a device login writes only its own
+  discovery topic, and the fallback topic works in both directions. It needs `mosquitto` installed and is not part of
+  `make check`.
+- **The Dynamic Security blocks on a real Mosquitto 2.1.2** (2026-12-06): the same script starts a second throwaway
+  broker with the dynsec plugin, runs the `dynsec`, `dynsec-devices` and `dynsec-strict` lines of this page as they
+  stand through `mosquitto_ctrl` (the connection options and the passwords are added by the script), and tries the same
+  cases as for the file, plus that the trimmed admin reads nothing. It needs `mosquitto_ctrl` and the plugin
+  (`mosquitto_dynamic_security.so`) as well. A test in `internal/mqttbus` checks the shape of the blocks: the defaults,
+  that each deny has a higher priority than the allow it overlaps, the admin's trim.
 - **TasmoFleet's own topics** are read from the code: a test (`internal/mqttbus`) fails when the `tasmofleet` rules of
   the first block no longer cover the filters TasmoFleet subscribes to or the topics it publishes to.
 - **The Mosquitto app 7.1.3**: its published container image, started with its own start scripts and the configuration
@@ -296,5 +472,7 @@ Checked on 2026-11-15:
   on a device.
 
 Not checked: a real Home Assistant installation with the app (no Supervisor here), the app before 7.0, a fixed app
-(none is released), EMQX, a real Tasmota device or TasmoFleet connecting to a restricted broker, and the per-device
-variant on a device. Statements about them above say so.
+(none is released), **Dynamic Security in the Mosquitto app**, a Dynamic Security broker older than 2.1, EMQX, a real
+Tasmota device or TasmoFleet connecting to a restricted broker, and the per-device variants on a device (that a device
+sends its discovery to `tasmota/discovery/<MAC>/` and answers on `stat/<MqttClient>_fb/` is read in the Tasmota 16.0.0
+source, not tried). Statements about them above say so.
