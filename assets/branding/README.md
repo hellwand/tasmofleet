@@ -16,6 +16,7 @@ affiliated with Tasmota.
 | `addon-icon.png`, `addon-logo.png` | Home Assistant add-on `icon.png` (128x128) and `logo.png` (250x100) |
 
 `design/tools/brand-icons.sh` regenerates every raster from `logo.svg` (and the add-on logo from
-`wordmark.svg`), copies the files the web UI serves to `internal/web/static/` (a test checks they
+`wordmark.svg`), copies the files the web UI serves to `internal/web/static/` and the add-on icon
+and logo to `deploy/homeassistant/tasmofleet/icon.png` and `logo.png` (tests check the copies
 stay identical) and updates `internal/web/static/SHA256SUMS`. The script needs `rsvg-convert` and
 ImageMagick 7; a rerun produces the same bytes.

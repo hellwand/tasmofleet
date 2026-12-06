@@ -7,7 +7,8 @@ import { putScanResult } from "./scan-fixture";
 import { localPassword } from "./visual-stack";
 import { applyPlan } from "./import";
 
-// Steps reach a state the way the prototype's renderer did (ref/HOWTO.md, tools/render.mjs):
+// Steps reach a state the way the prototype's renderer did (HOWTO.md and tools/render.mjs of the
+// reference set, outside the repository, see design/v2/README.md):
 // text and aria-label lookups, a pause after each action. A step the app cannot do yet (a
 // banner, a dialog that does not exist before its package lands) fails with the owner's name
 // instead of silently capturing the wrong state.

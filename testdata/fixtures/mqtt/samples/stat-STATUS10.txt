@@ -1,7 +1,0 @@
-# format: timestamp|retained-flag-as-delivered|topic|payload  (first 6 samples, one per distinct device where possible)
-2026-10-18T18:17:29+0200|0|stat/livingroom-readinglamp/STATUS10|{"StatusSNS":{"Time":"2026-10-18T18:17:28"}}
-2026-10-18T18:17:51+0200|0|stat/kitchen-spotlight/STATUS10|{"StatusSNS":{"Time":"2026-10-18T18:17:50","ENERGY":{"TotalStartTime":"2026-08-19T00:00:00","Total":133.944,"Yesterday":0.449,"Today":0.273,"Power":53,"ApparentPower":53,"ReactivePower":0,"Factor":1.00,"Voltage":233,"Current":0.215}}}
-2026-10-18T18:18:06+0200|0|stat/livingroom-floorlamp/STATUS10|{"StatusSNS":{"Time":"2026-10-18T18:18:06"}}
-2026-10-18T18:18:07+0200|0|stat/caribou-plug/STATUS10|{"StatusSNS":{"Time":"2026-10-18T18:18:06","ENERGY":{"TotalStartTime":"2026-08-19T18:23:53","Total":7.473,"Yesterday":0.000,"Today":0.000,"Power":0,"ApparentPower":0,"ReactivePower":0,"Factor":0.00,"Voltage":234,"Current":0.000}}}
-2026-10-18T18:18:07+0200|0|stat/bedroom-commode/STATUS10|{"StatusSNS":{"Time":"2026-10-18T18:18:07"}}
-2026-10-18T18:18:07+0200|0|stat/tablet-charger/STATUS10|{"StatusSNS":{"Time":"2026-10-18T18:18:06","ENERGY":{"TotalStartTime":"2026-08-19T00:00:00","Total":13.760,"Yesterday":0.000,"Today":0.001,"Power":0,"ApparentPower":0,"ReactivePower":0,"Factor":0.00,"Voltage":235,"Current":0.000}}}

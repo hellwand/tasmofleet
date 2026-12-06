@@ -11,7 +11,10 @@ How it was made (decode-config v16.0.0 PyInstaller build, `$DC`):
     cp base.dmp synthetic-15.6.0.3.dmp
     $DC -s synthetic-15.6.0.3.dmp -i restore.json   # restore rewrites the -s file in place
 
-Expected decoded values are asserted by `decoder_integration_test.go`.
+Expected decoded values are asserted by `backup_integration_test.go`: it runs the real decoder
+on both dumps and checks `decoded-secrets.json` against its output. `diff_test.go` reads
+`decoded.json` and `decoded-secrets.json`, and the image build (`.github/workflows/_image.yml`)
+decodes the dump with the arm64 decoder and compares the result with `decoded.json`.
 
 `decoded.json` is the decode-config output for that dump with `header.env`
 removed (as the backup service stores it). It feeds the diff redaction tests.

@@ -1,6 +1,6 @@
 # SYNTHETIC, not captured (spec 11.3a, issue #47). Devices that publish no tasmota/discovery config
 # (SetOption19 1, or a build without USE_TASMOTA_DISCOVERY). Payload shapes follow the captured
-# stat-STATUS5 samples and Tasmota's INFO1..3 source; every value is fake (02:00:5E MACs, 172.31.x IPs).
+# StatusNET of devices/<topic>/status-5.json and Tasmota's INFO1..3 source; every value is fake (02:00:5E MACs, 172.31.x IPs).
 # format: timestamp|retained-flag-as-delivered|topic|payload
 2026-10-26T10:00:00+0100|1|tele/garage-door/LWT|Online
 2026-10-26T10:00:00+0100|0|tele/garage-door/INFO1|{"Info1":{"Module":"Generic","Version":"15.1.0(release-tasmota)","FallbackTopic":"cmnd/DVES_A1B2C3_fb/","GroupTopic":"cmnd/tasmotas/"}}

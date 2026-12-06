@@ -2,7 +2,8 @@
 # Regenerates every TasmoFleet icon from the one mark, assets/branding/logo.svg (design v2, D16:
 # the prototype's top-bar mark, a white ring on a blue tile). Needs rsvg-convert (librsvg) and
 # ImageMagick 7 (magick). Run from anywhere; writes assets/branding/ and the copies the web UI
-# serves from internal/web/static/ (a Go test keeps the two identical), then the checksums.
+# serves from internal/web/static/ and the Home Assistant app icon.png and logo.png in
+# deploy/homeassistant/tasmofleet/ (Go tests keep each copy identical), then the checksums.
 set -eu
 cd "$(dirname "$0")/../.."
 b=assets/branding
@@ -29,6 +30,8 @@ magick "$tmp/ico-16.png" "$tmp/ico-32.png" "$tmp/ico-48.png" "$b/favicon.ico"
 # Home Assistant add-on logo: the wordmark at 250x100
 rsvg-convert -w 250 -h 100 --keep-aspect-ratio "$b/wordmark.svg" -o "$tmp/raw.png"
 magick "$tmp/raw.png" -gravity center -background none -extent 250x100 -define png:exclude-chunks=date,time "$b/addon-logo.png"
+cp "$b/addon-icon.png" deploy/homeassistant/tasmofleet/icon.png
+cp "$b/addon-logo.png" deploy/homeassistant/tasmofleet/logo.png
 
 for f in favicon.svg favicon.ico apple-touch-icon.png icon-192.png icon-512.png; do
 	cp "$b/$f" "$s/$f"

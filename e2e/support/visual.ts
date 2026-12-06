@@ -16,8 +16,9 @@ import { root } from "./stack";
 // Pixel comparison against the Claude Design prototype (design/v2/README.md,
 // section 5). The references live outside the repository (PROTO_REF_DIR, ~150 MB); the repository
 // pins them with design/v2/ref-manifest.sha256. Capture mode is the one the references were made
-// with (ref/HOWTO.md): device scale factor 1, reduced motion, theme by prefers-color-scheme, the
-// viewport grown to the document height for full-page ids and 900 px high for overlay ids.
+// with (HOWTO.md of the reference set, outside the repository): device scale factor 1, reduced
+// motion, theme by prefers-color-scheme, the viewport grown to the document height for full-page
+// ids and 900 px high for overlay ids.
 
 /**
  * Width of a reference: 1280, 1440 and 2080 desktop, 375 phone. 2080 is only rendered for the main
@@ -38,9 +39,9 @@ export interface Rect {
 export const widths: Width[] = [1280, 1440, 2080, 375];
 export const themes: Theme[] = ["light", "dark"];
 
-/** baseHeight is the height every capture starts at and the minimum of a full-page capture (HOWTO.md: min 900). */
+/** baseHeight is the height every capture starts at and the minimum of a full-page capture (HOWTO.md of the reference set: min 900). */
 export const baseHeight = 900;
-/** maxHeight is the cap of a full-page capture (HOWTO.md: max 14000, Chromium's screenshot limit is 16384). */
+/** maxHeight is the cap of a full-page capture (HOWTO.md of the reference set: max 14000, Chromium's screenshot limit is 16384). */
 export const maxHeight = 14000;
 
 /** maskColour is painted over every masked rectangle on both images, so differences inside it never count. */
@@ -184,10 +185,6 @@ export function shifted(img: PNG, dx: number, dy: number): PNG {
   return out;
 }
 
-export function readPng(file: string): PNG {
-  return PNG.sync.read(readFileSync(file));
-}
-
 /** refName is the file name of a reference: `<id>-<width>-<theme>.png`. */
 export function refName(id: string, width: Width, theme: Theme): string {
   return width === 0 ? `${id}-${theme}.png` : `${id}-${width}-${theme}.png`;
@@ -229,7 +226,7 @@ export function refDir(): string {
   const dir = process.env.PROTO_REF_DIR;
   if (!dir)
     throw new Error(
-      "PROTO_REF_DIR is not set: point it at the prototype's ref/ directory (make visual sets a default)",
+      "PROTO_REF_DIR is not set: point it at the prototype's ref/ directory (make visual requires it)",
     );
   return resolve(dir);
 }
@@ -361,7 +358,7 @@ export async function capture(
   await settle(page);
   if (mode === "full") {
     // The prototype scrolls inside an absolutely positioned container under a 100vh root
-    // (HOWTO.md), our pages scroll the document.
+    // (HOWTO.md of the reference set), our pages scroll the document.
     const sh = await page.evaluate((inner) => (inner ? (document.querySelector("[data-theme]")?.firstElementChild?.scrollHeight ?? 0) : document.documentElement.scrollHeight), prototype);
     const h = Math.min(maxHeight, Math.max(baseHeight, sh));
     if (h !== baseHeight) {
@@ -528,11 +525,11 @@ function crop(img: PNG, w: number, h: number): PNG {
  * repository (it bundles a third-party runtime and fonts); PROTO_BUNDLE_DIR names the directory that holds it. */
 const bundleDir = process.env.PROTO_BUNDLE_DIR || join(root, "design/v2");
 export const prototypeBundle = join(bundleDir, readdirSync(bundleDir).find((f) => /^artifact-.*\.html$/.test(f)) ?? "artifact-missing.html");
-/** The component name handed to __dcSetProps is derived from the bundle's file name (HOWTO.md), not from its content. */
+/** The component name handed to __dcSetProps is derived from the bundle's file name (HOWTO.md of the reference set), not from its content. */
 const prototypeRoot = basename(prototypeBundle, ".html");
 
 /**
- * openPrototype renders the prototype itself with the props of a reference (ref/HOWTO.md): the
+ * openPrototype renders the prototype itself with the props of a reference (HOWTO.md of the reference set): the
  * props are handed over before the runtime boots, live:false stops its simulation timers, and the
  * "Made with Claude Design" pill is hidden. It is how the tool checks its own capture pipeline: a
  * reference and the same screen captured by capture() must be identical.

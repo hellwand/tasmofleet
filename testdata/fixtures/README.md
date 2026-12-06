@@ -15,14 +15,12 @@ source, not captured: see `docs/research/tasmota-minimal-and-ota.md`.
 | `office-monitor-guest` | QuinLED Dig Uno v2r6b (module 0, template) | 172.31.13.35 | ESP32-D0WDQ6 v1.0, 4 MB | tasmota32, Berry, DS18B20 + ESP32 temp in SENSOR, OtaUrl `.../tasmota32.bin` |
 | `prusa-plug` | NOUS A1T | 172.31.23.10 (workshop subnet) | ESP8266EX | energy plug |
 
-`fleet-inventory.json` = all 20 devices from retained discovery (topic, name, ip, model, sw, mac). 7 Fairylights were not
-checked (offline), only 20-21 retained discovery messages exist (`mqtt/discovery-retained.jsonl`).
+7 Fairylights were not checked (offline); only 20-21 retained discovery messages exist (`mqtt/discovery-retained.jsonl`).
 
 ## 2. File layout
 
 ```
 README.md                    this file (the minimal firmware / OTA research is docs/research/tasmota-minimal-and-ota.md)
-fleet-inventory.json         inventory of all discovered devices (sanitized MACs)
 firmware-versions.json       StatusFWR.Version shapes with their source (capture, Tasmota source line, field report) and the expected identity
 devices/<topic>/             one dir per captured device
    status-0.json ... status-11.json   `Status 0` and `Status N` individually (Status 12 skipped)
@@ -31,12 +29,12 @@ devices/<topic>/             one dir per captured device
    setoption-0.json setoption-65.json seriallog.json webserver.json fallbacktopic.json loglevel.json (=WebLog)
    gpio.json gpios.json energy-status.json (=Status 10 again)
    unknown-foobar.json   `FooBar` -> unknown shape      empty-cmnd.json  `cmnd=`      backlog-empty.json
-   <name>.headers        raw HTTP response headers of every request
+   <name>.headers        raw HTTP response headers of every request (evidence only, no test reads them)
    root.html root.headers root-title.txt root-footer.txt   GET /   (footer = version/image string)
-   notfound.body notfound.headers   GET /nonexistent (404)         up.html up.headers   GET /up (upgrade form)
+   notfound.body notfound.headers   GET /nonexistent (404, evidence only)   up.html up.headers   GET /up (upgrade form)
 mqtt/capture.txt             ~6.7 min of `tele/#`, `stat/#`, `tasmota/discovery/#`; format  time|retained|topic|payload
 mqtt/discovery-retained.jsonl  retained discovery configs seen at connect
-mqtt/samples/<type>.txt      first sample per topic per message type
+mqtt/samples/                stat-RESULT.txt (captured RESULT replies, read by internal/mqttcmd) and discovery-sensors.txt (read by internal/simulator)
 mqtt/synthetic-no-discovery.txt  SYNTHETIC (fake values): devices without tasmota/discovery (LWT, INFO1..3, STATE, STATUS5 incl. Ethernet)
 profiles/<name>/             SYNTHETIC: `profile.json` = a real capture (`base`) plus text replacements, read by internal/simulator (most have a README)
 localized-root/              SYNTHETIC main pages (GET /) of localized web UI builds, de_DE and fr_FR (section 9)
@@ -45,6 +43,10 @@ firmware-headers/            first 32 bytes of the v16.0.0 release images (chip 
 firmware-upstream/           real ota.tasmota.com listings and a reduced GitHub releases reply for internal/firmware (see its README)
 tasmoadmin/                  SYNTHETIC TasmoAdmin sample data (devices.csv, MyConfig.json) for the import
 ```
+
+`internal/simulator` loads each `devices/<topic>/` directory whole but looks files up by fixed names, so the `.headers` and
+`notfound` files are reference capture for the facts below, not fixtures; keep them.
+
 Raw files contain exactly what the device sent (JSON on one line, no trailing newline), after sanitising (section 7).
 
 ## 3. Observed API facts (OBS)
@@ -173,6 +175,8 @@ written, uploaded, deleted or restarted. Facts they show (`internal/simulator` r
 * ESP8266 1 MB build: `UfsType` and `Ufs` -> `{"Command":"Unknown","Input":"UFSTYPE"}` / `"UFS"`.
 * Not captured (would write or expose secrets): `POST /ufsu`, SD card, `/tlskey`, `.settings*` downloads, throughput of a large file
   (the only file is 299 B). The device name and IP in `ufsd-page.html` are replaced like in section 7.
+* Evidence only, no test reads them: `download-file.headers`, `download-missing.txt`, `list-root-with-dot-files.json` and
+  `ufsd-page.headers` in `esp32-littlefs/`, `ufs.json` in `esp8266-1m/`. Keep them as the capture behind the facts above.
 
 ## 9. Localized main pages, 2026-11-05 (#468)
 

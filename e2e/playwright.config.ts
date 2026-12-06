@@ -10,7 +10,8 @@ import { defineConfig, devices } from "@playwright/test";
 // comparison against the design prototype (make visual, not part of CI, plan decision D7); "docs"
 // writes the style guide's screenshots into docs/design/styleguide (make styleguide-docs, D18); "demo"
 // builds the static demo for GitHub Pages and the README media (make demo). The
-// visual and docs projects render with the flags the references were made with (design/v2/ref HOWTO.md).
+// visual and docs projects render with the flags the references were made with (HOWTO.md of the reference set,
+// outside the repository, see design/v2/README.md).
 const visualSpecs = /visual-(v2|selftest|parity)\.spec\.ts$/;
 const docsSpecs = /styleguide-docs\.spec\.ts$/;
 const demoSpecs = /demo-site\.spec\.ts$/;
