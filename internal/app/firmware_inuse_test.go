@@ -51,12 +51,15 @@ func TestJobsByArtifactPassesLookupErrors(t *testing.T) {
 // planning finishes. An upload cannot be downloaded again, so the cache would
 // delete the only copy and the job would fail later. Both the upload and its
 // minimal copy (same key) must be held, by every job that names the key, and an
-// unrelated upload must stay deletable.
+// unrelated upload must stay deletable. Job 10 is already planned: its
+// TargetArtifact is the upload itself and it also matches by key, and it must
+// be named once, not twice, in the refusal text.
 func TestJobsByArtifactHoldsTheCustomImageOfAnUnplannedJob(t *testing.T) {
 	got, err := jobsByArtifact(fakeJobs{
 		jobs: []model.Job{
 			{ID: 7, State: model.JobScheduled, TargetCustom: "abc"},
 			{ID: 8, State: model.JobQueued, TargetCustom: "abc"},
+			{ID: 10, State: model.JobSetOtaURL, TargetArtifact: 20, TargetCustom: "abc"},
 			{ID: 9, State: model.JobQueued, TargetRelease: "16.0.0"}, // upstream job: no custom key
 		},
 		arts: []model.Artifact{
@@ -70,27 +73,14 @@ func TestJobsByArtifactHoldsTheCustomImageOfAnUnplannedJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []model.ArtifactID{20, 21} {
-		if !slices.Equal(got[id], []model.JobID{7, 8}) {
-			t.Errorf("artifact %d held by %v, want jobs 7 and 8", id, got[id])
+		held := slices.Clone(got[id])
+		slices.Sort(held) // the order of the names is not part of the rule
+		if !slices.Equal(held, []model.JobID{7, 8, 10}) {
+			t.Errorf("artifact %d held by %v, want jobs 7, 8 and 10 once each", id, got[id])
 		}
 	}
 	if len(got) != 2 {
 		t.Fatalf("got %v, want only the artifacts of key abc", got)
-	}
-}
-
-// Why (#1635): after planning TargetArtifact is the upload itself; the same job
-// must not appear twice in the refusal text.
-func TestJobsByArtifactNamesAJobOncePerArtifact(t *testing.T) {
-	got, err := jobsByArtifact(fakeJobs{
-		jobs: []model.Job{{ID: 7, TargetArtifact: 20, TargetCustom: "abc"}},
-		arts: []model.Artifact{{ID: 20, Source: firmware.CustomSource, Custom: "abc"}},
-	})(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got[20], []model.JobID{7}) {
-		t.Fatalf("got %v, want job 7 once", got[20])
 	}
 }
 
