@@ -246,9 +246,10 @@ func (c *Channel) doAll(ctx context.Context, d model.Device, cmd string, loose b
 		return nil, fmt.Errorf("%w: %s not sent: %w", tasmota.ErrUnreachable, req.name, err)
 	}
 	var raw json.RawMessage
+	var owed []*request // Backlog parts that still owe their reply
 	switch {
 	case req.backlog != nil:
-		raw, err = c.collectBacklog(ctx, w, req)
+		raw, owed, err = c.collectBacklog(ctx, w, req)
 	case req.confirm != nil:
 		if err = c.sendConfirm(ctx, d.Topic, req); err == nil {
 			raw, err = c.collect(ctx, w, req, loose)
@@ -273,15 +274,21 @@ func (c *Channel) doAll(ctx context.Context, d model.Device, cmd string, loose b
 		// A part answered with a failure and collectBacklog gave up at once, but Tasmota keeps working through the rest of
 		// the queue and publishes its replies afterwards. Keep the topic until they have come, or the next command on it
 		// takes one as its own answer (#1362).
-		c.holdBacklogTail(d.Topic, w, req, release)
+		c.holdBacklogTail(d.Topic, w, req, owed, release)
 		return nil, err
 	}
 	var more []json.RawMessage
 	if err == nil && window > 0 {
 		more, err = c.moreReplies(ctx, w, req, loose, published, window) // the topic stays ours meanwhile
 	}
-	c.setWaiter(d.Topic, nil)
-	release()
+	if len(owed) > 0 {
+		// The Backlog ended on its quiet timer (or at BacklogMax) while parts still owe their reply: the part behind a
+		// Delay N answers N x 100 ms later. Keep the topic until it has come, or the next command takes it (#1362).
+		c.holdBacklogTail(d.Topic, w, req, owed, release)
+	} else {
+		c.setWaiter(d.Topic, nil)
+		release()
+	}
 	if err != nil {
 		return nil, err // a window cut short included: the replies heard so far are not every reply
 	}
@@ -395,14 +402,26 @@ func (c *Channel) holdUntilLate(topic string, w *waiter, req *request, release f
 	}()
 }
 
-// holdBacklogTail is holdUntilLate for a Backlog that ended on a failed part: the parts behind it still run and answer,
-// each 200 ms apart by default, so it drops every reply that matches a part until BacklogQuiet passes without one
-// (a part with no reply, e.g. Delay, ends it the same way), BacklogMax at the latest. The topic is released by a goroutine.
-func (c *Channel) holdBacklogTail(topic string, w *waiter, req *request, release func()) {
+// holdBacklogTail is holdUntilLate for a Backlog that ended while owed parts had not answered (owedParts): on a failed
+// part, or on the quiet timer or at BacklogMax with a part behind a Delay still to run (#1362). The parts still run and
+// answer, each 200 ms apart by default and a Delay N later, so it drops every message that matches a part and starts the
+// window again: BacklogQuiet plus the Delay sum of the Backlog (backlogDelay) while an owed part has not answered, then
+// BacklogQuiet alone. It does not end on the last owed reply: a default Tasmota publishes stat/<t>/POWERn right after
+// the RESULT of a Power part (MqttPublishPowerState, SetOption90 0), and that echo would answer the next Power command.
+// BacklogMax from the start of the hold at the latest, or when the device goes offline or the channel closes. The topic
+// is released by a goroutine.
+func (c *Channel) holdBacklogTail(topic string, w *waiter, req *request, owed []*request, release func()) {
+	delay := backlogDelay(req)
+	window := func() time.Duration {
+		if len(owed) > 0 {
+			return c.o.BacklogQuiet + delay
+		}
+		return c.o.BacklogQuiet
+	}
 	go func() {
 		defer release()
 		defer c.setWaiter(topic, nil)
-		quiet := time.NewTimer(c.o.BacklogQuiet)
+		quiet := time.NewTimer(window())
 		defer quiet.Stop()
 		limit := time.NewTimer(c.o.BacklogMax)
 		defer limit.Stop()
@@ -410,7 +429,8 @@ func (c *Channel) holdBacklogTail(topic string, w *waiter, req *request, release
 			select {
 			case m := <-w.ch:
 				if req.matchesAny(m) {
-					quiet.Reset(c.o.BacklogQuiet) // a late reply, dropped; more may follow
+					owed = answered(owed, m)
+					quiet.Reset(window()) // a late reply, dropped; more may follow
 				}
 			case <-w.off:
 				return
@@ -423,6 +443,17 @@ func (c *Channel) holdBacklogTail(topic string, w *waiter, req *request, release
 			}
 		}
 	}()
+}
+
+// answered removes from owed the first part that m answers, matched strictly as collectBacklog's assign does: the loose
+// match that decides what the hold drops could take another part's reply for this one.
+func answered(owed []*request, m mqttbus.Message) []*request {
+	for i, sub := range owed {
+		if _, ok := sub.match(m, false); ok {
+			return append(owed[:i:i], owed[i+1:]...)
+		}
+	}
+	return owed
 }
 
 // collect waits for the one reply of a single command.
