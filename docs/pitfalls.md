@@ -347,18 +347,21 @@ means nothing stops you: you have to know it. The full working rules are in
   line about its error run under `context.WithoutCancel(r.Context())`, as `auditCustomUse` does; work that talks to a
   device also gets its own timeout (`refreshTimeout`), because the browser's patience no longer bounds it. Reads that
   only build the answer stay on `r.Context()`. Bulk power stops with the browser on purpose
-  (`power.go`, "switch nothing more") and must stay that way. Writes of the same shape that this change left alone:
-  `settingsApply` (apply, then persist) and `deviceDelete` (delete the backups, then the device) can leave a half-done
-  state; `importApply`, `discoveryAcceptSelected`, `discoveryDismissSelected`, `firmwareDeleteSelected` and
-  `backupDeleteSelected` stop between items. Single accepted writes still on `r.Context()` (one store call, so
+  (`power.go`, "switch nothing more") and must stay that way. `deviceDelete` (delete the backups, then the device),
+  `backupDeleteSelected` and `backupDelete` (`DeleteRun`: each file, then its row, then audit) followed in #1534 and use
+  `bulkWork(r)`. Writes of the same shape that are still open: `settingsApply` (apply, then persist) can leave a
+  half-done state; `importApply`, `discoveryAcceptSelected`, `discoveryDismissSelected` and `firmwareDeleteSelected`
+  stop between items. Single accepted writes still on `r.Context()` (one store call, so
   nothing is left half done, but the write is lost when the browser leaves): `SetBuildMemory` and its
-  `device.build_forgotten` audit (`updates.go`), `SetKept` (`backupkeep.go`), `DeleteRun` (`backupadmin.go`),
+  `device.build_forgotten` audit (`updates.go`), `SetKept` (`backupkeep.go`),
   `devicemqttpw.go`, `policyrules.go`, `policyrules_ops.go`, `policylive_pause.go`, `sysconfig.go` and `syspush.go`.
 - **Enforced:** `TestBulkDeleteFinishesWhenTheBrowserLeaves`, `TestCancelFinishesWhenTheBrowserLeaves`,
   `TestRefreshIdentityFinishesWhenTheBrowserLeaves`, `TestNameAnswersAreStoredWhenTheBrowserLeaves`,
   `TestSortChoiceIsSavedWhenTheBrowserLeaves`, `TestSavePrefIsStoredWhenTheBrowserLeaves`,
   `TestNewsSeenIsStoredWhenTheBrowserLeaves`, `TestRefreshIdentityBoundExpiredSaysTheDeviceTookTooLong` and
-  `TestWorkErrorAfterTheBrowserLeftStillWarns` in `internal/web`; otherwise convention.
+  `TestWorkErrorAfterTheBrowserLeftStillWarns`, `TestDeviceDeleteWithBackupsFinishesWhenTheBrowserLeaves`,
+  `TestDeleteSelectedRunsFinishWhenTheBrowserLeaves`, `TestDeleteRunFinishesWhenTheBrowserLeaves` and
+  `TestDeleteWorkErrorAfterTheBrowserLeftStillLogsAtError` in `internal/web`; otherwise convention.
 
 ## Tests
 

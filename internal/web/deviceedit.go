@@ -364,21 +364,25 @@ func (h *handler) deviceDelete(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("backups") == "delete" {
 		choice = "delete"
 	}
+	// Accepted: the backups and the device go together whether or not the browser still waits, or a request that
+	// ended between the two steps would leave the device without its backups (#1534). The errors are logged with
+	// this context too, so a real one keeps its level.
+	ctx := bulkWork(r)
 	backupsGone := false
 	if choice == "delete" {
 		if del, ok := h.backupBulkDeleter(); ok {
-			if _, err := h.d.Inventory.Get(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+			if _, err := h.d.Inventory.Get(ctx, id); errors.Is(err, store.ErrNotFound) {
 				h.notFoundDevice(w, r)
 				return
 			}
-			if _, err := del.DeleteAll(r.Context(), actor(r), id); err != nil {
-				h.fail(w, r, err)
+			if _, err := del.DeleteAll(ctx, actor(r), id); err != nil {
+				h.fail(w, r.WithContext(ctx), err)
 				return
 			}
 			backupsGone = true
 		}
 	}
-	switch err := h.d.Inventory.DeleteWith(r.Context(), actor(r), id, inventory.DeleteOptions{Backups: choice}); {
+	switch err := h.d.Inventory.DeleteWith(ctx, actor(r), id, inventory.DeleteOptions{Backups: choice}); {
 	case errors.Is(err, store.ErrNotFound):
 		h.notFoundDevice(w, r)
 	case errors.Is(err, store.ErrDeviceBusy):
@@ -395,7 +399,7 @@ func (h *handler) deviceDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		h.renderRefusedBusy(w, r, id, hold)
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r.WithContext(ctx), err)
 	default:
 		redirect(w, r, "/devices?ok=deleted")
 	}

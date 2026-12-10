@@ -73,12 +73,13 @@ func (h *handler) backupDelete(w http.ResponseWriter, r *http.Request) {
 		h.notFound(w, r)
 		return
 	}
-	d, err := adm.DeleteRun(r.Context(), actor(r), model.BackupID(n))
+	ctx := bulkWork(r) // accepted: files, row and audit record all happen whether or not the browser still waits (#1534)
+	d, err := adm.DeleteRun(ctx, actor(r), model.BackupID(n))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		h.notFound(w, r)
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r.WithContext(ctx), err)
 	default:
 		h.backupDeleted(d)
 		// A backup of a deleted device is listed on Devices -> Backups: back there.

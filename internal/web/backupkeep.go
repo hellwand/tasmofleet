@@ -135,14 +135,15 @@ func (h *handler) backupDeleteSelected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	del, _ := h.backupBulkDeleter()
-	d, err := del.DeleteRuns(r.Context(), actor(r), id, ids)
+	ctx := bulkWork(r) // accepted: every selected run goes whether or not the browser still waits (#1534)
+	d, err := del.DeleteRuns(ctx, actor(r), id, ids)
 	switch {
 	case errors.Is(err, backup.ErrNothingSelected):
 		nothingBack(w, r, devPath(id, "/backups"), "selected")
 	case errors.Is(err, backup.ErrForeignBackup), errors.Is(err, store.ErrNotFound):
 		h.notFound(w, r)
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r.WithContext(ctx), err)
 	default:
 		h.backupDeleted(d)
 		redirect(w, r, fmt.Sprintf("/devices/%d/backups?ok=deleted&n=%d", id, d.Runs))
