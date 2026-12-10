@@ -43,6 +43,10 @@ var (
 	ErrOTAActive      = errors.New("restore: a firmware update of this device is active")
 )
 
+// errMACChanged is the refusal when the device at the address no longer reports the MAC the admin confirmed
+// (StartOptions.ExpectMAC): one text for the restore's trust on first use and the replace's preview binding.
+var errMACChanged = fmt.Errorf("%w: the device at the address no longer reports the MAC you confirmed", ErrIdentity)
+
 // OverrideError is returned when a restore needs the admin's explicit
 // confirmation for risks that are not certain: StartOptions waives exactly
 // the listed ones, nothing else.
@@ -53,7 +57,8 @@ type OverrideError struct {
 	// compared) while the device's HTTP API does not answer, which could cut TasmoFleet off from it.
 	Lockout bool
 	// MAC is set when the device has no stored MAC and the admin has not yet
-	// confirmed the one it reports (StartOptions.ExpectMAC).
+	// confirmed the one it reports, or when a replace was started without the
+	// previewed MAC of the replacement hardware (StartOptions.ExpectMAC).
 	MAC    string
 	Detail string
 }
@@ -65,9 +70,9 @@ type StartOptions struct {
 	AllowMajorChange   bool
 	AllowUnknownFamily bool
 	AllowMQTTLockout   bool // accept the MQTT lockout risk (restore over MQTT while HTTP does not answer)
-	// ExpectMAC is the MAC the admin saw and confirmed for a device that has
-	// no stored MAC (trust on first use). The live MAC must still be this one
-	// when the restore starts, or it is refused.
+	// ExpectMAC is the MAC the admin saw and confirmed: for a restore of a device that has no stored MAC (trust on
+	// first use), and for every replace, the replacement hardware's MAC the preview showed (R21). The live MAC must
+	// still be this one when the job starts, or it is refused; a replace without it is refused too.
 	ExpectMAC string
 	// ConfirmedFiles is the number of files the confirmation page said the restore writes first. Files
 	// are written only when the plan at run time has exactly that many (a page that showed none cannot

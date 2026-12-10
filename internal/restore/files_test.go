@@ -383,7 +383,7 @@ func TestReplaceOntoAFreshDeviceWritesFilesAndReportsMissingFolders(t *testing.T
 	e.breakOld(t)
 	newTarget := tasmota.TargetFor(model.Device{Address: e.newHost, Port: e.newPort})
 
-	job, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ConfirmedFiles: 3})
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ExpectMAC: e.newMAC, ConfirmedFiles: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestReplaceFilesFailureLeavesTheEntryAlone(t *testing.T) {
 		}
 		return nil
 	}
-	job, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ConfirmedFiles: 3})
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ExpectMAC: e.newMAC, ConfirmedFiles: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -804,7 +804,7 @@ func TestReplaceIdentityLostAfterFilesIsNotUnchanged(t *testing.T) {
 		}
 	}
 	done := e.finish(t, func() store.RestoreID {
-		j, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ConfirmedFiles: 3})
+		j, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ExpectMAC: e.newMAC, ConfirmedFiles: 3})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -229,7 +229,7 @@ func TestReplaceWizardRefusalsAndOneConfirmation(t *testing.T) {
 	if resp, _ := e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}}); resp.StatusCode != 422 || len(rr.started) != 0 {
 		t.Errorf("without the tick: %d, started %v", resp.StatusCode, rr.started)
 	}
-	resp, _ := e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "port": {"8080"}, "backup": {"4"}, "confirm": {"1"}, "major_ok": {"1"}})
+	resp, _ := e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "port": {"8080"}, "backup": {"4"}, "confirm": {"1"}, "major_ok": {"1"}, "expect_mac": {"aa:bb:cc:00:00:09"}})
 	if resp.StatusCode != 303 || !strings.HasSuffix(resp.Header.Get("Location"), "/restores/7") {
 		t.Fatalf("start: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -332,8 +332,8 @@ func TestReplaceConfirmationCarriesTheFileCount(t *testing.T) {
 	if !strings.Contains(body, `name="files" value="2"`) {
 		t.Errorf("form lacks the file count:\n%s", body)
 	}
-	e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "confirm": {"1"}, "files": {"2"}})
-	e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "confirm": {"1"}})
+	e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "confirm": {"1"}, "files": {"2"}, "expect_mac": {"aa:bb:cc:00:00:09"}})
+	e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "confirm": {"1"}, "expect_mac": {"aa:bb:cc:00:00:09"}})
 	if len(rr.opts) != 2 || rr.opts[0].ConfirmedFiles != 2 || rr.opts[1].ConfirmedFiles != 0 {
 		t.Errorf("options: %+v", rr.opts)
 	}
@@ -342,5 +342,50 @@ func TestReplaceConfirmationCarriesTheFileCount(t *testing.T) {
 	_, off := e.do(t, "GET", "/devices/1/replace/preview?address=10.0.0.9", "admin", nil)
 	if !strings.Contains(off, "damaged or missing") || !strings.Contains(off, `name="files" value="0"`) {
 		t.Errorf("reason missing:\n%s", off)
+	}
+}
+
+// Why (#1417, R21): the person confirms the replacement board the preview named by its MAC. The confirmation must
+// carry that MAC to the start, or a lease change between preview and POST makes another board take the old device's
+// configuration and credentials. A start refused because another board answers now is a fixed sentence (no device
+// text) that says nothing was changed; a confirmation without the MAC (a page from before the binding) shows the
+// preview again with the MAC to confirm, not a risk that is not there.
+func TestReplaceConfirmationCarriesThePreviewedMAC(t *testing.T) {
+	e, _, rr := newAdminEnv(t)
+	_, body := e.do(t, "GET", "/devices/1/replace/preview?address=10.0.0.9", "admin", nil)
+	if !strings.Contains(body, `name="expect_mac" value="aa:bb:cc:00:00:09"`) {
+		t.Errorf("form lacks the previewed MAC:\n%s", body)
+	}
+	confirm := url.Values{"address": {"10.0.0.9"}, "confirm": {"1"}, "expect_mac": {"aa:bb:cc:00:00:09"}}
+	if resp, _ := e.do(t, "POST", "/devices/1/replace", "admin", confirm); resp.StatusCode != 303 || len(rr.opts) != 1 || rr.opts[0].ExpectMAC != "aa:bb:cc:00:00:09" {
+		t.Fatalf("start: %d, options %+v", resp.StatusCode, rr.opts)
+	}
+
+	rr.startErr = errors.Join(restore.ErrIdentity, errors.New("dial tcp 10.1.2.3: secret-detail"))
+	resp, body := e.do(t, "POST", "/devices/1/replace", "admin", confirm)
+	if resp.StatusCode != 422 || !strings.Contains(body, "Another device answers at this address now") || !strings.Contains(body, "Nothing was changed") || strings.Contains(body, "secret-detail") {
+		t.Errorf("another board: %d\n%s", resp.StatusCode, body)
+	}
+
+	rr.startErr = &restore.OverrideError{MAC: "aa:bb:cc:00:00:09", Detail: "confirm MAC"}
+	delete(confirm, "expect_mac")
+	resp, body = e.do(t, "POST", "/devices/1/replace", "admin", confirm)
+	if resp.StatusCode != 422 || !strings.Contains(body, `name="expect_mac" value="aa:bb:cc:00:00:09"`) ||
+		!strings.Contains(body, "check the new device and its MAC below") || strings.Contains(body, "confirm the risk named below") {
+		t.Errorf("confirmation without the MAC: %d\n%s", resp.StatusCode, body)
+	}
+}
+
+// Why (#1417): when the start asks for a fresh confirmation but the follow-up preview is refused (here the old device
+// answers again), there is no preview to confirm. The page must name the real reason, not point at a device and MAC
+// "below" that it cannot draw, or the person is left with an empty page and no way forward.
+func TestReplaceReconfirmationNamesTheRefusalWhenThePreviewFails(t *testing.T) {
+	e, _, rr := newAdminEnv(t)
+	rr.startErr = &restore.OverrideError{MAC: "aa:bb:cc:00:00:09", Detail: "confirm MAC"}
+	rr.prevErr = restore.ErrOldReachable
+	resp, body := e.do(t, "POST", "/devices/1/replace", "admin", url.Values{"address": {"10.0.0.9"}, "confirm": {"1"}})
+	if resp.StatusCode != 422 || !strings.Contains(body, "The old device still answers at its address") ||
+		strings.Contains(body, "check the new device and its MAC below") || strings.Contains(body, `name="expect_mac"`) {
+		t.Errorf("re-confirmation after a refused preview: %d\n%s", resp.StatusCode, body)
 	}
 }

@@ -167,7 +167,8 @@ func (h *handler) renderReplace(w http.ResponseWriter, r *http.Request, status i
 		if pv.Detail != "" {
 			rv.Warnings = append(rv.Warnings, sentence(pv.Detail))
 		}
-		rv.Hidden = []ui.KVRow{{Key: "address", Value: p.Address}, {Key: "port", Value: p.Port}, {Key: "backup", Value: bkStr(pv.Backup.ID)}, {Key: "files", Value: strconv.Itoa(confirmedFiles(pv.Files))}}
+		rv.Hidden = []ui.KVRow{{Key: "address", Value: p.Address}, {Key: "port", Value: p.Port}, {Key: "backup", Value: bkStr(pv.Backup.ID)}, {Key: "files", Value: strconv.Itoa(confirmedFiles(pv.Files))},
+			{Key: "expect_mac", Value: pv.New.MAC}} // R21: the start is bound to the board this preview names
 		if pv.Major {
 			rv.Hidden = append(rv.Hidden, ui.KVRow{Key: "major_ok", Value: "1"})
 		}

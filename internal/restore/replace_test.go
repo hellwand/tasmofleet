@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -105,7 +106,7 @@ func TestReplaceRoundTripAgainstSimulator(t *testing.T) {
 	e.newSim.SetConfigDump(e.dumpB) // the factory configuration of the new board
 	e.breakOld(t)
 
-	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestReplaceRefusedWhileTheOldDeviceIsReachable(t *testing.T) {
 	e := newReplaceFlow(t, "15.6.0", "15.6.0", simulator.ProfileESP8266_4M)
 	e.dumpBackup(t, e.dumpA)
 	e.newSim.SetConfigDump(e.dumpB)
-	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 	if !errors.Is(err, ErrOldReachable) {
 		t.Fatalf("err = %v, want ErrOldReachable", err)
 	}
@@ -168,7 +169,7 @@ func TestReplaceWithAnotherChipFamilyIsRefusedForGood(t *testing.T) {
 	e := newReplaceFlow(t, "15.6.0", "15.6.0", simulator.ProfileESP32)
 	e.dumpBackup(t, e.dumpA)
 	e.breakOld(t)
-	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowMajorChange: true, AllowUnknownFamily: true})
+	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowMajorChange: true, AllowUnknownFamily: true})
 	if !errors.Is(err, ErrFamilyMismatch) {
 		t.Fatalf("err = %v, want ErrFamilyMismatch", err)
 	}
@@ -187,7 +188,7 @@ func TestReplaceRefusesHardwareThatIsAlreadyInTheInventory(t *testing.T) {
 	if _, err := e.st.CreateDevice(t.Context(), model.Device{Name: "spare", Address: e.newHost, Port: e.newPort, MAC: e.newMAC}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 	if !errors.Is(err, ErrCandidateBound) {
 		t.Fatalf("err = %v, want ErrCandidateBound", err)
 	}
@@ -198,7 +199,7 @@ func TestReplaceRefusesHardwareThatIsAlreadyInTheInventory(t *testing.T) {
 	if _, err := e2.st.CreateDevice(t.Context(), model.Device{Name: "squatter", Address: e2.newHost, Port: e2.newPort}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e2.m.StartReplace(t.Context(), "alice", e2.req(0), StartOptions{AllowUnknownFamily: true}); !errors.Is(err, ErrCandidateBound) {
+	if _, err := e2.m.StartReplace(t.Context(), "alice", e2.req(0), StartOptions{ExpectMAC: e2.newMAC, AllowUnknownFamily: true}); !errors.Is(err, ErrCandidateBound) {
 		t.Fatalf("address taken by another entry: %v", err)
 	}
 	if n := len(e.cl.sent("RestoreConfig")) + len(e2.cl.sent("RestoreConfig")); n != 0 {
@@ -239,13 +240,13 @@ func TestReplaceFirmwareRules(t *testing.T) {
 			t.Fatalf("preview: %+v %v", p, err)
 		}
 		var need *OverrideError
-		if _, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true}); !errors.As(err, &need) || !need.Major {
+		if _, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true}); !errors.As(err, &need) || !need.Major {
 			t.Fatalf("without the tick: %v", err)
 		}
 		if n := len(e.cl.sent("RestoreConfig")); n != 0 {
 			t.Errorf("restore upload sent %d times before the tick", n)
 		}
-		if _, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowMajorChange: true, AllowUnknownFamily: true}); err != nil {
+		if _, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowMajorChange: true, AllowUnknownFamily: true}); err != nil {
 			t.Fatalf("with the tick: %v", err)
 		}
 		e.m.Wait()
@@ -279,7 +280,7 @@ func TestReplaceSwapConflictFailsAndLeavesTheEntryAlone(t *testing.T) {
 			}
 		}
 	}
-	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestReplaceWithoutAProvenRestartNeverSwaps(t *testing.T) {
 				return nil
 			}
 			e.m.o.RebootTimeout = 600 * time.Millisecond
-			job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+			job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -350,7 +351,7 @@ func TestReplaceChecksTheNewBoardsMACAgainBeforeSending(t *testing.T) {
 			e.setStatus("aa:bb:cc:dd:ee:ff", "")
 		}
 	}
-	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,6 +361,125 @@ func TestReplaceChecksTheNewBoardsMACAgainBeforeSending(t *testing.T) {
 	}
 	if n := len(e.cl.sent("RestoreConfig")); n != 0 {
 		t.Errorf("restore upload sent %d times", n)
+	}
+}
+
+// auditHook runs f when the restore manager audits action, after recording it: replace.start is audited once the
+// start has passed its checks and before the job runs, so a test can change the device there.
+type auditHook struct {
+	*auditSink
+	action string
+	f      func()
+}
+
+func (a auditHook) Record(ctx context.Context, e model.AuditEvent) {
+	a.auditSink.Record(ctx, e)
+	if e.Action == a.action {
+		a.f()
+	}
+}
+
+// Why (#1417, R21): the start checks the previewed MAC, but the job runs after it. When another board takes the
+// address in between, its dump must not be filed under the entry as the replacement hardware's own configuration
+// (the job's PreBackupID, its rollback target, holding the other board's credentials). The MAC is checked again
+// before that backup: the job fails at the backup step and stores no backup, sends nothing.
+func TestReplaceTakesNoBackupOfABoardThatTookTheAddressAfterTheStart(t *testing.T) {
+	// Serial on purpose: breakOld closes a simulator and needs its freed port to stay dead (pitfall #39); serial tests finish before any parallel test of this package starts.
+	e := newReplaceFlow(t, "15.6.0", "15.6.0", simulator.ProfileESP8266_4M)
+	e.dumpBackup(t, e.dumpA)
+	e.breakOld(t)
+	before, err := e.st.ListBackups(t.Context(), e.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m.o.Audit = auditHook{auditSink: e.audit, action: "replace.start", f: func() { e.setStatus("aa:bb:cc:00:00:02", "") }}
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := e.finish(t, job.ID)
+	if done.State != store.RestoreFailed || FailedStep(done.Detail) != StepBackup || done.PreBackupID != 0 {
+		t.Fatalf("job: %+v", done)
+	}
+	e.hb.mu.Lock()
+	pre := e.hb.ofCall
+	e.hb.mu.Unlock()
+	after, err := e.st.ListBackups(t.Context(), e.dev)
+	if err != nil || pre != 0 || len(after) != len(before) {
+		t.Errorf("the other board was backed up: %d backup runs, backups %d -> %d (%v)", pre, len(before), len(after), err)
+	}
+	if n := len(e.cl.sent("RestoreConfig")); n != 0 {
+		t.Errorf("restore upload sent %d times", n)
+	}
+}
+
+// Why (#1417, R21): the admin confirms the MAC the preview showed ("the new device (MAC) is backed up first, then
+// receives the configuration"). When a lease change puts another factory-config board behind the address before
+// the confirmation is posted, that board must not get the old device's configuration with its Wi-Fi and MQTT
+// credentials. The start is refused before anything is claimed or created: no job, no safety backup, no upload, no
+// replace.start in the audit. The board the admin confirmed then starts with its MAC in another notation, which
+// proves the comparison is on the normalised MAC and that the refusal left the device lock free and no claim on the
+// confirmed MAC.
+func TestReplaceIsBoundToTheMACThePreviewShowed(t *testing.T) {
+	// Serial on purpose: breakOld closes a simulator and needs its freed port to stay dead (pitfall #39); serial tests finish before any parallel test of this package starts.
+	e := newReplaceFlow(t, "15.6.0", "15.6.0", simulator.ProfileESP8266_4M)
+	e.dumpBackup(t, e.dumpA)
+	e.breakOld(t)
+	pv, err := e.m.PreviewReplace(t.Context(), e.req(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.New.MAC != e.newMAC {
+		t.Fatalf("preview shows %q, the board is %q", pv.New.MAC, e.newMAC)
+	}
+	e.setStatus("aa:bb:cc:00:00:02", "") // another unbound board answers at the address now
+	_, err = e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true, ExpectMAC: pv.New.MAC})
+	if !errors.Is(err, ErrIdentity) {
+		t.Fatalf("err = %v, want ErrIdentity", err)
+	}
+	e.m.Wait()
+	if jobs, err := e.st.ListRestores(t.Context(), e.dev, 10); err != nil || len(jobs) != 0 {
+		t.Errorf("jobs after the refusal: %v %+v", err, jobs)
+	}
+	e.hb.mu.Lock()
+	pre := e.hb.ofCall
+	e.hb.mu.Unlock()
+	if pre != 0 || len(e.cl.sent("RestoreConfig")) != 0 || slices.ContainsFunc(e.audit.actions(), func(a string) bool { return strings.HasPrefix(a, "replace.start:") }) {
+		t.Errorf("the other board was touched: %d safety backups, uploads %v, audit %v", pre, e.cl.sent("RestoreConfig"), e.audit.actions())
+	}
+
+	e.setStatus("", "") // the confirmed board answers again
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true, ExpectMAC: strings.ToUpper(strings.ReplaceAll(pv.New.MAC, ":", ""))})
+	if err != nil {
+		t.Fatalf("the confirmed board is refused: %v", err)
+	}
+	if done := e.finish(t, job.ID); done.State != store.RestoreDone || done.NewMAC != e.newMAC {
+		t.Fatalf("job: %+v", done)
+	}
+}
+
+// Why (#1417): a confirmation without the previewed MAC (a page rendered before the binding existed, or a hand-made
+// POST) binds nothing, so it must not start. It is refused like a changed risk, naming the MAC that answers now, so
+// the page shows the preview again for a fresh confirmation; it is not the "another device answers" refusal.
+func TestReplaceWithoutThePreviewedMACAsksToPreviewAgain(t *testing.T) {
+	// Serial on purpose: breakOld closes a simulator and needs its freed port to stay dead (pitfall #39); serial tests finish before any parallel test of this package starts.
+	e := newReplaceFlow(t, "15.6.0", "15.6.0", simulator.ProfileESP8266_4M)
+	e.dumpBackup(t, e.dumpA)
+	e.breakOld(t)
+	_, err := e.m.StartReplace(t.Context(), "alice", e.req(0), StartOptions{AllowUnknownFamily: true})
+	var need *OverrideError
+	if !errors.As(err, &need) || need.MAC != e.newMAC || need.Major || need.Family || errors.Is(err, ErrIdentity) {
+		t.Fatalf("err = %v (%+v), want an OverrideError that names %s", err, need, e.newMAC)
+	}
+	e.m.Wait()
+	if jobs, err := e.st.ListRestores(t.Context(), e.dev, 10); err != nil || len(jobs) != 0 {
+		t.Errorf("jobs after the refusal: %v %+v", err, jobs)
+	}
+	e.hb.mu.Lock()
+	pre := e.hb.ofCall
+	e.hb.mu.Unlock()
+	if pre != 0 || len(e.cl.sent("RestoreConfig")) != 0 || slices.ContainsFunc(e.audit.actions(), func(a string) bool { return strings.HasPrefix(a, "replace.start:") }) {
+		t.Errorf("the board was touched: %d safety backups, uploads %v, audit %v", pre, e.cl.sent("RestoreConfig"), e.audit.actions())
 	}
 }
 
@@ -560,7 +680,7 @@ func TestReplaceKeepsItsSourceBackupThroughTheRetentionOfItsOwnBackups(t *testin
 	e.bk.SetRetention(1, 0)
 	e.newSim.SetConfigDump(e.dumpB)
 	e.breakOld(t)
-	job, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{AllowUnknownFamily: true})
+	job, err := e.m.StartReplace(t.Context(), "alice", e.req(a.ID), StartOptions{ExpectMAC: e.newMAC, AllowUnknownFamily: true})
 	if err != nil {
 		t.Fatal(err)
 	}

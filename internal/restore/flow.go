@@ -579,7 +579,7 @@ func (m *Manager) adoptMAC(ctx context.Context, actor string, dev *model.Device,
 		return &OverrideError{MAC: mac, Detail: fmt.Sprintf("the device at %s reports MAC %s; confirm it as the identity of %s", dev.Address, mac, dev.Name)}
 	}
 	if transport.NormMAC(expect) != transport.NormMAC(mac) {
-		return fmt.Errorf("%w: the device at the address no longer reports the MAC you confirmed", ErrIdentity)
+		return errMACChanged
 	}
 	if err := m.o.Hardware.AdoptMAC(ctx, dev.ID, mac); err != nil {
 		if errors.Is(err, store.ErrConflict) {

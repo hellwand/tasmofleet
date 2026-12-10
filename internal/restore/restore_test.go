@@ -880,7 +880,7 @@ func TestRestoreAndReplaceTakeTheLockThroughTheGivenAcquire(t *testing.T) {
 	}
 	r := newReplaceFlow(t, "15.6.0", "15.6.0", simulator.ProfileESP8266_4M)
 	r.m.o.Acquire = stillHeld
-	if _, err := r.m.StartReplace(t.Context(), "alice", r.req(0), StartOptions{AllowUnknownFamily: true}); !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "broker read") {
+	if _, err := r.m.StartReplace(t.Context(), "alice", r.req(0), StartOptions{ExpectMAC: r.newMAC, AllowUnknownFamily: true}); !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "broker read") {
 		t.Fatalf("replace: %v, want refused by the given Acquire", err)
 	}
 	if strings.Join(owners, ",") != "restore,replace" {

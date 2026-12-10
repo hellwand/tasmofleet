@@ -433,6 +433,16 @@ func (m *Manager) StartReplace(ctx context.Context, actor string, req ReplaceReq
 	if err != nil {
 		return Job{}, err
 	}
+	// R21: the start is bound to the replacement hardware the admin confirmed in the preview, not to whatever
+	// answers at the address now (a lease change, a second spare board). Refused before the claim, the job and
+	// the safety backup.
+	switch transport.NormMAC(opt.ExpectMAC) {
+	case "":
+		return Job{}, &OverrideError{MAC: p.cand.MAC, Detail: fmt.Sprintf("the new device at %s reports MAC %s; confirm it as the replacement", p.cand.Address, p.cand.MAC)}
+	case transport.NormMAC(p.cand.MAC):
+	default:
+		return Job{}, errMACChanged
+	}
 	if need := (OverrideError{Major: p.need.Major && !opt.AllowMajorChange, Family: p.need.Family && !opt.AllowUnknownFamily, Detail: p.need.Detail}); need.Major || need.Family {
 		return Job{}, &need
 	}
@@ -516,7 +526,21 @@ func (m *Manager) runReplace(ctx context.Context, j Job, p *replacePlan, confirm
 	bare := model.Device{Address: p.cand.Address, Port: p.cand.Port}
 	target := tasmota.TargetFor(bare)
 
+	stillThere := func() error {
+		// The address may have changed hands since the preview (DHCP).
+		if got, err := m.liveMAC(ctx, bare); err != nil || got != transport.NormMAC(p.cand.MAC) {
+			return errors.New("the device at the address is no longer the replacement device you chose")
+		}
+		return nil
+	}
+
 	m.step(ctx, &j, store.RestoreBackup, "taking a backup of the replacement device")
+	// The backup is filed under the entry as the new hardware's own configuration (PreBackupID, the
+	// rollback target): another board at the address must not be stored as that.
+	if err := stillThere(); err != nil {
+		m.failReplace(ctx, &j, failPreBackupReplace+err.Error())
+		return
+	}
 	pre, err := m.o.Backups.BackupOf(ctx, j.Actor, p.old.ID, bare, backup.NoteReplacementHardware)
 	if err != nil {
 		m.failReplace(ctx, &j, failPreBackupReplace+err.Error())
@@ -528,13 +552,6 @@ func (m *Manager) runReplace(ctx context.Context, j Job, p *replacePlan, confirm
 		}
 	}
 
-	stillThere := func() error {
-		// The address may have changed hands since the preview (DHCP).
-		if got, err := m.liveMAC(ctx, bare); err != nil || got != transport.NormMAC(p.cand.MAC) {
-			return errors.New("the device at the address is no longer the replacement device you chose")
-		}
-		return nil
-	}
 	fo, ferr := m.filesStep(ctx, &j, target, func(context.Context) (string, error) { return p.cand.Identity.Version, nil }, filesVia{}, stillThere, confirmedFiles)
 	if ferr != nil {
 		var ff *failedFiles

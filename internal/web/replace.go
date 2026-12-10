@@ -173,17 +173,25 @@ func (h *handler) replaceRun(w http.ResponseWriter, r *http.Request) {
 		h.renderReplace(w, r, http.StatusUnprocessableEntity, p)
 		return
 	}
-	opt := restore.StartOptions{AllowMajorChange: r.PostFormValue("major_ok") == "1", AllowUnknownFamily: r.PostFormValue("family_ok") == "1", ConfirmedFiles: formCount(r.PostFormValue("files"))}
+	opt := restore.StartOptions{AllowMajorChange: r.PostFormValue("major_ok") == "1", AllowUnknownFamily: r.PostFormValue("family_ok") == "1", ConfirmedFiles: formCount(r.PostFormValue("files")),
+		ExpectMAC: r.PostFormValue("expect_mac")}
 	job, err := h.replacer().StartReplace(r.Context(), actor(r), req, opt)
 	var need *restore.OverrideError
 	switch {
 	case err == nil:
 		redirect(w, r, "/restores/"+strconv.FormatInt(int64(job.ID), 10))
 	case errors.As(err, &need):
-		if pv, perr := h.replacer().PreviewReplace(r.Context(), req); perr == nil {
-			p.Preview = &pv
+		pv, perr := h.replacer().PreviewReplace(r.Context(), req)
+		if perr != nil { // no preview to confirm: name the refusal, not a device "below" that cannot be drawn
+			text, link := h.replaceStartRefusal(r, perr)
+			h.replaceShow(w, r, d, req, p, text, link)
+			return
 		}
+		p.Preview = &pv
 		p.Error = "Something changed since the page was shown: confirm the risk named below."
+		if need.MAC != "" { // a confirmation without the previewed MAC (a page from before the binding)
+			p.Error = "Something changed since the page was shown: check the new device and its MAC below, then confirm again."
+		}
 		h.renderReplace(w, r, http.StatusUnprocessableEntity, p)
 	default:
 		text, link := h.replaceStartRefusal(r, err)
@@ -250,6 +258,8 @@ func replaceRefusal(err error) (int, string, replaceLink) {
 		return http.StatusUnprocessableEntity, "The backup comes from newer firmware than the new device runs. Update the new device first, or use an older backup of this device.", linkBackups
 	case errors.Is(err, restore.ErrNoAddress):
 		return http.StatusUnprocessableEntity, "The address does not resolve to exactly one IP address.", linkNone
+	case errors.Is(err, restore.ErrIdentity): // only the start refuses with it: the board at the address is not the one the preview named
+		return http.StatusUnprocessableEntity, "Another device answers at this address now, not the one the preview showed. Nothing was changed. Choose the new device again.", linkNone
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound, "Not found.", linkNone
 	}
