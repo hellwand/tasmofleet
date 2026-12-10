@@ -694,16 +694,17 @@ export async function menuFloatProblem(summary: Locator): Promise<string | null>
 /**
  * overlayProblems opens every overlay the page has, one at a time (navigation and account menus,
  * the first row menu and every other kind of menu (guard h too), the Columns menu, a changelog dialog, the audit tooltip, a tooltip), runs
- * guard g on each, and closes it again.
+ * guard g on each, and closes it again. It also returns the id of the dialog it opened (null when no opener was visible at that
+ * instant), so a caller that must see a given dialog can tell a lost pass from a pass that never had an opener.
  */
-export async function overlayProblems(page: Page): Promise<GuardResult[]> {
+export async function overlayProblems(page: Page): Promise<{ problems: GuardResult[]; dialog: string | null }> {
   const found: GuardResult[] = [];
   const check = async (what: string) => {
     for (const r of await layoutGuards(page, ["g"])) found.push({ ...r, offenders: r.offenders.map((o) => `${what}: ${o}`) });
   };
   if (await page.locator("dialog[open]").count()) { // a modal dialog is open: nothing behind it can be clicked, the dialog is the overlay
     await check("dialog");
-    return found;
+    return { problems: found, dialog: null }; // not opened by this pass
   }
   const toggles = page.locator("summary.navtop:visible, .user summary:visible, details.navpanel > summary:visible, details.rowmenu > summary:visible, details.umenu > summary:visible, details.colmenu > summary:visible");
   const n = await toggles.count();
@@ -722,11 +723,31 @@ export async function overlayProblems(page: Page): Promise<GuardResult[]> {
     }
     if (!wasOpen) await s.evaluate((e) => ((e.parentElement as HTMLDetailsElement).open = false)); // close without a second click: an open menu may cover its own trigger
   }
-  const opener = page.locator("[data-dialog]:visible").first();
-  if (await opener.count()) {
-    await opener.click();
+  // The first visible dialog opener is found, clicked and read back in ONE page-side step. Counting it and clicking it in two
+  // round trips raced a live page: on a running batch the only opener ("Cancel remaining") is drawn only while the batch runs, the
+  // refresh removed it between the two, and locator.click() waited out the whole test timeout (#1673). Playwright's actionability
+  // checks (scroll into view, hit target) are skipped on purpose: the opener's own click handler is what is under test, not
+  // whether the pointer could reach it. A page with no visible opener at that instant has no dialog pass for this look.
+  let dialog: string | null = null;
+  const opened = await page.evaluate(() => {
+    const visible = (e: Element): boolean => { // the rule of Playwright's :visible
+      if (getComputedStyle(e).display === "contents") return [...e.children].some(visible);
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true });
+    };
+    const el = [...document.querySelectorAll<HTMLElement>("[data-dialog]")].find(visible);
+    if (!el) return null;
+    const id = el.getAttribute("data-dialog")!;
+    el.click(); // dialog.js opens the dialog synchronously in this click
+    const dlg = document.getElementById(id) as HTMLDialogElement | null;
+    return { id, what: `<${el.localName} data-dialog="${id}"> "${(el.textContent ?? "").trim().slice(0, 40)}"`, open: !!dlg?.open };
+  });
+  if (opened) {
+    // a dialog that does not open fails the guard, before anything else touches the page (a link opener would navigate)
+    expect(opened.open, `${opened.what} opened no dialog`).toBe(true);
     await check("dialog");
     await page.keyboard.press("Escape");
+    dialog = opened.id;
   }
   const detail = page.locator(".audittable td.detail:visible").first();
   if (await detail.count()) {
@@ -752,17 +773,18 @@ export async function overlayProblems(page: Page): Promise<GuardResult[]> {
     if (shown) await check("tooltip");
     await page.mouse.move(0, 0);
   }
-  return found;
+  return { problems: found, dialog };
 }
 
 /**
  * expectLayout runs the guards on the page as loaded, again with every fold open, and on every
  * overlay; it fails with a report unless the guard is listed for the page in knownLayoutIssues.
+ * It returns the id of the dialog the overlay pass opened, or null.
  */
-export async function expectLayout(page: Page, name: string): Promise<void> {
+export async function expectLayout(page: Page, name: string): Promise<string | null> {
   const loaded = await layoutGuards(page, ["a", "b", "c", "d", "e", "f", "w", "o", "i"]);
   const open = await withFoldsOpen(page, () => layoutGuards(page, ["a", "b", "c", "d", "e", "f", "w", "o", "i"]));
-  const overlays = await overlayProblems(page);
+  const { problems: overlays, dialog } = await overlayProblems(page);
   const byGuard = new Map<GuardId, GuardResult>();
   for (const r of [...loaded, ...open, ...overlays]) {
     const cur = byGuard.get(r.guard);
@@ -771,6 +793,7 @@ export async function expectLayout(page: Page, name: string): Promise<void> {
   }
   const red = withKnownIssues(name, ["a", "b", "c", "d", "e", "f", "w", "o", "i", "g", "h"], [...byGuard.values()]);
   expect(red.length, guardReport(name, red)).toBe(0);
+  return dialog;
 }
 
 /**

@@ -79,7 +79,7 @@ for (const m of modes) {
     // look takes the screenshot, checks that nothing is wider than the screen and that native
     // controls (select popups, pickers) follow the theme.
     const edges: Record<string, number> = {};
-    const look = async (name: string) => {
+    const look = async (name: string): Promise<string | null> => {
       if (page.url().startsWith(app.url)) {
         // one container for all signed-in pages: the left edge never moves between short and long pages
         const left = await page.evaluate(() => {
@@ -90,10 +90,12 @@ for (const m of modes) {
       }
       await expectNoOverflow(page, name);
       // The generic layout guards (a to g) run at the two widths people use: 1280 and 375.
-      if (m.size === "desktop" || m.size === "phone") await expectLayout(page, name);
+      let dialog: string | null = null;
+      if (m.size === "desktop" || m.size === "phone") dialog = await expectLayout(page, name);
       // native popups and pickers never show on a screenshot: their theme is checked by computed style
       if (m.size === "desktop") await expectNativeControlsFollowTheme(page, name);
       if (shots) await page.screenshot({ path: join(shots, `${name}-${m.scheme}-${m.size}.png`), fullPage: true });
+      return dialog;
     };
 
     // ---- signed-in app (header auth, admin) ----
@@ -198,11 +200,15 @@ for (const m of modes) {
       await page.getByRole("button", { name: "Start update", exact: true }).click();
       await expect(page).toHaveURL(/\/transactions\/\d+$/);
       batchURL = page.url();
-      await look("batch-running-1");
+      const dialogs = [await look("batch-running-1")];
       await page.waitForTimeout(4000);
-      await look("batch-running-2");
+      dialogs.push(await look("batch-running-2"));
       await page.waitForTimeout(6000);
-      await look("batch-running-3");
+      dialogs.push(await look("batch-running-3"));
+      // The dialog pass skips a look whose opener is gone at that instant, which a running batch makes legal ("Cancel remaining" is
+      // drawn only while it runs, #1673). All three looks missing it would mean the pass no longer reaches dlg-txn at all. Desktop
+      // only: the pass clicks the FIRST visible opener, and at 375 px that is the navigation drawer's button, never dlg-txn.
+      if (m.size === "desktop") expect(dialogs, "no look at the running batch opened its dialog: the dialog guard lost its coverage").toContain("dlg-txn");
       for (const name of ["esp32-dimmer", "esp32c3-sensor"]) {
         await expect(page.locator(".upd-row").filter({ hasText: name }).getByText("Done", { exact: true })).toBeVisible({ timeout: 200_000 });
       }

@@ -104,6 +104,10 @@ test("row menu: Back up now is off for a device that does not answer", async ({ 
 // cell that its sync reads is the health badge, so a health cell that turns offline must still switch the
 // row menu's Back up now off and bring the bulk bar's note: a scope that stops at the select-all controls
 // would leave both stale until the next list reload.
+// The cell is swapped and the three states are read in one page.evaluate: the server streams that cell as Online every 5 s
+// and a real badge arriving between two assertions would switch the bar back on (#1340). htmx settles synchronously with
+// settleDelay 0, so select.js's afterSettle handler has run when the swap call returns and no stream message can come in
+// between the swap and the reads.
 test("a health cell that turns offline switches its row menu and the bulk bar off (#1059)", async ({ page }) => {
   await open(page, 1280);
   await deviceBox(page, online).check();
@@ -113,17 +117,25 @@ test("a health cell that turns offline switches its row menu and the bulk bar of
   await menu.locator("summary").click();
   const item = menu.getByRole("button", { name: "Back up now" });
   await expect(item).not.toHaveAttribute("aria-disabled", "true");
-  // the swap of one live cell, as the stream does it, with the badge the server renders for a down device
-  await deviceEntry(page, online)
+  // the swap of one live cell, as the stream does it, with the badge the server renders for an offline device
+  const after = await deviceEntry(page, online)
     .locator("[sse-swap^=health-]")
     .first()
-    .evaluate((el) => {
+    .evaluate((cell) => {
       // @ts-expect-error htmx is a page global
-      window.htmx.swap(el, '<span class="bdg dv-st" data-state="down">Down</span>', { swapStyle: "innerHTML" });
+      window.htmx.swap(cell, '<span class="bdg dv-st" data-state="offline">Offline</span>', { swapStyle: "innerHTML", settleDelay: 0 });
+      const menuItem = Array.from(cell.closest("tr, li.dcard")?.querySelectorAll("details.rowmenu button") ?? []).find((b) => b.textContent?.trim() === "Back up now");
+      const note = document.querySelector("[data-bulkbar] [data-bar-note]") as HTMLElement | null;
+      return {
+        itemOff: menuItem?.getAttribute("aria-disabled") === "true",
+        note: note && !note.hidden ? (note.textContent ?? "").trim() : null,
+        needs: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-bulkbar] [data-needs-device]")).map((b) => b.disabled),
+      };
     });
-  await expect(item).toHaveAttribute("aria-disabled", "true");
-  await expect(bar.locator("[data-bar-note]")).toHaveText(/it is not online$/);
-  for (const b of await bar.locator("[data-needs-device]").all()) await expect(b).toBeDisabled();
+  expect(after.itemOff).toBe(true);
+  expect(after.note).toMatch(/it is not online$/);
+  expect(after.needs.length).toBeGreaterThan(0);
+  expect(after.needs.every(Boolean)).toBe(true);
 });
 
 // #1082: a device that never answered is Unknown, not "Offline since <the time TasmoFleet started>": the badge, the one
