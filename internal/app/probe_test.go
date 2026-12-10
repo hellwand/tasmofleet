@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/mqttbus"
 	"github.com/hellwand/tasmofleet/internal/simulator"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
@@ -194,6 +195,28 @@ func TestDescribeMQTTClassification(t *testing.T) {
 				t.Fatal("the device's MQTT user leaked into the device record")
 			}
 		})
+	}
+}
+
+// Why: since #856 TasmoFleet can connect to the broker's TLS listener (mqtts://...:8883) while the
+// devices stay on its plain listener 1883. The probe stores what it classifies, and a device stored
+// as "other broker" gets its writes over HTTP and the "Other broker" hint; a device on our own
+// broker must be stored as ours (#1634). The test goes through configuredBroker, the matcher the
+// Prober really uses.
+func TestDescribeClassifiesPlainListenerOfTLSBrokerAsOurs(t *testing.T) {
+	var lb liveBroker
+	lb.p.Store(mqttbus.NewBrokerMatcher("mqtts://mqtt.example.internal:8883", noLookup)) // no DNS in unit tests
+	p, d := probeFixture(t, simulator.DeviceSpec{Name: "plug", Profile: simulator.ProfileESP8266_1M})
+	p.Client = override{Client: p.Client, reply: map[string]string{
+		"Status 6": `{"StatusMQT":{"MqttHost":"mqtt.example.internal","MqttPort":1883}}`,
+	}}
+	p.Broker = configuredBroker{&lb}
+	got, err := p.Describe(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MQTT != model.MQTTOurs {
+		t.Fatalf("MQTT = %q, want %q: the device on the broker's plain listener is on our broker", got.MQTT, model.MQTTOurs)
 	}
 }
 

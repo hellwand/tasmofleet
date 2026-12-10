@@ -60,7 +60,21 @@ func NewBrokerMatcher(brokerURL string, lookup LookupFunc) *BrokerMatcher {
 	return &BrokerMatcher{host: normHost(b.Host), port: b.Port, lookup: lookup, now: time.Now, cache: map[string]lookupEntry{}}
 }
 
-func normHost(h string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".") }
+// normHost lower-cases a host and drops a trailing dot. An IP literal (with or without the brackets of an IPv6
+// literal, an IPv4-mapped address unmapped) is reduced to its canonical text, so the compressed and the expanded
+// spelling of one address compare equal; names stay as they are.
+func normHost(h string) string {
+	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+	if t := strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"); t != h {
+		if a, err := netip.ParseAddr(t); err == nil {
+			return a.Unmap().String()
+		}
+	}
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Unmap().String()
+	}
+	return h
+}
 
 // HostKey is the comparable form of a broker host and port (port 0 = Tasmota default 1883): the
 // host lower-cased without a trailing dot, so two spellings of one name get one key.
@@ -71,12 +85,26 @@ func HostKey(host string, port int) string {
 	return net.JoinHostPort(normHost(host), strconv.Itoa(port))
 }
 
+// SameConfigured reports whether two broker settings as devices hold them (host and port, port 0 = Tasmota default
+// 1883) name one broker by the same rule as Same: the same host (case-insensitive, without a trailing dot) and the
+// same port or the default pair 1883/8883 (samePort, #1634). It does not resolve names; an empty host matches nothing.
+func SameConfigured(h1 string, p1 int, h2 string, p2 int) bool {
+	if p1 == 0 {
+		p1 = defaultPort
+	}
+	if p2 == 0 {
+		p2 = defaultPort
+	}
+	h1, h2 = normHost(h1), normHost(h2)
+	return h1 != "" && h1 == h2 && samePort(p1, p2)
+}
+
 // Configured reports whether a broker is configured.
 func (m *BrokerMatcher) Configured() bool { return m != nil }
 
 // Same reports whether a device configured for host:port (port 0 = Tasmota
-// default 1883) talks to our broker: same port and either the same host name
-// (case-insensitive) or at least one common resolved address.
+// default 1883) talks to our broker: the same port (samePort) and either the
+// same host name (case-insensitive) or at least one common resolved address.
 func (m *BrokerMatcher) Same(host string, port int) bool {
 	if m == nil {
 		return false
@@ -88,7 +116,7 @@ func (m *BrokerMatcher) Same(host string, port int) bool {
 	if port == 0 {
 		port = defaultPort
 	}
-	if port != m.port {
+	if !samePort(port, m.port) {
 		return false
 	}
 	if host == m.host {
@@ -106,6 +134,19 @@ func (m *BrokerMatcher) Same(host string, port int) bool {
 		}
 	}
 	return false
+}
+
+// samePort reports whether two broker ports name the same broker. Besides an
+// equal port, the default pair 1883 (plain) and 8883 (TLS) counts as one: a
+// broker usually serves both listeners, and since #856 TasmoFleet can use the
+// TLS one while the devices stay on 1883 (#1634). The rule reads only the port
+// pair, not the URL's TLS flag, so it holds in both directions. Any other pair
+// needs the exact port or broker-alias evidence (#597).
+func samePort(a, b int) bool {
+	if a == b {
+		return true
+	}
+	return a == config.MQTTPort && b == config.MQTTTLSPort || a == config.MQTTTLSPort && b == config.MQTTPort
 }
 
 func (m *BrokerMatcher) resolve(host string) []netip.Addr {

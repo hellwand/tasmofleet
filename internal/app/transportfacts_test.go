@@ -351,6 +351,8 @@ func TestOnlyADeviceProvablyOffOurBrokerIsExemptFromTheUnreadGroupTopicRule(t *t
 	// ours is a device Status 6 put on our broker, configured for the broker host 192.168.1.5:1883.
 	ours := model.Device{ID: 3, Name: "porch", Topic: "c", MQTT: model.MQTTOurs, MQTTHost: "192.168.1.5", MQTTPort: 1883,
 		GroupTopic: "tasmotas", GroupTopicReadAt: factsNow, MoreGroupTopicsReadAt: factsNow}
+	oursTLS := ours
+	oursTLS.MQTTPort = 8883
 	alias := func(host string, port int) bool { return host == "192.168.1.5" && port == 1883 }
 	for _, tc := range []struct {
 		name   string
@@ -383,6 +385,15 @@ func TestOnlyADeviceProvablyOffOurBrokerIsExemptFromTheUnreadGroupTopicRule(t *t
 			model.Device{MQTT: model.MQTTOtherBroker, MQTTHost: "192.168.1.5"}, model.Health{}, []model.Device{ours}, nil, []string{"garage"}},
 		{"no MQTT, the host:port of a device stored as ours: counted",
 			model.Device{MQTT: model.MQTTNone, MQTTHost: "192.168.1.5", MQTTPort: 1883}, model.Health{}, []model.Device{ours}, nil, []string{"garage"}},
+		// 1883 and 8883 of one host are the plain and the TLS listener of one broker (#1634), the same rule the matcher
+		// applies to MQTT_URL: a device on the other listener of a broker a device stored as ours names is on our
+		// broker, and exempting it would let a write for D reach it through its unread GroupTopic. Other ports stay exact.
+		{"other broker, the TLS listener of the host of a device stored as ours: counted",
+			model.Device{MQTT: model.MQTTOtherBroker, MQTTHost: "192.168.1.5", MQTTPort: 8883}, model.Health{}, []model.Device{ours}, nil, []string{"garage"}},
+		{"other broker on the default port, a device stored as ours on the TLS listener: counted",
+			model.Device{MQTT: model.MQTTOtherBroker, MQTTHost: "192.168.1.5"}, model.Health{}, []model.Device{oursTLS}, nil, []string{"garage"}},
+		{"other broker, another port of the host of a device stored as ours: exempt",
+			model.Device{MQTT: model.MQTTOtherBroker, MQTTHost: "192.168.1.5", MQTTPort: 1884}, model.Health{}, []model.Device{ours}, nil, nil},
 		{"other broker, a host no device stored as ours has: exempt",
 			model.Device{MQTT: model.MQTTOtherBroker, MQTTHost: "10.0.0.9", MQTTPort: 1883}, model.Health{}, []model.Device{ours}, nil, nil},
 		{"other broker, its host an alias of our broker: counted",

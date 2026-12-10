@@ -429,10 +429,10 @@ func willsAllKnown(w *mqttbus.Wills, all []model.Device) bool {
 // offOurBroker reports that o is provably not on TasmoFleet's broker (#812). All of these must hold:
 //   - its last Status 6 put it on another broker or on none (model.MQTTOtherBroker, model.MQTTNone; not unknown,
 //     not ours). Status 6 can be stale, and it is compared without broker aliases (#597), so this alone is not enough;
-//   - nothing TasmoFleet knows ties its configured broker to ours: no device stored as ours names the same host:port
-//     (mqttbus.HostKey; the inventory, so it holds from the first second after a start), and liveBroker.Same (the
-//     matcher and the broker aliases) does not accept it. A device configured with an alias of our broker is on it
-//     however little is heard from it;
+//   - nothing TasmoFleet knows ties its configured broker to ours: no device stored as ours names the same host and port,
+//     1883 and 8883 counting as one broker (mqttbus.SameConfigured, #1634; the inventory, so it holds from the first
+//     second after a start), and liveBroker.Same (the matcher and the broker aliases) does not accept it. A device
+//     configured with an alias of our broker is on it however little is heard from it;
 //   - nothing from its topic was ever heard on our broker: no last will (Tasmota publishes "Online" retained on every
 //     connect, and the broker replays it to the bus) and no other message, under any device that has the topic (the
 //     health tracker files a topic under one of them). That counts only where its will would be heard at all: its
@@ -460,7 +460,7 @@ func offOurBroker(o model.Device, all []model.Device, health func(model.DeviceID
 		host = mqttbus.HostKey(o.MQTTHost, o.MQTTPort)
 	}
 	for _, x := range all {
-		if host != "" && x.MQTT == model.MQTTOurs && x.MQTTHost != "" && mqttbus.HostKey(x.MQTTHost, x.MQTTPort) == host {
+		if host != "" && x.MQTT == model.MQTTOurs && mqttbus.SameConfigured(x.MQTTHost, x.MQTTPort, o.MQTTHost, o.MQTTPort) {
 			return false
 		}
 		if x.Topic != o.Topic {

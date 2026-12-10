@@ -61,6 +61,17 @@ never what the server's certificate says. Residual risk: whoever may save settin
 presents a certificate from that CA for the broker host can read what TasmoFleet sends the broker; the password is
 withheld until the admin keeps or types it for that CA, and the change is audited (the CA by a hash, never its text).
 
+Our broker is matched by host name or a common resolved address and by port, where 1883 and 8883 count as the plain
+and the TLS listener of one broker (#1634). A device on the plain listener 1883 while TasmoFleet uses TLS on 8883 (or
+the other way round) counts as on our broker from its first probe, as it already did from its first message heard
+there (`onMQTTSeen`), so its writes, backups, restores and password tests go over MQTT first wherever the write rule
+allows it. Their commands, the MqttPassword in transfer starts (in broker mode TasmoFleet's own broker password) and the
+settings dumps cross the broker in clear on the device's leg (see "What changes compared with HTTP"), and reach
+every client subscribed to the device's topics unless a broker ACL prevents it (T18). The #812 exemption treats 1883
+and 8883 of a host named by a device stored as ours as one broker too (`mqttbus.SameConfigured`); broker aliases stay
+exact. Residual: the matcher cannot tell two separate, unbridged brokers on one host, one at 1883 and one at 8883, from
+one broker with two listeners; both count as ours (accepted: the same host means the same operator).
+
 ## Backups and restores over MQTT (#607)
 
 Since #607 every backup (scheduled, before an update, manual, bulk, and the safety and check backups of a restore)
@@ -376,7 +387,7 @@ the firmware can send them (T15). `FileDownload`, `FileUpload` and
   device only while it may be on our broker. Its GroupTopic is free text (`CmndGroupTopic` passes it through
   `MakeValidMqtt`, which replaces only `+`, `#` and spaces; Tasmota 16.0.0 `xdrv_02_9_mqtt.ino` 181-200), so it could equal any device's topic, and no device is exempted by comparing topics. It is
   left out when it is provably not on our broker: its last `Status 6` put it on another broker or on none; nothing
-  TasmoFleet knows ties that broker to ours (no device stored as ours names the same host and port, and the broker
+  TasmoFleet knows ties that broker to ours (no device stored as ours names the same host and port, 1883 and 8883 counting as one broker (#1634), and the broker
   matcher with its aliases, #597, does not accept it: `Status 6` is classified without aliases, so a device configured
   with the broker host's LAN address is stored as "other" while it is on our broker); and nothing from its topic was
   ever heard on ours (no last will, which Tasmota publishes retained on every connect, and no other message, under any

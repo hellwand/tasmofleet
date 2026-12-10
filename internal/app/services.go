@@ -241,8 +241,9 @@ func (b *liveBroker) Same(host string, port int) bool {
 }
 
 // configuredBroker is the Prober's view of liveBroker: the matcher alone, without aliases (#597).
-// What the Prober decides is stored, the store never turns "ours" back into "other", and devicecmd
-// sends Power over MQTT, without a fallback, to every device stored as ours. An alias is evidence
+// What the Prober decides is stored and the store never turns "ours" back into "other"; devicecmd
+// sends Power over MQTT only when the router's write rule allows it (WritesOverMQTT: last will
+// Online on our broker, an exclusive topic and the other strict checks). An alias is evidence
 // about other devices and can be wrong for a while (a device that moved away is evidence for its new
 // host until its last message here is aliasEvidenceWindow old), so it must not make a device ours for
 // good. A device that really is on our broker becomes ours by its own messages (onMQTTSeen).
