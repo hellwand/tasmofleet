@@ -134,7 +134,7 @@ through the reverse proxy.
 
 Every package has one purpose and can be tested in isolation. The skeleton contains each
 interface listed here. Imports point downwards: `model` is the leaf and `app` wires
-everything. `internal/deps` pins modules in `go.mod` and holds no code that runs.
+everything.
 
 | Package                            | Purpose                                                                                                       | Key exported API (contract)                                                                                                                                                                                                                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

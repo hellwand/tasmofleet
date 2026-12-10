@@ -802,7 +802,7 @@ same ring until the page arrives.
 ## Usage rules (must not regress)
 
 - **Simple mode only hides** (#1051). The installation-wide setting `UI_MODE` (Settings, General, card Mode) is
-  Simple or Full. Simple leaves out menu entries (Policy, Templates, TasmoFleet backup, Audit log), the Sign-in and Advanced
+  Simple or Full. Simple leaves out menu entries (Policy, Templates, Builder, TasmoFleet backup, Audit log), the Sign-in and Advanced
   settings tabs, the Roles card of Users, policy words on the dashboard, the device list and the device page, and the
   links that lead to those places (a Make compliant or GPIO template run's page offers Back to activity in place of
   Back to policy and Check again). Nothing else changes: every route answers as in Full (a hidden page opened by its
