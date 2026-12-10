@@ -48,7 +48,7 @@ func (c *Channel) collectBacklog(ctx context.Context, w *waiter, req *request) (
 	for n < want {
 		select {
 		case m := <-w.ch:
-			if keep(req, got, kept, m) {
+			if keep(req, got, kept, m) || powerEcho(m) {
 				continue
 			}
 			i, v := assign(req, got, kept, m)
@@ -140,6 +140,15 @@ func keep(req *request, got [][]byte, kept []bool, m mqttbus.Message) bool {
 	}
 	kept[i] = true
 	return true
+}
+
+// powerEcho reports the plain ON or OFF that a default Tasmota (SetOption90 0) publishes on stat/<t>/POWERn right after
+// the JSON reply of a Power part, on RESULT or, with SetOption4 1, on stat/<t>/POWERn (MqttPublishPowerState,
+// xdrv_02_9_mqtt.ino, the same in 12.5.0 to 16.0.0). The part has its answer in that JSON, so the echo never answers a
+// part: taken for one, it would answer a later Power part for the same relay (Backlog Power1 OFF; Delay 10; Power1 ON)
+// before that part has run (#1362).
+func powerEcho(m mqttbus.Message) bool {
+	return m.Kind == mqttbus.KindPower && (string(m.Payload) == "ON" || string(m.Payload) == "OFF")
 }
 
 // assign gives m to the first queued command that has not answered yet and recognises it.

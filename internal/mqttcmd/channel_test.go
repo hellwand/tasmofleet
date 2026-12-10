@@ -747,35 +747,129 @@ func delayedPower2(head []string, late time.Duration) (onPub func(*fakeBus, pub)
 	}, stale
 }
 
-// Why (#1362): a Delay N makes the part behind it answer N x 100 ms after the Delay's own reply, later than
-// BacklogQuiet, so the Backlog ends on its quiet timer while Power2 ON still owes its reply. The topic must stay held
-// until that reply and its stat/POWER2 echo are dropped: released at the quiet exit, the next Power2 OFF takes the stale
-// ON as its answer (the user sees the relay on although it was just switched off); released the moment the RESULT
-// comes, it takes the echo.
+// Why (#1362): a Delay N makes the part behind it answer N x 100 ms after the Delay's own reply (Delay -1: at the next
+// full second), later than BacklogQuiet, so the Backlog ends on its quiet timer while Power2 ON still owes its reply.
+// The topic must stay held until that reply and its stat/POWER2 echo are dropped: released at the quiet exit, the next
+// Power2 OFF takes the stale ON as its answer (the user sees the relay on although it was just switched off); released
+// the moment the RESULT comes, it takes the echo.
 func TestBacklogPartBehindADelayDoesNotAnswerTheNextCommand(t *testing.T) {
 	t.Parallel()
-	b := &fakeBus{}
-	var stale chan struct{}
-	b.onPub, stale = delayedPower2([]string{`{"POWER1":"ON"}`, `{"Delay":10}`}, time.Second) // Delay 10 = 1 s
-	o := fast()
-	o.BacklogQuiet, o.BacklogMax = 200*time.Millisecond, 10*time.Second
-	o.ReplyWait = 3 * time.Second // Power2 OFF waits long enough to be answered by the stale reply, if it comes first
-	c := New(b, o)
-	got, err := c.Do(t.Context(), plug(), "Backlog Power1 ON; Delay 10; Power2 ON")
-	if err != nil {
-		t.Fatalf("backlog err = %v", err)
+	for _, tc := range []struct {
+		delay, reply string
+		late         time.Duration
+	}{
+		{"Delay 10", `{"Delay":10}`, time.Second},           // 10 x 100 ms
+		{"Delay -1", `{"Delay":7}`, 700 * time.Millisecond}, // up to the next full second
+	} {
+		t.Run(tc.delay, func(t *testing.T) {
+			t.Parallel()
+			b := &fakeBus{}
+			var stale chan struct{}
+			b.onPub, stale = delayedPower2([]string{`{"POWER1":"ON"}`, tc.reply}, tc.late)
+			o := fast()
+			o.BacklogQuiet, o.BacklogMax = 200*time.Millisecond, 10*time.Second
+			o.ReplyWait = 3 * time.Second // Power2 OFF waits long enough to be answered by the stale reply, if it comes first
+			c := New(b, o)
+			got, err := c.Do(t.Context(), plug(), "Backlog Power1 ON; "+tc.delay+"; Power2 ON")
+			if err != nil {
+				t.Fatalf("backlog err = %v", err)
+			}
+			if want := `{"POWER1":"ON",` + strings.TrimPrefix(tc.reply, "{"); string(got) != want {
+				t.Fatalf("backlog reply = %s, want the parts heard before the quiet exit, %s", got, want)
+			}
+			got, err = c.Do(t.Context(), plug(), "Power2 OFF")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != `{"POWER2":"OFF"}` {
+				t.Fatalf("Power2 OFF was answered by the stale Backlog reply: %s", got)
+			}
+			<-stale
+		})
 	}
-	if string(got) != `{"POWER1":"ON","Delay":10}` {
-		t.Fatalf("backlog reply = %s, want the parts heard before the quiet exit", got)
+}
+
+// Why (#1362): BacklogMax cuts a long Backlog off while its parts may still be running. With replies heard it is a
+// success, and the parts still owed answer later: the topic must stay held for them (up to BacklogMax again), or the
+// next Power2 OFF takes the stale POWER2 ON. With no reply at all it stays what it was, an unknown outcome
+// (ErrTimeout), never a success the caller would read as done.
+func TestBacklogCutOffAtBacklogMax(t *testing.T) {
+	t.Parallel()
+	t.Run("a part still owes its reply", func(t *testing.T) {
+		t.Parallel()
+		b := &fakeBus{}
+		var stale chan struct{}
+		// POWER2 comes after BacklogMax has cut the Backlog off and inside the hold that follows.
+		b.onPub, stale = delayedPower2([]string{`{"POWER1":"ON"}`, `{"Delay":10}`}, 400*time.Millisecond)
+		o := fast()
+		o.BacklogQuiet, o.BacklogMax = time.Hour, 300*time.Millisecond // only BacklogMax ends the Backlog
+		o.ReplyWait = 3 * time.Second
+		c := New(b, o)
+		got, err := c.Do(t.Context(), plug(), "Backlog Power1 ON; Delay 10; Power2 ON")
+		if err != nil {
+			t.Fatalf("backlog err = %v", err)
+		}
+		if string(got) != `{"POWER1":"ON","Delay":10}` {
+			t.Fatalf("backlog reply = %s, want the parts heard before BacklogMax", got)
+		}
+		got, err = c.Do(t.Context(), plug(), "Power2 OFF")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != `{"POWER2":"OFF"}` {
+			t.Fatalf("Power2 OFF was answered by the stale Backlog reply: %s", got)
+		}
+		<-stale
+	})
+	t.Run("nothing answered", func(t *testing.T) {
+		t.Parallel()
+		o := fast()
+		o.ReplyWait, o.BacklogMax = time.Hour, 100*time.Millisecond // BacklogMax comes before the first-reply timeout
+		c := New(&fakeBus{}, o)
+		defer c.Close() // ends the hold of the unanswered Backlog (ReplyWait is an hour here)
+		if _, err := c.Do(t.Context(), plug(), "Backlog Power1 ON; Power2 ON"); !errors.Is(err, tasmota.ErrTimeout) {
+			t.Fatalf("err = %v, want an unknown outcome (ErrTimeout)", err)
+		}
+	})
+}
+
+// Why (#1362): a part that owes its reply may never send one, and a Delay whose value Tasmota ignores (CmndDelay leaves
+// the timer as it is for anything but -1 and 2 to 3600) adds no wait. The hold must still end on its own, BacklogQuiet
+// after the last message, not after N x 100 ms of an ignored Delay (Delay 3601 would be six minutes) or never: every
+// other command for the device waits behind it.
+func TestBacklogHoldForAPartThatNeverAnswersEnds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ delay, reply string }{
+		{"Delay 3601", `{"Delay":0}`},
+		{"Delay x", `{"Delay":0}`},
+	} {
+		t.Run(tc.delay, func(t *testing.T) {
+			t.Parallel()
+			b := &fakeBus{}
+			b.onPub = func(b *fakeBus, p pub) {
+				if p.command == "Backlog" {
+					go func() {
+						b.result(p.topic, `{"POWER1":"ON"}`)
+						b.result(p.topic, tc.reply)
+					}()
+				}
+			}
+			o := fast()
+			o.BacklogQuiet, o.BacklogMax = 100*time.Millisecond, time.Hour
+			c := New(b, o)
+			if _, err := c.Do(t.Context(), plug(), "Backlog Power1 ON; "+tc.delay+"; Power2 ON"); err != nil {
+				t.Fatalf("backlog err = %v", err)
+			}
+			done := time.Now()
+			if len(c.sem("plug")) != 1 {
+				t.Fatal("the topic was released at the quiet exit, Power2 ON still owes its reply")
+			}
+			waitFor(t, "the topic to be released", func() bool { return len(c.sem("plug")) == 0 })
+			if took := time.Since(done); took > 1500*time.Millisecond {
+				t.Fatalf("the topic was released %v after the Backlog, want about BacklogQuiet (%v)", took, o.BacklogQuiet)
+			}
+		})
 	}
-	got, err = c.Do(t.Context(), plug(), "Power2 OFF")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != `{"POWER2":"OFF"}` {
-		t.Fatalf("Power2 OFF was answered by the stale Backlog reply: %s", got)
-	}
-	<-stale
 }
 
 // Why (#1362): the hold after a Backlog with a Delay must last as long as the Delay (the late part answers N x 100 ms
@@ -840,6 +934,68 @@ func TestFailedBacklogWithADelayHoldsTheTopicForThePartBehindIt(t *testing.T) {
 		t.Fatalf("Power2 OFF was answered by the stale Backlog reply: %s", got)
 	}
 	<-stale
+}
+
+// Why (#1362): the usual Delay pattern switches the same relay before and after the Delay (Backlog Power1 OFF; Delay 10;
+// Power1 ON, the bulk-command help's own example). A default Tasmota (MqttPublishPowerState, SetOption90 0) follows every
+// Power part's JSON reply with a plain stat/<t>/POWER1 echo. That echo is never a part's answer: taken as the reply of the
+// later Power1 ON, the Backlog looks fully answered (or the failed-part hold thinks nothing is owed any more), the topic is
+// freed early and the real POWER1 ON a second later answers the next Power1 OFF: the user sees the relay on although it
+// was just switched off.
+func TestBacklogSameRelayBeforeAndAfterADelayIsNotAnsweredByTheEcho(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, cmd string
+		head      []string // the replies of the parts before Power1 OFF
+		wantErr   error
+	}{
+		{"success", "Backlog Power1 OFF; Delay 10; Power1 ON", nil, nil},
+		{"failed part", "Backlog Foo; Power1 OFF; Delay 10; Power1 ON", []string{`{"Command":"Unknown","Input":"FOO"}`}, tasmota.ErrUnknownCommand},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stale := make(chan struct{})
+			b := &fakeBus{}
+			b.onPub = func(b *fakeBus, p pub) {
+				switch p.command {
+				case "Backlog":
+					go func() {
+						for _, r := range tc.head {
+							b.result(p.topic, r)
+						}
+						b.result(p.topic, `{"POWER1":"OFF"}`)
+						b.emit(mqttbus.KindPower, p.topic, "POWER1", "OFF", false) // the echo of part Power1 OFF
+						b.result(p.topic, `{"Delay":10}`)
+						time.Sleep(time.Second) // Delay 10
+						b.result(p.topic, `{"POWER1":"ON"}`)
+						time.Sleep(30 * time.Millisecond)
+						b.emit(mqttbus.KindPower, p.topic, "POWER1", "ON", false)
+						close(stale)
+					}()
+				case "Power1":
+					go func() {
+						<-stale
+						b.result(p.topic, `{"POWER1":"OFF"}`)
+					}()
+				}
+			}
+			o := fast()
+			o.BacklogQuiet, o.BacklogMax = 300*time.Millisecond, 10*time.Second
+			o.ReplyWait = 3 * time.Second // Power1 OFF waits long enough to be answered by the stale reply, if it comes first
+			c := New(b, o)
+			if _, err := c.Do(t.Context(), plug(), tc.cmd); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("backlog err = %v, want %v", err, tc.wantErr)
+			}
+			got, err := c.Do(t.Context(), plug(), "Power1 OFF")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != `{"POWER1":"OFF"}` {
+				t.Fatalf("Power1 OFF was answered by the stale Backlog reply: %s", got)
+			}
+			<-stale
+		})
+	}
 }
 
 // Why (#274): WebPassword and MqttPassword echo the new secret in their RESULT, which travels on

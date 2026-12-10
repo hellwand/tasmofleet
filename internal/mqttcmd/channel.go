@@ -446,8 +446,12 @@ func (c *Channel) holdBacklogTail(topic string, w *waiter, req *request, owed []
 }
 
 // answered removes from owed the first part that m answers, matched strictly as collectBacklog's assign does: the loose
-// match that decides what the hold drops could take another part's reply for this one.
+// match that decides what the hold drops could take another part's reply for this one. A power echo (powerEcho)
+// answers no part; the hold still drops it.
 func answered(owed []*request, m mqttbus.Message) []*request {
+	if powerEcho(m) {
+		return owed
+	}
 	for i, sub := range owed {
 		if _, ok := sub.match(m, false); ok {
 			return append(owed[:i:i], owed[i+1:]...)
