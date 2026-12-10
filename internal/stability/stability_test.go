@@ -296,7 +296,9 @@ func TestABootLoopNeedsAFaultOrShortRuns(t *testing.T) {
 		{"restarts 10 min apart after a healthy run each", []model.DeviceBoot{row(30*min, 10, sw, 0), row(20*min, 11, sw, 0), row(10*min, 12, sw, 0)}, false, 1},
 		{"wall switch flicked, power-ons 20 min apart", []model.DeviceBoot{row(50*min, 10, "Power On", 0), row(30*min, 11, "Power On", 0), row(10*min, 12, "Power On", 0)}, false, 1},
 		{"uptime before says 3 h, even with no row before", []model.DeviceBoot{row(30*min, 10, sw, 3*time.Hour), row(20*min, 11, sw, 3*time.Hour), row(10*min, 12, sw, 3*time.Hour)}, false, 0},
-		{"uptime before says 3 h but BootCount steps hide restarts", []model.DeviceBoot{row(30*min, 10, sw, 3*time.Hour), row(20*min, 14, sw, 3*time.Hour)}, true, 3},
+		// The run before the second row must fit the 10 minutes since the first (#1671): a 3 h run there would make the
+		// step implausible, and an implausible step proves nothing.
+		{"uptime before says 3 min but BootCount steps hide restarts", []model.DeviceBoot{row(30*min, 10, sw, 3*time.Hour), row(20*min, 14, sw, 3*min)}, true, 3},
 		{"crash every 20 min is a fault whatever the run", []model.DeviceBoot{row(50*min, 10, "Exception", 15*min), row(30*min, 11, "Exception", 15*min), row(10*min, 12, "Exception", 15*min)}, true, 3},
 		{"ESP32 software reset 40 s apart", []model.DeviceBoot{row(2*min, 10, "Software reset CPU", 0), row(80*time.Second, 11, "Software reset CPU", 0), row(40*time.Second, 12, "Software reset CPU", 0)}, true, 3},
 		{"power-on cycling 30 s apart", []model.DeviceBoot{row(90*time.Second, 10, "Power On", 0), row(60*time.Second, 11, "Power On", 0), row(30*time.Second, 12, "Power On", 0)}, true, 3},
@@ -321,6 +323,100 @@ func TestABootLoopNeedsAFaultOrShortRuns(t *testing.T) {
 		r := Assess(Input{Now: now, Boots: c.boots})
 		if r.Loop != c.loop || r.Restarts1h != c.restarts {
 			t.Errorf("%s: loop %v restarts in 1 h %d, want %v and %d", c.name, r.Loop, r.Restarts1h, c.loop, c.restarts)
+		}
+	}
+}
+
+// Why (#1671): a BootCount step only stands for restarts TasmoFleet did not see when the time between the two rows
+// could hold them: Tasmota raises BootCount after 10 s of uptime, so every unseen restart needs at least 10 s, and the
+// run the later row reports (UptimeBefore) was part of that time too. A step the gap cannot hold (a stale or foreign
+// BootCount) made 4 restarts read as 39 and showed a boot loop on a device that was updated twice. The first case is
+// that shape: all four rows read "Software reset CPU" (known, no fault); 9:36 ended a 27-day run and 10:09 a 30-minute
+// run, so both are deliberate (#1308), which is why only 9:37 and 10:10 (runs of 39 s and 8 s) count. The other cases
+// pin the safe side: a step that fits its gap, also one exactly at the limit, still counts, and a fast loop that
+// repeats its BootCount stays a loop.
+func TestBootCountStepThatTheGapCannotHoldIsNoBootLoop(t *testing.T) {
+	const sw = "Software reset CPU" // ESP32's text for a restart by command or update
+	min := time.Minute
+	cases := []struct {
+		name     string
+		boots    []model.DeviceBoot
+		loop     bool
+		restarts int // in the last hour
+	}{
+		{"#1671: step 35 across a 30-minute run is no boot loop", []model.DeviceBoot{
+			row(59*min, 100, sw, 27*24*time.Hour), // 9:36, after 27 days
+			row(58*min, 101, sw, 39*time.Second),  // 9:37, after 39 s
+			row(26*min, 136, sw, 30*min),          // 10:09, after 30 min: the gap since 9:37 is 32 min, room for 12
+			row(25*min, 137, sw, 8*time.Second),   // 10:10, after 8 s
+		}, false, 2},
+		{"a step of 5 over 10 minutes is a real unseen loop", []model.DeviceBoot{row(15*min, 10, "Exception", 0), row(5*min, 15, "Exception", 0)}, true, 1 + 5},
+		{"a step exactly as large as the gap allows counts", []model.DeviceBoot{row(15*min, 10, "Exception", 0), row(5*min, 71, "Exception", 0)}, true, 1 + 61},
+		{"a fast loop that repeats its BootCount is a loop", []model.DeviceBoot{row(80*time.Second, 77, "Exception", 0), row(60*time.Second, 77, "Exception", 0), row(40*time.Second, 77, "Exception", 0), row(20*time.Second, 77, "Exception", 0)}, true, 4},
+	}
+	for _, c := range cases {
+		r := Assess(Input{Now: now, Boots: c.boots})
+		if r.Loop != c.loop || r.Restarts1h != c.restarts {
+			t.Errorf("%s: loop %v restarts in 1 h %d, want %v and %d", c.name, r.Loop, r.Restarts1h, c.loop, c.restarts)
+		}
+	}
+}
+
+// Why (#1671): a step the gap cannot hold is no proof of unseen restarts, but the row itself is still a restart
+// TasmoFleet saw, so it counts once: dropping it would hide a crash whose reply carried a wrong BootCount. One step
+// past the limit is enough to stop the step from counting, and a row after one stored without a BootCount (0, not
+// known) adds no step either.
+func TestImplausibleStepStillCountsTheRowItself(t *testing.T) {
+	min := time.Minute
+	cases := []struct {
+		name     string
+		boots    []model.DeviceBoot
+		restarts int
+	}{
+		{"step 35 after a 30 s run 1 min later", []model.DeviceBoot{row(20*min, 10, "Exception", 0), row(19*min, 45, "Exception", 30*time.Second)}, 1 + 1},
+		{"one unseen restart more than 10 minutes can hold", []model.DeviceBoot{row(15*min, 10, "Exception", 0), row(5*min, 72, "Exception", 0)}, 1 + 1},
+		{"a row after one without a BootCount", []model.DeviceBoot{row(30*min, 10, "Exception", 0), row(20*min, 0, "Exception", 0), row(10*min, 20, "Exception", 0)}, 3},
+	}
+	for _, c := range cases {
+		if r := Assess(Input{Now: now, Boots: c.boots}); r.Restarts1h != c.restarts {
+			t.Errorf("%s: restarts in 1 h %d, want %d", c.name, r.Restarts1h, c.restarts)
+		}
+	}
+	if unseen, ok := UnseenBetween(row(20*min, 10, "Exception", 0), row(19*min, 45, "Exception", 30*time.Second)); ok || unseen != 34 {
+		t.Errorf("UnseenBetween = %d, %v; want 34 not plausible (the log names the step)", unseen, ok)
+	}
+}
+
+// Why (#1671): "Longest uptime" is labelled "in the last 24 hours", so a run that started before the window counts only
+// with the part inside it: a 27-day run that ended an hour ago is 23 hours of the last day, not 27 days. The clamp is
+// for this figure only: the stored run still proves a healthy run before the restart, so the restart one minute inside
+// the window stays deliberate and does not count.
+func TestLongestUptimeCountsOnlyThePartInsideTheWindow(t *testing.T) {
+	r := Assess(Input{Now: now, Boots: []model.DeviceBoot{row(time.Hour, 100, "Software reset CPU", 27*24*time.Hour)}, UptimeSec: 3600})
+	if r.LongestUptime != 23*time.Hour {
+		t.Errorf("longest uptime %v, want the 23 h of the run inside the window", r.LongestUptime)
+	}
+	r = Assess(Input{Now: now, Boots: []model.DeviceBoot{row(24*time.Hour-time.Minute, 100, "Software reset CPU", 2*time.Minute+time.Second)}})
+	if r.LongestUptime != time.Minute || r.Restarts24h != 0 {
+		t.Errorf("longest uptime %v, restarts in 24 h %d; want 1 min and 0 (the run before it was healthy)", r.LongestUptime, r.Restarts24h)
+	}
+}
+
+// Why (#1671): the capacity bound is the defence against a stale or foreign BootCount, so it must not open on a run no
+// device can report. A negative UptimeBefore (a negative UptimeSec from a foreign source, or one so large that the
+// conversion to a Duration wrapped) would make the gap look endless and turn a step of 4990 into a boot loop of 4991
+// restarts. No device runs for a negative time, so the step proves nothing and both rows count once.
+func TestUnseenBetweenRefusesANegativeRun(t *testing.T) {
+	t0 := now.Add(-40 * time.Minute)
+	wraps := int64(9_300_000_000) // seconds; times time.Second it wraps below zero, as the conversion in health does
+	for _, before := range []time.Duration{-time.Duration(1e8) * time.Second, time.Duration(wraps) * time.Second} {
+		prev := model.DeviceBoot{At: t0, BootCount: 10}
+		cur := model.DeviceBoot{At: t0.Add(30 * time.Minute), BootCount: 5000, UptimeBefore: before}
+		if unseen, ok := UnseenBetween(prev, cur); ok {
+			t.Errorf("UptimeBefore %v: UnseenBetween = %d, ok; want the step refused", before, unseen)
+		}
+		if r := Assess(Input{Now: now, Boots: []model.DeviceBoot{prev, cur}}); r.Restarts1h != 2 {
+			t.Errorf("UptimeBefore %v: restarts in 1 h %d, want 2 (both rows once)", before, r.Restarts1h)
 		}
 	}
 }

@@ -1,9 +1,13 @@
 package health
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +16,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/mqttbus"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
+	"github.com/hellwand/tasmofleet/internal/transport"
 )
 
 // fakeStability keeps what the tracker stores.
@@ -88,11 +93,17 @@ func (d *stabilityDevice) set(f func(*stabilityDevice)) {
 	d.mu.Unlock()
 }
 
+const stabilityMAC = "aa:bb:cc:00:00:01"
+
 func stabilityHarness(t *testing.T, withBus bool, dev model.Device) (*harness, *stabilityDevice, *fakeStability) {
 	t.Helper()
+	if dev.MAC == "" {
+		dev.MAC = stabilityMAC // a device known by its MAC: the restart check's reply can be checked against it (#1671)
+	}
 	h := newHarness(t, withBus, Options{}, dev)
 	fs := &fakeStability{}
 	h.svc.d.Stability = fs
+	h.svc.d.VerifyRead = func(context.Context, model.Device, *transport.Trace) error { return nil } // the device vouches
 	sd := &stabilityDevice{uptime: 7200, bootCount: 41, reason: "Software/System restart", signal: -60, links: 1}
 	h.cl.set(sd.handler)
 	return h, sd, fs
@@ -219,7 +230,7 @@ func TestInfo3AfterACrashCarriesAnObjectAsReason(t *testing.T) {
 func TestRestartsDuringATasmoFleetOperationAreStoredAsExpected(t *testing.T) {
 	h, _, fs := stabilityHarness(t, true, mqttDev(1, "plug"))
 	working := true
-	h.svc.d.Expected = func(model.DeviceID) bool { return working }
+	h.svc.d.Expected = func(model.DeviceID, time.Time) bool { return working }
 	h.listen()
 	drain := func() {
 		for len(h.svc.work) > 0 {
@@ -530,5 +541,155 @@ func TestAStoredRestartIsTheInstantOfTheReading(t *testing.T) {
 	}
 	if !bootAtOf(h).Equal(got[1].At) {
 		t.Fatalf("shown restart %v and stored restart %v differ", bootAtOf(h), got[1].At)
+	}
+}
+
+// Why (#1671): over MQTT the restart check's Status 1 is answered by whoever listens on the topic, over HTTP by whoever
+// holds the address, so the reply alone does not show it came from this device. A BootCount from another device made
+// a step of 35 between two rows, and a foreign "Software/System restart" could make a crash look deliberate (#1308).
+// The check that vouches for the transports the reply came over (VerifyRead) must pass before anything of the reply is
+// used; without it, or without a stored MAC to compare, the restart is stored with BootCount 0 and no reason, which
+// still counts it once and never adds a step. A check cut off by shutdown stores nothing, like a failed read.
+func TestRestartCheckDropsBootCountTheDeviceDidNotVouchFor(t *testing.T) {
+	refused := errors.New("another device answers on the topic")
+	cases := []struct {
+		name       string
+		mac        string
+		verify     func(cancel context.CancelFunc) error
+		rows       int
+		bootCount  int
+		reason     string
+		wantVerify bool
+	}{
+		{"the device vouched for its reply", stabilityMAC, func(context.CancelFunc) error { return nil }, 1, 41, "Software/System restart", true},
+		{"another device answered", stabilityMAC, func(context.CancelFunc) error { return refused }, 1, 0, "", true},
+		{"no stored MAC to compare", "", func(context.CancelFunc) error { return nil }, 1, 0, "", false},
+		{"shut down during the check", stabilityMAC, func(cancel context.CancelFunc) error { cancel(); return context.Canceled }, 0, 0, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, _, fs := stabilityHarness(t, false, httpDev(1))
+			h.st.mu.Lock()
+			d := h.st.devs[1]
+			d.MAC = c.mac
+			h.st.devs[1] = d
+			h.st.mu.Unlock()
+			ctx, cancel := context.WithCancel(h.ctx)
+			h.ctx = ctx
+			var asked []model.Device
+			var traced bool
+			h.svc.d.VerifyRead = func(_ context.Context, d model.Device, read *transport.Trace) error {
+				asked, traced = append(asked, d), read != nil
+				return c.verify(cancel)
+			}
+			h.svc.reload(h.ctx, h.clk.Now())
+			h.step() // first reading: baseline
+			h.step() // runs the baseline Status 1
+			got := fs.all()
+			if len(got) != c.rows {
+				t.Fatalf("rows stored: %+v, want %d", got, c.rows)
+			}
+			if c.rows == 1 && (got[0].BootCount != c.bootCount || got[0].Reason != c.reason) {
+				t.Errorf("restart = %+v, want BootCount %d and reason %q", got[0], c.bootCount, c.reason)
+			}
+			if c.wantVerify != (len(asked) == 1) || c.wantVerify && (!traced || asked[0].MAC != stabilityMAC) {
+				t.Errorf("identity check asked for %+v (trace %v), want asked %v with the stored device and the read's trace", asked, traced, c.wantVerify)
+			}
+		})
+	}
+}
+
+// Why (#1671): VerifyRead vouches only for the reads recorded in the trace it is given, so the restart check's Status 1
+// must run under that trace. Run outside it, the real check refuses the empty trace, every restart is stored with
+// BootCount 0 and no reason, unseen restarts are never derived and every deliberate restart (#1308) counts. This uses
+// the real router so the trace is filled the way production fills it.
+func TestRestartCheckRunsStatus1UnderTheTraceItVerifies(t *testing.T) {
+	h, _, fs := stabilityHarness(t, false, httpDev(1))
+	h.svc.d.Reads = transport.NewRouter(transport.Options{HTTP: h.cl, Devices: h.st})
+	var answered []transport.Path
+	h.svc.d.VerifyRead = func(_ context.Context, _ model.Device, read *transport.Trace) error {
+		if answered = read.Answered(); len(answered) == 0 {
+			return errors.New("the trace holds no read")
+		}
+		return nil
+	}
+	h.svc.reload(h.ctx, h.clk.Now())
+	h.step() // first reading: baseline
+	h.step() // runs the baseline Status 1
+	if len(answered) == 0 {
+		t.Fatalf("the trace handed to VerifyRead holds no read: the Status 1 ran outside it")
+	}
+	if got := fs.all(); len(got) != 1 || got[0].BootCount != 41 {
+		t.Fatalf("rows stored: %+v, want one with the vouched BootCount 41", got)
+	}
+}
+
+// Why (#1671): an update restarts a device twice, and TasmoFleet often stores the restart minutes later (the poll after
+// it, a retried Status 1, the baseline of a run that began hours ago). Whether TasmoFleet caused it must be judged at
+// the restart instant, not when the row is stored: judged later, the 3-minute grace after the update job had run out,
+// and the update's own restarts counted towards a boot loop.
+func TestRestartIsJudgedExpectedAtItsBootInstantNotWhenStored(t *testing.T) {
+	h, sd, fs := stabilityHarness(t, false, httpDev(1))
+	var mu sync.Mutex
+	var judgedAt []time.Time
+	h.svc.d.Expected = func(_ model.DeviceID, at time.Time) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		judgedAt = append(judgedAt, at)
+		return false
+	}
+	h.svc.reload(h.ctx, h.clk.Now())
+	h.step() // first reading: baseline of a run that began 2 h ago
+	h.step()
+	sd.set(func(d *stabilityDevice) { d.uptime, d.bootCount = 20, 42 })
+	h.advance(6 * time.Minute)
+	h.step() // poll sees the drop
+	h.step() // Status 1
+	got := fs.all()
+	if len(got) != 2 {
+		t.Fatalf("restarts stored: %+v, want baseline + the new one", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(judgedAt) != 2 || !judgedAt[0].Equal(got[0].At) || !judgedAt[1].Equal(got[1].At) {
+		t.Fatalf("judged at %v, want the restart instants %v and %v (the clock reads %v)", judgedAt, got[0].At, got[1].At, h.clk.Now())
+	}
+	if h.clk.Now().Sub(got[0].At) < time.Hour {
+		t.Fatalf("precondition: the baseline restart %v is not well before the clock %v", got[0].At, h.clk.Now())
+	}
+}
+
+// Why (#1671): the verdict leaves out a BootCount step the time between two restarts cannot hold, on every page and
+// silently. The one place that says so is the log, written once when the row is stored, with both counts, so a person
+// can see where a jump came from. A step that fits writes nothing.
+func TestAnImplausibleBootCountStepIsLoggedOnceWhenStored(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	h, _, fs := stabilityHarness(t, true, mqttDev(1, "plug"))
+	h.listen()
+	drain := func() {
+		for len(h.svc.work) > 0 {
+			(<-h.svc.work)()
+		}
+	}
+	h.bus.emit(mqttbus.KindInfo, "plug", "INFO3", `{"Info3":{"RestartReason":"Exception","BootCount":7}}`, false)
+	drain()
+	h.advance(10 * time.Minute)
+	h.bus.emit(mqttbus.KindInfo, "plug", "INFO3", `{"Info3":{"RestartReason":"Exception","BootCount":12}}`, false)
+	drain()
+	if strings.Contains(buf.String(), "BootCount step") {
+		t.Fatalf("a step of 5 in 10 minutes fits and was logged: %s", buf.String())
+	}
+	h.advance(30 * time.Second)
+	h.bus.emit(mqttbus.KindInfo, "plug", "INFO3", `{"Info3":{"RestartReason":"Exception","BootCount":47}}`, false)
+	drain()
+	if n := len(fs.all()); n != 3 {
+		t.Fatalf("%d rows stored, want 3: the implausible row is still a restart", n)
+	}
+	logs := buf.String()
+	if strings.Count(logs, "BootCount step") != 1 || !strings.Contains(logs, "device=1") || !strings.Contains(logs, "before=12") || !strings.Contains(logs, "after=47") {
+		t.Fatalf("log %q, want one line naming the device and both counts", logs)
 	}
 }

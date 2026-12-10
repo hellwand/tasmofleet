@@ -82,10 +82,16 @@ type Deps struct {
 	// Stability is optional: with it the tracker stores the restarts it notices and an hourly Wi-Fi
 	// sample (#325).
 	Stability store.StabilityStore
-	// Expected is optional: it says whether TasmoFleet is working on a device right now (an update or
-	// restore job runs or has just ended), so that a restart it caused is stored as expected and does
-	// not count towards a boot loop. It may do I/O; the tracker calls it off the bus goroutine.
-	Expected func(model.DeviceID) bool
+	// Expected is optional: it says whether TasmoFleet was working on a device at the given restart instant (an
+	// update or restore job ran or had just ended, a restart was asked for), so that a restart it caused is stored
+	// as expected and does not count towards a boot loop. It is asked at the restart's instant, not when the row is
+	// stored, which can be minutes later (#1671). It may do I/O; the tracker calls it off the bus goroutine.
+	Expected func(model.DeviceID, time.Time) bool
+	// VerifyRead is the identity check after reads (app: Prober.VerifyRead): it says whether the device that
+	// answered the reads recorded in the trace is the stored one, on each transport that answered them. The restart
+	// check's Status 1 is used only when it passes (#1671): over MQTT whoever listens on the topic answers, over
+	// HTTP whoever holds the address. Nil: nothing vouches for the reply, and it is not used.
+	VerifyRead func(context.Context, model.Device, *transport.Trace) error
 
 	// OnMQTTSeen is called once per device (and run) when the first message
 	// on our broker matches the device's topic. Inventory uses it to set

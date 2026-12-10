@@ -21,6 +21,9 @@ const (
 	// HealthyRun is the run before a restart that shows the device was not in trouble: a restart that
 	// follows a run this long, with a reason that is no fault, is somebody changing something (#1308).
 	HealthyRun = 2 * time.Minute
+	// bootCountRun is the uptime after which Tasmota raises BootCount: a restart that came sooner repeats the count,
+	// and every restart a BootCount step stands for took at least this long (#1671).
+	bootCountRun = 10 * time.Second
 )
 
 // Level is the verdict shown as a badge.
@@ -98,7 +101,8 @@ func Assess(in Input) Result {
 		if b.At.Before(in.Now.Add(-24 * time.Hour)) {
 			continue
 		}
-		r.LongestUptime = max(r.LongestUptime, b.UptimeBefore)
+		// only the part of the run inside the window: a 27-day run that ended an hour ago is 23 h of the last day (#1671)
+		r.LongestUptime = max(r.LongestUptime, min(b.UptimeBefore, b.At.Sub(in.Now.Add(-24*time.Hour))))
 		rs := Classify(b.Reason)
 		counts[rs.Label]++
 		lastSeen[rs.Label], byLabel[rs.Label] = i, rs
@@ -157,8 +161,9 @@ func Assess(in Input) Result {
 
 // restartsSince counts the restarts at or after from. A row is one restart (Tasmota raises BootCount
 // only after 10 s of uptime, so a fast loop repeats a BootCount and every row still counts), plus the
-// BootCount steps to the row before it, when that row is inside the window too: those were restarts
-// TasmoFleet did not see, and both ends being inside the window proves they happened inside it. A row
+// restarts the BootCount step to the row before it stands for (UnseenBetween), when that row is inside
+// the window too: those were restarts TasmoFleet did not see, and both ends being inside the window
+// proves they happened inside it. A step the time between the rows cannot hold adds nothing (#1671). A row
 // TasmoFleet caused itself (an update and its retry) is not counted, but the restarts missed before
 // it are. A row that follows a proven healthy run after a reason that is no fault (deliberate) is
 // not counted either (#1308). Boots must be sorted oldest first.
@@ -169,8 +174,10 @@ func restartsSince(boots []model.DeviceBoot, from time.Time) int {
 			continue
 		}
 		w := 1
-		if i > 0 && !boots[i-1].At.Before(from) && b.BootCount > 0 && boots[i-1].BootCount > 0 && b.BootCount > boots[i-1].BootCount {
-			w = b.BootCount - boots[i-1].BootCount
+		if i > 0 && !boots[i-1].At.Before(from) {
+			if unseen, ok := UnseenBetween(boots[i-1], b); ok {
+				w += unseen
+			}
 		}
 		if b.Expected || deliberate(boots, i) {
 			w--
@@ -178,6 +185,25 @@ func restartsSince(boots []model.DeviceBoot, from time.Time) int {
 		n += w
 	}
 	return n
+}
+
+// UnseenBetween is how many restarts TasmoFleet did not see between two stored rows of a device, prev the earlier: the
+// BootCount step minus the restart of cur itself. Nothing is unseen when either BootCount is not known (0) or the count
+// did not rise. ok is false when the step is larger than the time between the rows can hold (#1671): every unseen
+// restart ran at least bootCountRun to raise the count, and the run cur reports (UptimeBefore, 0 when not known) took
+// its time too. Both stored figures err on the safe side (At is when the restart was noticed, UptimeBefore the last
+// uptime seen), so a real unseen loop always fits; a step that does not fit came from a stale or foreign BootCount and
+// proves nothing.
+func UnseenBetween(prev, cur model.DeviceBoot) (unseen int, ok bool) {
+	if prev.BootCount <= 0 || cur.BootCount <= prev.BootCount {
+		return 0, true
+	}
+	unseen = cur.BootCount - prev.BootCount - 1
+	if cur.UptimeBefore < 0 {
+		return unseen, false // no device reports a negative run: a wrapped or foreign uptime proves nothing
+	}
+	capacity := max(0, int((cur.At.Sub(prev.At)-cur.UptimeBefore)/bootCountRun))
+	return unseen, unseen <= capacity
 }
 
 // deliberate says whether the stored rows prove that restart i ended a healthy run and was no fault.

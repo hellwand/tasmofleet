@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/stability"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
+	"github.com/hellwand/tasmofleet/internal/transport"
 )
 
 // Stability history (#325): the tracker notices restarts and keeps an hourly Wi-Fi sample.
@@ -214,7 +216,8 @@ func (s *Service) checkBoot(ctx context.Context, id model.DeviceID) {
 	}
 	pctx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
-	raw, err := s.restartReads().Command(pctx, tasmota.TargetFor(dev), "Status 1")
+	tctx, read := transport.WithTrace(pctx)
+	raw, err := s.restartReads().Command(tctx, tasmota.TargetFor(dev), "Status 1")
 	var env struct {
 		StatusPRM struct {
 			RestartReason string `json:"RestartReason"`
@@ -254,10 +257,32 @@ func (s *Service) checkBoot(ctx context.Context, id model.DeviceID) {
 	}
 	s.publish(ds)
 	s.mu.Unlock()
-	b.Expected = s.expected(id)
-	if err := s.d.Stability.AppendBoot(ctx, b); err != nil {
-		slog.Warn("health: storing a restart failed", "device", id, "err", err)
+	if !s.vouched(ctx, dev, read) {
+		if ctx.Err() != nil {
+			return // shut down during the check: nothing stored, as on a failed read
+		}
+		b.BootCount, b.Reason = 0, "" // the restart still counts once; nothing of a reply nobody vouched for is used
 	}
+	s.storeBoot(ctx, b)
+}
+
+// vouched says whether the restart check's Status 1 reply, whose reads are recorded in read, came from the stored
+// device (#1671): VerifyRead passes on every transport that answered. A device stored without a MAC has nothing to
+// compare (VerifyRead passes those), so its reply is not vouched for either. The check has its own timeout: over MQTT
+// it listens for the topic's identity window, which the Status 1 may have used up.
+func (s *Service) vouched(ctx context.Context, dev model.Device, read *transport.Trace) bool {
+	if s.d.VerifyRead == nil || dev.MAC == "" {
+		return false
+	}
+	vctx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	if err := s.d.VerifyRead(vctx, dev, read); err != nil {
+		if ctx.Err() == nil {
+			slog.Info("health: the restart check's reply is not shown to come from the device; its BootCount and reason are not used", "device", dev.ID, "err", err)
+		}
+		return false
+	}
+	return true
 }
 
 // restartReads is the client of the restart check's Status 1: Reads, the router (the restart reason is a read like
@@ -337,14 +362,24 @@ func parseDowntime(s string) (time.Duration, bool) {
 	return time.Duration(d)*24*time.Hour + time.Duration(n[0])*time.Hour + time.Duration(n[1])*time.Minute + time.Duration(n[2])*time.Second, true
 }
 
+// storeBoot stores a restart of either path (INFO3, the restart check), judged expected at its own instant (#1671). A
+// BootCount step to the row before it that the time between them cannot hold is logged here, once per row: the
+// verdict (stability.UnseenBetween) leaves it out on every page, and the log says why.
 func (s *Service) storeBoot(ctx context.Context, b model.DeviceBoot) {
-	b.Expected = s.expected(b.DeviceID)
+	b.Expected = s.expected(b.DeviceID, b.At)
+	if last, err := s.d.Stability.ListBoots(ctx, b.DeviceID, 1); err == nil && len(last) > 0 && last[0].At.Before(b.At) {
+		if unseen, ok := stability.UnseenBetween(last[0], b); !ok {
+			slog.Warn("health: a BootCount step the time since the previous restart cannot hold; it is not counted as unseen restarts",
+				"device", b.DeviceID, "before", last[0].BootCount, "after", b.BootCount, "unseen", unseen)
+		}
+	}
 	if err := s.d.Stability.AppendBoot(ctx, b); err != nil {
 		slog.Warn("health: storing a restart failed", "device", b.DeviceID, "err", err)
 	}
 }
 
-// expected asks whether TasmoFleet itself was working on the device (an update or restore job).
-func (s *Service) expected(id model.DeviceID) bool {
-	return s.d.Expected != nil && s.d.Expected(id)
+// expected asks whether TasmoFleet itself was working on the device at the restart instant at (an update or restore
+// job, a restart it asked for).
+func (s *Service) expected(id model.DeviceID, at time.Time) bool {
+	return s.d.Expected != nil && s.d.Expected(id, at)
 }

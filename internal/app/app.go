@@ -378,6 +378,8 @@ func (a *runtime) healthDeps() health.Deps {
 			_, since, _ := svc.Router.Memory().HTTPFailure(id)
 			return since
 		},
+		// The restart check's Status 1 reply is used only when the device vouches for it on the transports that answered (#1671).
+		VerifyRead: svc.Prober.VerifyRead,
 	}
 }
 
