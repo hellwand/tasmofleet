@@ -145,47 +145,55 @@ templ fwPrefetchContent(pv prefetchView, who string) {
 	@fwPrefetchStatus(pv)
 }
 
-// fwPrefetchStatus is the run's progress; the event stream replaces it until the run ends (the
-// last one has no stream attributes, so the browser closes the connection).
+// fwPrefetchStatus is the run's card: the part that changes while the run goes (fwPrefetchLive) and the way back
+// below it. While the run goes the card holds the event stream; the last event ("prefetch-done") replaces it by a
+// card without stream attributes, so the browser closes the connection.
 templ fwPrefetchStatus(pv prefetchView) {
 	@ui.CardOf(ui.CardData{Tag: "div", ID: "prefetch", Class: "fw-prefetch", Attrs: pv.cardAttrs()}) {
-		<p>State: <strong>{ prefetchState(pv) }</strong>, { prefetchCounts(pv) }.</p>
-		<div class="fw-prefetch-bar" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ strconv.Itoa(pv.Percent) } aria-valuetext={ prefetchCounts(pv) }>
-			@ui.MiniBar(pv.Percent)
+		<div id="prefetch-live" class="fw-prefetch-live" { pv.liveAttrs()... }>
+			@fwPrefetchLive(pv)
 		</div>
-		for _, it := range pv.Run.Items {
-			<div class="fw-file fw-file-run">
-				<span class="fw-file-n">@ui.Soft(it.File)</span>
-				<span class="fw-file-s">
-					if it.Size > 0 {
-						{ sizeNoWrap(it.Size) }
-					}
-				</span>
-				<span class="fw-file-st">
-					switch it.State {
-						case firmware.PrefetchCached:
-							if it.Already {
-								@ui.Badge(ui.ToneOK, "Already cached")
-							} else {
-								@ui.Badge(ui.ToneOK, "Cached")
-							}
-						case firmware.PrefetchFailed:
-							@ui.Badge(ui.ToneDanger, "Download failed")
-						case firmware.PrefetchFetching:
-							@ui.Badge(ui.ToneAccent, "Fetching…")
-						case firmware.PrefetchPending:
-							@ui.Badge(ui.ToneNeutral, label("waiting"))
-						default:
-							@ui.Badge(ui.ToneNeutral, label(it.State))
-					}
-				</span>
-				if it.State == firmware.PrefetchFailed {
-					@downloadWhy(safeErr(it.Err))
-				}
-			</div>
-		}
 		if !pv.Running {
 			<div class="btn-row"><a class="btn" href={ templ.SafeURL(fwURL(pv.Base, "release", pv.Run.Release)) }>Back to firmware</a></div>
 		}
+	}
+}
+
+// fwPrefetchLive is what the stream replaces with every change of a running prefetch: state, bar and file rows.
+templ fwPrefetchLive(pv prefetchView) {
+	<p>State: <strong>{ prefetchState(pv) }</strong>, { prefetchCounts(pv) }.</p>
+	<div class="fw-prefetch-bar" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ strconv.Itoa(pv.Percent) } aria-valuetext={ prefetchCounts(pv) }>
+		@ui.MiniBar(pv.Percent)
+	</div>
+	for _, it := range pv.Run.Items {
+		<div class="fw-file fw-file-run">
+			<span class="fw-file-n">@ui.Soft(it.File)</span>
+			<span class="fw-file-s">
+				if it.Size > 0 {
+					{ sizeNoWrap(it.Size) }
+				}
+			</span>
+			<span class="fw-file-st">
+				switch it.State {
+					case firmware.PrefetchCached:
+						if it.Already {
+							@ui.Badge(ui.ToneOK, "Already cached")
+						} else {
+							@ui.Badge(ui.ToneOK, "Cached")
+						}
+					case firmware.PrefetchFailed:
+						@ui.Badge(ui.ToneDanger, "Download failed")
+					case firmware.PrefetchFetching:
+						@ui.Badge(ui.ToneAccent, "Fetching…")
+					case firmware.PrefetchPending:
+						@ui.Badge(ui.ToneNeutral, label("waiting"))
+					default:
+						@ui.Badge(ui.ToneNeutral, label(it.State))
+				}
+			</span>
+			if it.State == firmware.PrefetchFailed {
+				@downloadWhy(safeErr(it.Err))
+			}
+		</div>
 	}
 }

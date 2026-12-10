@@ -293,8 +293,10 @@ type prefetchView struct {
 	Percent             int
 }
 
-// cardAttrs are the stream attributes of the prefetch card: while a run is going it opens the event stream and
-// swaps itself with the next state; the last state has none, so the browser closes the connection.
+// cardAttrs are the stream attributes of the prefetch card: while a run is going it holds the event stream and
+// swaps itself once, with the last state ("prefetch-done", which has none, so the browser closes the connection). It
+// must not be the element that changes on every message: htmx closes an EventSource when its element is replaced,
+// and the new element would open another one (see liveAttrs, #1540).
 func (v prefetchView) cardAttrs() templ.Attributes {
 	if !v.Running {
 		return nil
@@ -302,9 +304,19 @@ func (v prefetchView) cardAttrs() templ.Attributes {
 	return templ.Attributes{
 		"hx-ext":      "sse",
 		"sse-connect": v.Base + "/firmware/prefetch/" + v.Run.ID + "/stream",
-		"sse-swap":    "prefetch",
+		"sse-swap":    "prefetch-done",
 		"hx-swap":     "outerHTML",
 	}
+}
+
+// liveAttrs are the attributes of the part of the card that changes while the run goes (state, bar and file rows):
+// the stream replaces its content with every change ("prefetch"). It holds no connection and sits inside the card
+// that does; the "Back to firmware" row lies outside it.
+func (v prefetchView) liveAttrs() templ.Attributes {
+	if !v.Running {
+		return nil
+	}
+	return templ.Attributes{"sse-swap": "prefetch", "hx-swap": "innerHTML"}
 }
 
 func (h *handler) prefetchView(r *http.Request, run firmware.PrefetchRun) prefetchView {
@@ -376,8 +388,8 @@ func (h *handler) firmwarePrefetchPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // firmwarePrefetchStream pushes the run as an HTML fragment whenever it
-// changes. The last fragment has no stream attributes, so the browser drops
-// the connection instead of reconnecting.
+// changes. The last fragment ("prefetch-done") has no stream attributes, so the
+// browser drops the connection instead of reconnecting.
 func (h *handler) firmwarePrefetchStream(w http.ResponseWriter, r *http.Request) {
 	pf := h.prefetcher()
 	id := r.PathValue("id")
@@ -414,12 +426,19 @@ func (h *handler) firmwarePrefetchStream(w http.ResponseWriter, r *http.Request)
 		done, failed, _ := run.Counts()
 		if key := fmt.Sprint(run.Running(), done, failed, itemStates(run)); key != lastKey {
 			lastKey = key
+			// While the run goes only the changing part is sent ("prefetch"); the end replaces the whole card
+			// ("prefetch-done"), which has no connection, so the browser closes it (#1540).
+			pv := h.prefetchView(r, run)
+			name, view := "prefetch", fwPrefetchLive(pv)
+			if !run.Running() {
+				name, view = "prefetch-done", fwPrefetchStatus(pv)
+			}
 			var frag bytes.Buffer
-			if err := fwPrefetchStatus(h.prefetchView(r, run)).Render(r.Context(), &frag); err != nil {
+			if err := view.Render(r.Context(), &frag); err != nil {
 				return
 			}
 			var buf bytes.Buffer
-			writeSSE(&buf, "prefetch", string(applyTablePrefs(frag.Bytes(), prefs)))
+			writeSSE(&buf, name, string(applyTablePrefs(frag.Bytes(), prefs)))
 			if _, err := buf.WriteTo(w); err != nil || rc.Flush() != nil {
 				return
 			}

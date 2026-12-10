@@ -306,7 +306,7 @@ test.describe("file rows keep their columns", () => {
     await fxEnv?.stop();
   });
 
-  async function feed(state: "dl-down" | "up") {
+  async function feed(state: "dl-down" | "slow" | "up") {
     const r = await fetch(`${fxEnv.vars.DEVENV_CONTROL_URL}/fixture/feed/${state}`, { method: "POST" });
     expect(r.status).toBe(204);
   }
@@ -364,5 +364,39 @@ test.describe("file rows keep their columns", () => {
     await expectOneColumn(page.locator("#prefetch .fw-file-st > *"), "the states");
     const sizes = await lefts(page.locator("#prefetch .fw-file-s"));
     expect(Math.max(...sizes) - Math.min(...sizes), "the sizes").toBeLessThanOrEqual(1);
+  });
+
+  // #1540: the running card held both the connection and the swap of every message, so htmx closed the stream with
+  // each message and the new card opened another one: 234 connections in 5 s, each taking a stream slot and
+  // re-rendering the card under the user's click. One connection must carry the whole run. It stays the last test of
+  // this describe: "up" does not wake downloads that are already held, and the files it caches change what the tests
+  // before it expect.
+  test("prefetch run page: one event stream carries the whole run", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setExtraHTTPHeaders(admin);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    let streams = 0;
+    page.on("request", (req) => {
+      if (/\/firmware\/prefetch\/[^/]+\/stream$/.test(new URL(req.url()).pathname)) streams++;
+    });
+    await page.goto(fxApp.url + "/firmware");
+    await feed("slow");
+    try {
+      await page.getByRole("button", { name: "Prefetch for my fleet" }).click();
+      await expect(page.getByText(/State: running\b/)).toBeVisible();
+      await page.waitForTimeout(5_000);
+      // the window above proves something only while the run is still going
+      await expect(page.getByText(/State: running\b/)).toBeVisible();
+      expect(streams, "event streams opened in 5 s of a running prefetch").toBe(1);
+      // the last event replaces the card: the way back appears and no stream is left to reconnect
+      await expect(page.getByText(/State: finished\b/)).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByRole("link", { name: "Back to firmware" })).toBeVisible();
+    } finally {
+      await feed("up");
+    }
+    const after = streams;
+    // longer than the EventSource retry delay (about 3 s), so a stream that was left open would have reconnected
+    await page.waitForTimeout(4_000);
+    expect(streams, "event streams opened after the run ended").toBe(after);
   });
 });

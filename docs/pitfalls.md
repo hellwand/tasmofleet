@@ -529,6 +529,20 @@ means nothing stops you: you have to know it. The full working rules are in
   and Back show the page without the cross-page selection. The key `tf-select:<path>` is not per user: a login as another
   admin in the same tab keeps the ids, which are not secret and which the server checks again (`bulkScope`).
 
+### A live card held its stream and swapped itself on every message (#144, #896, #1540)
+
+- **Happened:** the htmx SSE extension closes an `EventSource` when its element is replaced, and the replacement,
+  still carrying `sse-connect`, opens a new one that gets the current state at once. A card with `sse-connect`,
+  `sse-swap` and `hx-swap="outerHTML"` on one element therefore reconnected on every message (measured: 234
+  connections in 5 s), each taking a stream slot (a 429 and a back-off of up to 64 s were possible) and re-rendering the
+  card under the user's click. It happened to the scan page, the builder page and the prefetch card.
+- **Rule:** the element with `sse-connect` swaps only on the final event (`...-done`, `outerHTML`, a replacement
+  without `sse-connect`); the part that changes sits inside it, swaps on its own event with `hx-swap="innerHTML"` and
+  holds no connection (`display: contents`, so the layout stays), and buttons lie outside it.
+- **Enforced:** `TestFirmwarePrefetchLivePartHoldsNoConnection`, `TestFirmwarePrefetchStreamEndsWithTheRun` and
+  `TestBuilderLivePartHoldsNoConnection` (`internal/web`); `e2e/tests/firmware-page.spec.ts` counts the prefetch
+  page's stream requests (exactly one in 5 s of a running run, none in the 4 s after it ends). A generic guard over every template is not built.
+
 ## Releases
 
 ### The migration guard covered two files (#595)

@@ -450,11 +450,67 @@ func TestFirmwarePrefetchStreamEndsWithTheRun(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "event: prefetch") || !strings.Contains(body, "running") || !strings.Contains(body, "finished") {
 		t.Fatalf("stream %d:\n%s", resp.StatusCode, body)
 	}
+	// Why (#1540): htmx closes an EventSource when its element is swapped out, and a replacement that still carries
+	// sse-connect opens another one, so a running card reconnects on every message. No "prefetch" message may carry
+	// the connection; the run ends with "prefetch-done", the finished card without one, so the browser closes it.
+	events := regexp.MustCompile(`(?m)^event: (\S+)$`).FindAllStringSubmatch(body, -1)
+	if len(events) < 2 || events[len(events)-1][1] != "prefetch-done" {
+		t.Fatalf("the last event must be prefetch-done, got %v:\n%s", events, body)
+	}
+	for _, blk := range strings.Split(strings.TrimSpace(body), "\n\n") {
+		if strings.Contains(blk, "sse-connect") {
+			t.Errorf("a stream message carries a connection, the page would reconnect on it:\n%s", blk)
+		}
+	}
+	if last := body[strings.LastIndex(body, "event: prefetch-done"):]; !strings.Contains(last, "finished") || !strings.Contains(last, "Back to firmware") {
+		t.Errorf("prefetch-done is not the finished card:\n%s", last)
+	}
 	if r, _ := e.do(t, "GET", "/firmware/prefetch/nope/stream", "admin", nil); r.StatusCode != 404 {
 		t.Errorf("unknown run = %d", r.StatusCode)
 	}
 	if r, _ := e.do(t, "GET", loc, "operator", nil); r.StatusCode != 403 {
 		t.Errorf("operator progress page = %d", r.StatusCode)
+	}
+}
+
+// Why (#1540): the element the stream replaces on every message must not be the element that holds the connection.
+// htmx closes an EventSource when its element is swapped out and the new element, still carrying sse-connect, opens
+// another one: the progress card reconnected on every message (measured: 234 connections in 5 s), each taking a
+// stream slot and re-rendering the card, so a click inside it could be lost. The connection sits on the card, which
+// is replaced only when the run ends ("prefetch-done"); the changing part ("prefetch") holds none.
+func TestFirmwarePrefetchLivePartHoldsNoConnection(t *testing.T) {
+	fw := &fakeMgrFW{releases: baseRelease(), slow: make(chan struct{})}
+	e := fwEnv(t, fw)
+	r, _ := e.do(t, "POST", "/firmware/prefetch", "admin", url.Values{"release": {"16.1.0"}})
+	loc := strings.TrimPrefix(r.Header.Get("Location"), "/tf")
+	_, page := e.do(t, "GET", loc, "admin", nil)
+	close(fw.slow)
+	waitFinished(t, e, loc)
+	tags := regexp.MustCompile(`<[a-z]+ [^>]*sse-[a-z]+="[^"]*"[^>]*>`).FindAllString(page, -1)
+	var connect, swapLive, swapDone int
+	for _, tag := range tags {
+		hasConnect, hasLive, hasDone := strings.Contains(tag, "sse-connect="), strings.Contains(tag, `sse-swap="prefetch"`), strings.Contains(tag, `sse-swap="prefetch-done"`)
+		if hasConnect && hasLive {
+			t.Errorf("the element swapped by \"prefetch\" holds the connection, so every message reconnects:\n%s", tag)
+		}
+		if hasConnect {
+			connect++
+			if !hasDone {
+				t.Errorf("the element that holds the connection does not end with \"prefetch-done\":\n%s", tag)
+			}
+		}
+		if hasLive {
+			swapLive++
+			if !strings.Contains(tag, `hx-swap="innerHTML"`) {
+				t.Errorf("the changing part must swap its content, or the first message removes its own target:\n%s", tag)
+			}
+		}
+		if hasDone {
+			swapDone++
+		}
+	}
+	if connect != 1 || swapLive != 1 || swapDone != 1 {
+		t.Errorf("the running card needs one connection, one \"prefetch\" part and one \"prefetch-done\" wrapper, got %d, %d, %d:\n%v", connect, swapLive, swapDone, tags)
 	}
 }
 

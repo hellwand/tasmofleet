@@ -10314,6 +10314,10 @@ html:has(dialog#dlg-txn:modal) body {
 .fw-prefetch-bar {
   margin: var(--sp-8) 0 var(--sp-4);
 }
+/* #1540: the part the stream replaces; it takes no box, so the card lays out as before */
+.fw-prefetch-live {
+  display: contents;
+}
 .fw-prefetch-bar .mini-bar {
   display: flex;
 }
