@@ -456,7 +456,7 @@ func TestWebDepsGiveTheFirmwareTheDeviceRunsNow(t *testing.T) {
 	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	a := &runtime{svc: &Services{}, log: slog.New(slog.DiscardHandler), fw: newFirmwareState(nil)}
 	stored := model.Device{ID: 7, Identity: model.Identity{Variant: "tasmota", DetectedAt: t0}}
-	lookup := a.webDeps(nil, nil).FirmwareVariant
+	lookup := a.webDeps(nil).FirmwareVariant
 	if lookup == nil {
 		t.Fatal("the web deps carry no firmware lookup")
 	}

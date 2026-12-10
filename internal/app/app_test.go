@@ -38,7 +38,7 @@ func TestDisplayVersionReachesTheUIAndTheLog(t *testing.T) {
 	want := changelog.Latest(changelog.Embedded()) + "+dev"
 	var buf bytes.Buffer
 	a := &runtime{svc: &Services{}, log: slog.New(slog.NewTextHandler(&buf, nil))}
-	if got := a.webDeps(nil, nil).Version; got != want {
+	if got := a.webDeps(nil).Version; got != want {
 		t.Errorf("web.Deps.Version = %q, want %q", got, want)
 	}
 	a.logStarting()
@@ -68,7 +68,7 @@ func TestTLSStartLogsCertificateFingerprintAndExpiry(t *testing.T) {
 func TestWebDepsSimpleModeFollowsTheSetting(t *testing.T) {
 	sys := auditKeepSys(t, 24*time.Hour)
 	a := &runtime{svc: &Services{Sys: sys}}
-	deps := a.webDeps(nil, nil)
+	deps := a.webDeps(nil)
 	if deps.SimpleMode == nil || deps.SimpleMode() {
 		t.Fatal("unset UI_MODE must be Full")
 	}

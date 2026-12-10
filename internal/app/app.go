@@ -680,7 +680,7 @@ func (a *runtime) metricsHandler() http.Handler {
 // and, with INGRESS_LISTEN, the ingress listener's (ingressHandler; nil without it). One UI, so its
 // per-instance state (event stream users, rate limits, the principals cache) is shared by both.
 func (a *runtime) handlers() (direct, ingress http.Handler, err error) {
-	ui, err := web.Handler(a.webDeps(a.authSvc, describeConfig(a.cfg)))
+	ui, err := web.Handler(a.webDeps(a.authSvc))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -820,8 +820,8 @@ func firmwareClient() *http.Client {
 	return &http.Client{Timeout: 2 * time.Minute, Transport: t}
 }
 
-// webDeps is what the UI needs: its Guard (auth.Service) and the rows of the About page.
-func (a *runtime) webDeps(guard web.Guard, rows []web.KV) web.Deps {
+// webDeps is what the UI needs: its Guard (auth.Service) and the services behind it.
+func (a *runtime) webDeps(guard web.Guard) web.Deps {
 	mqttState := func() string {
 		switch {
 		case !a.sw.Enabled():
@@ -836,7 +836,7 @@ func (a *runtime) webDeps(guard web.Guard, rows []web.KV) web.Deps {
 		Guard: guard, Inventory: a.svc.Inventory, Health: a.tracker, ProbeHTTP: a.probeHTTP, Stability: a.svc.Store, Backups: a.backups,
 		Prober: a.svc.Prober, DeviceNames: a.svc.Store, BuildMemory: a.svc.Store, BuildLinks: a.svc.Store, FWReach: a.fwReach, MQTTPasswords: a.svc.Store, History: a.svc.Store, Audit: a.svc.Store, Recorder: a.svc.Audit,
 		Jobs: a.svc.Store, Batches: a.svc.Store, Artifacts: a.svc.Store, Prefs: a.svc.Store, Principals: a.svc.Store, Database: a.svc.Store, Hub: a.svc.Hub, Version: DisplayVersion(), DecoderVersion: a.decoder, MQTT: mqttState,
-		Config: rows, Pages: a.pages, FirmwareSource: a.fwSource, FirmwareFeed: a.fwFeed,
+		Pages: a.pages, FirmwareSource: a.fwSource, FirmwareFeed: a.fwFeed,
 	}
 	if a.brokerHost != nil {
 		deps.RefreshFailure = a.brokerHost.outcomes.Failure // why the last background refresh failed (#818)

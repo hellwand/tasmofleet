@@ -283,7 +283,7 @@ func TestSetupNotifyTurnsWebPushOnWithAKeptKey(t *testing.T) {
 	if a.push == nil || a.push.PublicKey() == "" {
 		t.Fatal("web push is off after the first start")
 	}
-	if a.webDeps(nil, nil).Push == nil {
+	if a.webDeps(nil).Push == nil {
 		t.Fatal("the web routes do not get the push channel")
 	}
 	first := a.push.PublicKey()

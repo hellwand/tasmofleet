@@ -365,7 +365,6 @@ func setupWith(t *testing.T, mutate func(*Deps)) *env {
 	deps := Deps{
 		Guard: fakeGuard{revoked: revoked}, Inventory: e.inv, Health: e.health, Backups: e.bk, Prober: e.pr,
 		Audit: e.aud, Recorder: e.aud, Hub: e.hub, Version: "v-test", BackupCooldown: time.Nanosecond,
-		Config: []KV{{"TASMOFLEET_OIDC_CLIENT_SECRET", "***"}},
 	}
 	if mutate != nil {
 		mutate(&deps)

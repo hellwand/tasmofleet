@@ -57,7 +57,7 @@ func TestTransactionEngineRunsWithoutFirmwareBaseURL(t *testing.T) {
 // update wizard on again).
 func TestWebDepsWithoutFirmwareBaseURLHaveTransactionsButNoUpdates(t *testing.T) {
 	a, _ := withoutFirmwareURL(t, newAnotherDevice(t))
-	deps := a.webDeps(nil, nil)
+	deps := a.webDeps(nil)
 	if deps.BackupBatch == nil || deps.OTA == nil {
 		t.Errorf("without a firmware base URL: BackupBatch %v, OTA %v; the bulk backup route and the transaction pages need both", deps.BackupBatch, deps.OTA)
 	}

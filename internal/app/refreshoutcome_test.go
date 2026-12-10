@@ -194,12 +194,12 @@ func TestOnlyAFailureAfterTheSettingsReadIsMarkedAsALaterStep(t *testing.T) {
 // no test of the reader would notice.
 func TestWebDepsCarryTheRefreshOutcomes(t *testing.T) {
 	a := &runtime{svc: &Services{}, log: slog.New(slog.DiscardHandler)}
-	if a.webDeps(nil, nil).RefreshFailure != nil {
+	if a.webDeps(nil).RefreshFailure != nil {
 		t.Fatal("a runtime without a reader has no outcomes to give")
 	}
 	a.brokerHost = newBrokerHostReader(nil, nil, nil, nil, a.log)
 	a.brokerHost.outcomes.fail(7, time.Unix(100, 0), time.Unix(200, 0), settings.FailTimeout)
-	f, ok := a.webDeps(nil, nil).RefreshFailure(7)
+	f, ok := a.webDeps(nil).RefreshFailure(7)
 	if !ok || f.Reason != settings.FailTimeout || !f.Next.Equal(time.Unix(200, 0)) {
 		t.Errorf("RefreshFailure(7) = %+v, %v", f, ok)
 	}

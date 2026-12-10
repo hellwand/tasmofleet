@@ -194,7 +194,7 @@ func TestManualCheckWithoutABuilderDoesNothing(t *testing.T) {
 // hook that runs the builder's check (here without a builder, so it is the no-op, but it must be set).
 func TestWebDepsCarryTheManualCheckHook(t *testing.T) {
 	a := &runtime{svc: &Services{}, log: quiet}
-	if a.webDeps(nil, nil).FirmwareChecked == nil {
+	if a.webDeps(nil).FirmwareChecked == nil {
 		t.Fatal("web.Deps.FirmwareChecked is not wired: \"Check for new releases now\" would not start a rebuild")
 	}
 }

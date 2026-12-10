@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync/atomic"
 
 	"github.com/hellwand/tasmofleet/internal/audit"
@@ -17,13 +16,11 @@ import (
 	"github.com/hellwand/tasmofleet/internal/inventory"
 	"github.com/hellwand/tasmofleet/internal/metrics"
 	"github.com/hellwand/tasmofleet/internal/mqttbus"
-	"github.com/hellwand/tasmofleet/internal/netaddr"
 	"github.com/hellwand/tasmofleet/internal/secretbox"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
 	"github.com/hellwand/tasmofleet/internal/transport"
-	"github.com/hellwand/tasmofleet/internal/web"
 )
 
 // The router asserts its Marker to these at run time; without them a test result would not be recorded and a
@@ -198,28 +195,6 @@ func openServices(cfg config.Config, log *slog.Logger, version string, importLeg
 
 // Close releases the database.
 func (s *Services) Close() error { return s.Store.Close() }
-
-// describeConfig lists the effective configuration for the About page.
-// Fields tagged secret:"true" are masked.
-func describeConfig(cfg config.Config) []web.KV {
-	var out []web.KV
-	rv := reflectValue(cfg)
-	for _, f := range rv {
-		v := f.value
-		if f.secret {
-			v = ""
-			if f.nonEmpty {
-				v = "***"
-			}
-		}
-		shown := netaddr.RedactURL(strings.TrimSpace(v))
-		if f.key == "NOTIFY_WEBHOOK_URL" {
-			shown = config.RedactWebhookURL(v) // its path or query can be the credential (a Home Assistant webhook id)
-		}
-		out = append(out, web.KV{Key: config.Prefix + f.key, Value: shown})
-	}
-	return out
-}
 
 // liveBroker is the broker matcher of the current MQTT_URL.
 type liveBroker struct {

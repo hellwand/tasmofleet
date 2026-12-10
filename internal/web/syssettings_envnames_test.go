@@ -134,3 +134,37 @@ func TestSignInTabSaysWhyTheIssuerIsLockedWhenOnlyTheSecretIsInTheEnvironment(t 
 		t.Error("the environment secret reached the page")
 	}
 }
+
+// Why (#1369, moved from the About page's configuration list that no longer exists): the table of
+// container settings on Advanced is where the effective environment is listed now, so it must keep the
+// guarantee the old list had: a secret shows as stars, a URL shows no credentials, and no tab of the
+// settings page prints the value the container was given. Each variable below carries a credential of
+// a different kind (a secret, a password, a URL with user info, the notification secrets). The webhook address
+// is left out on purpose: its editable field shows it as stored so a token in the query survives a save
+// (sysconfig shownValue). A leak on any tab fails here with the tab and the value.
+func TestEnvironmentValuesNeverReachTheSettingsPageInClear(t *testing.T) {
+	leaks := []string{"s3cr3t-1369", "tok-1369", "admin-pw-1369", "hunter2-1369", "mail-pass-1369", "hdr-secret-1369"}
+	e := sysEnvStored(t, map[string]store.SystemSetting{},
+		"TASMOFLEET_OIDC_CLIENT_SECRET=s3cr3t-1369", "TASMOFLEET_METRICS_TOKEN=tok-1369", "TASMOFLEET_INITIAL_ADMIN_PASSWORD=admin-pw-1369",
+		"TASMOFLEET_MQTT_URL=tcp://tasmofleet:hunter2-1369@mqtt.example:1883",
+		"TASMOFLEET_NOTIFY_WEBHOOK_SECRET=hdr-secret-1369",
+		"TASMOFLEET_NOTIFY_SMTP_PASSWORD=mail-pass-1369", "TASMOFLEET_OIDC_ISSUER=https://idp.example/")
+	for _, tab := range []string{"general", "network", "mqtt", "notifications", "signin", "advanced"} {
+		r, page := e.do(t, "GET", "/settings/system?tab="+tab, "admin", nil)
+		if r.StatusCode != 200 {
+			t.Fatalf("tab %s: status %d", tab, r.StatusCode)
+		}
+		for _, leak := range leaks {
+			if strings.Contains(page, leak) {
+				t.Errorf("tab %s prints the environment value %q", tab, leak)
+			}
+		}
+	}
+	_, page := e.do(t, "GET", "/settings/system?tab=advanced", "admin", nil)
+	row := pageText(page[strings.Index(page, `id="card-container"`):])
+	for _, want := range []string{"TASMOFLEET_OIDC_CLIENT_SECRET", "TASMOFLEET_METRICS_TOKEN", "***"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the container table lacks %q, so it cannot be what hides the secrets:\n%.500s", want, row)
+		}
+	}
+}

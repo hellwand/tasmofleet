@@ -109,9 +109,6 @@ type Guard interface {
 	CSRFToken(r *http.Request) string
 }
 
-// KV is one row of the About page.
-type KV struct{ Key, Value string }
-
 // Deps bundles the services the UI needs. Filled by package app.
 type Deps struct {
 	Guard     Guard
@@ -264,7 +261,6 @@ type Deps struct {
 	MQTTBroker interface {
 		Same(host string, port int) bool
 	}
-	Config []KV // effective configuration, secrets already masked
 }
 
 type handler struct {

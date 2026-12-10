@@ -205,7 +205,8 @@ func TestRetentionFieldsShowAndTakeWholeDays(t *testing.T) {
 
 // Why (#1114): the days conversion lives in one place; its edges are numbers, not pages.
 func TestDaysPostedAndShown(t *testing.T) {
-	for in, want := range map[string]string{"365": "8760h", "0": "0h", "1": "24h", "36h": "36h", "1.5": "1.5", "": "", "abc": "abc", "-1": "-1", "99999999999": "99999999999"} {
+	// 106751 days is the last count whose hours (2562024h) a time.Duration holds; the next one is posted as typed
+	for in, want := range map[string]string{"365": "8760h", "0": "0h", "1": "24h", "36h": "36h", "1.5": "1.5", "": "", "abc": "abc", "-1": "-1", "99999999999": "99999999999", "106751": "2562024h", "106752": "106752", "4294967295": "4294967295"} {
 		if got := sysDaysPosted(in); got != want {
 			t.Errorf("sysDaysPosted(%q) = %q, want %q", in, got, want)
 		}
@@ -393,5 +394,51 @@ func TestBuilderAddressWordsNameEveryPlainHTTPForm(t *testing.T) {
 		if !strings.Contains(text, "https://") {
 			t.Errorf("%s must say that any other host needs https://: %q", name, text)
 		}
+	}
+}
+
+// Why (#1369): a days field turned n days into n*24 hours before config judged it, so a count whose hours no
+// time.Duration holds came back from config as a refusal of a number the person never typed (200000 days
+// became 4800000h) and the field redrew that. Above the cap the value is posted as it was typed, so config
+// refuses it with the field's normal sentence, the field shows what was typed, and nothing is stored.
+func TestDaysAboveTheCapAreRefusedAsTyped(t *testing.T) {
+	e, _, mem, _ := sysEnvFull(t, true, func(d *Deps) { d.BackupFleet = &fakeFleet{} })
+	for key, path := range map[string]string{"AUDIT_RETENTION": "/settings/system", "BACKUP_MAX_AGE": "/devices/backups"} { // each field posts on its own page
+		r, body := e.do(t, "POST", path, "admin", url.Values{"csrf": {"tok"}, "v." + key: {"200000"}})
+		if r.StatusCode != 422 {
+			t.Fatalf("%s: 200000 days gave %d, want a refusal", key, r.StatusCode)
+		}
+		wantFieldError(t, body, "v."+key, "Enter a whole number of days, such as 30.")
+		if in := fieldHTML(t, body, key); !strings.Contains(in, `value="200000"`) || strings.Contains(in, "4800000h") {
+			t.Errorf("%s: the refused field must show what was typed: %.400s", key, in)
+		}
+		if _, stored := mem.rows[key]; stored {
+			t.Errorf("%s: a refused value was stored", key)
+		}
+	}
+}
+
+// Why (#1357, #1369): the days sentence is only for a posted days field that holds no duration. A days key
+// that was not posted (its message comes from another check) and a posted key that is no days field keep the
+// message they came with; and a posted duration below the minimum keeps config's range text, which tells the
+// person the smallest value, where the days sentence would not. Guard test: the behaviour is already right.
+func TestDaysSentenceOnlyReplacesAMessageOfAPostedDaysField(t *testing.T) {
+	const days = "Enter a whole number of days, such as 30."
+	fields := map[string]string{"AUDIT_RETENTION": "kept as it came", "TELEPERIOD": "not a days field"}
+	got := sysDaysSentences(fields, map[string]string{"TELEPERIOD": "abc"})
+	if got["AUDIT_RETENTION"] != "kept as it came" {
+		t.Errorf("a days key that was not posted lost its message: %q", got["AUDIT_RETENTION"])
+	}
+	if got["TELEPERIOD"] != "not a days field" {
+		t.Errorf("a posted key that is no days field got the days sentence: %q", got["TELEPERIOD"])
+	}
+	if got := sysDaysSentences(fields, map[string]string{"AUDIT_RETENTION": "abc"}); got["AUDIT_RETENTION"] != days {
+		t.Errorf("a posted days field with no duration must read in days: %q", got["AUDIT_RETENTION"])
+	}
+
+	e, _, _, _ := sysEnv(t, true)
+	r, body := e.do(t, "POST", "/settings/system", "admin", url.Values{"csrf": {"tok"}, "v.AUDIT_RETENTION": {"1h"}})
+	if r.StatusCode != 422 || !strings.Contains(body, "must be at least 24h (1 day)") || strings.Contains(body, days) {
+		t.Errorf("1h must keep config's range text: %d %.300s", r.StatusCode, pageText(body))
 	}
 }
