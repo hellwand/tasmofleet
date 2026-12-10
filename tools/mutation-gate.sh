@@ -189,19 +189,26 @@ echo "== mutation $pkg ($scope scope, efficacy >= $min%, workers $workers, timeo
 if [ "$scope" = diff ]; then
 	# Inside the package directory and with 0 lines of context, relative paths: see the header.
 	(cd "$pkg" && GOCACHE="$cache" PATH="$goroot/bin:$PATH" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true GIT_CONFIG_KEY_1=diff.context GIT_CONFIG_VALUE_1=0 \
-		$nice "$gremlins" unleash --workers "$workers" --timeout-coefficient "$coeff" --diff "$diff" $excludes) >"$out" 2>&1 || failed=1
+		$nice "$gremlins" unleash --workers "$workers" --timeout-coefficient "$coeff" --diff "$diff" $excludes) >"$out" 2>&1 || status=$?
 else
-	GOCACHE="$cache" PATH="$goroot/bin:$PATH" $nice "$gremlins" unleash --workers "$workers" --timeout-coefficient "$coeff" $excludes "$pkg" >"$out" 2>&1 || failed=1
+	GOCACHE="$cache" PATH="$goroot/bin:$PATH" $nice "$gremlins" unleash --workers "$workers" --timeout-coefficient "$coeff" $excludes "$pkg" >"$out" 2>&1 || status=$?
 fi
-if [ -n "${failed:-}" ]; then
+# gremlins 0.8 exits 19 (NoVerdict) when no mutant reached a verdict, after printing the full summary. That is a
+# share of zero, not a failure, in every scope: in a shard its only mutants are not viable or timed out (depending
+# on how the files were dealt, the package sum decides over all shards), and on a diff its changed lines hold only
+# such mutants (0.7 passed that, the gate's own rule decides on the counts below). Only with the summary line; any
+# other exit status, or 19 without a summary, still fails. Errored mutants (the test binary was killed by a signal)
+# also end without a verdict; they are counted as timed out below, so a diff holding only those does not pass.
+if [ -n "${status:-}" ] && ! { [ "$status" = 19 ] && grep -q 'Killed: [0-9]' "$out"; }; then
 	cat "$out"
 	echo "mutation gate: gremlins failed for $pkg" >&2
 	exit 1
 fi
 grep -E '^ *(LIVED|TIMED OUT)' "$out" || true
 # Nothing to report: a shard whose files hold no mutant (e.g. only doc.go), or a diff with no mutant on its
-# lines; the share is zero. Otherwise "no results" falls through and fails below.
-if { [ -n "$shard" ] || [ "$scope" = diff ]; } && grep -q '^No results to report' "$out" && ! grep -q 'Killed:' "$out"; then
+# lines; the share is zero. gremlins 0.8 prints "No mutants in scope" (0.7: "No results to report"). Otherwise
+# "no results" falls through and fails below.
+if { [ -n "$shard" ] || [ "$scope" = diff ]; } && grep -q '^No mutants in scope' "$out" && ! grep -q 'Killed:' "$out"; then
 	echo "no mutants in this shard or on the changed lines"
 	killed=0 lived=0 timedout=0 notcovered=0
 else
@@ -211,11 +218,14 @@ else
 	lived=$(echo "$summary" | sed -n 's/.*Lived: \([0-9]*\).*/\1/p')
 	timedout=$(echo "$summary" | sed -n 's/.*Timed out: \([0-9]*\).*/\1/p')
 	notcovered=$(echo "$summary" | sed -n 's/.*Not covered: \([0-9]*\).*/\1/p')
+	errored=$(echo "$summary" | sed -n 's/.*Errored: \([0-9]*\).*/\1/p')
 	if [ -z "$killed" ] || [ -z "$lived" ] || [ -z "$timedout" ] || [ -z "$notcovered" ]; then
 		cat "$out"
 		echo "mutation gate: could not parse the gremlins summary for $pkg" >&2
 		exit 1
 	fi
+	# Errored (gremlins 0.8): the mutant ran and got no verdict, like a timeout; 0.7 counted it as lived.
+	timedout=$((timedout + ${errored:-0}))
 fi
 if [ -n "$shard" ]; then
 	echo "$killed $lived $timedout $notcovered $scope" >>"$MUTATION_COUNTS_OUT"

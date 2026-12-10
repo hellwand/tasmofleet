@@ -181,9 +181,10 @@ test("two changed lines inside one hunk are both mutated, one committed and one 
   m.edit("internal/p/p.go", "return x - 1", "return x + (-1)"); // uncommitted, 3 lines below
   const r = m.run({ MUTATION_DIFF: "main" });
   assert.match(r.out, /diff scope/);
-  // 1 + x has one mutant, x + (-1) three (two arithmetic, one negation): 4. With git's default 3 lines of
-  // context gremlins sees only the first line (1), with a package path argument none (0).
-  assert.equal(r.mutants, 4, r.out);
+  // 1 + x has one mutant, x + (-1) two (one arithmetic, one for the minus sign; gremlins 0.8 gives each minus
+  // sign exactly one mutant): 3. With git's default 3 lines of context gremlins sees only the first line (1),
+  // with a package path argument none (0).
+  assert.equal(r.mutants, 3, r.out);
 });
 
 test("a diff without a mutable line passes and says so (a comment is no safety change)", () => {
@@ -347,6 +348,97 @@ test("a sharded run records every unkilled mutant, and the report shows them wit
   assert.match(md, /\| `internal\/p` \| package \| \d+\.\d %/);
   assert.match(md, /`internal\/p\/c\.go:4`/);
   assert.match(md, /`internal\/p\/b\.go:5`/);
+});
+
+test("a shard whose files hold no mutant passes with zero counts, so a doc.go-only shard does not fail the weekly run", () => {
+  // The weekly run deals the files of a package out to 8 shards; a shard may get a file without a mutable
+  // line (doc.go). gremlins 0.7 printed "No results to report" for it, 0.8 prints "No mutants in scope"
+  // and no "Killed:" line: read as an unparsable summary, that shard would fail the whole run.
+  const m = newModule();
+  for (const f of ["p.go", "p_test.go", "b.go", "c.go", "c_test.go"]) rmSync(join(m.dir, "internal/p", f));
+  m.write("internal/p/doc.go", "// Package p holds nothing to mutate.\npackage p\n");
+  m.write("internal/p/doc_test.go", 'package p\n\nimport "testing"\n\nfunc TestDoc(t *testing.T) {}\n');
+  mkdirSync(join(m.dir, "counts"), { recursive: true });
+  copyFileSync(join(repo, "tools/mutation-shard.sh"), join(m.dir, "tools/mutation-shard.sh"));
+  const out = join(m.dir, "counts/p");
+  const r = m.run({ MUTATION_SHARD: "1/1", MUTATION_PKGS: "./internal/p", MUTATION_COUNTS_OUT: out });
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readFileSync(out, "utf8").trim(), "0 0 0 0 package");
+});
+
+test("a shard whose only mutant is not viable passes with zero counts: the package sum decides, not how the files were dealt", () => {
+  // gremlins 0.8 exits 19 ("no mutant reached a verdict") after a full summary when a shard holds nothing but
+  // not viable mutants (here a + b on strings becomes a - b, which does not compile). The weekly run deals
+  // files to shards by weight, so a shard can get such a file by chance; failing it would turn the run red
+  // for a reason that says nothing about the tests. Outside a shard the same exit still fails (no vacuous pass).
+  const m = newModule();
+  for (const f of ["p.go", "p_test.go", "b.go", "c.go", "c_test.go"])
+    rmSync(join(m.dir, "internal/p", f));
+  m.write(
+    "internal/p/j.go",
+    "package p\n\nfunc J(a, b string) string { return a + b }\n",
+  );
+  m.write(
+    "internal/p/j_test.go",
+    'package p\n\nimport "testing"\n\nfunc TestJ(t *testing.T) {\n\tif J("a", "b") != "ab" {\n\t\tt.Fatal("J")\n\t}\n}\n',
+  );
+  mkdirSync(join(m.dir, "counts"), { recursive: true });
+  copyFileSync(
+    join(repo, "tools/mutation-shard.sh"),
+    join(m.dir, "tools/mutation-shard.sh"),
+  );
+  const out = join(m.dir, "counts/p");
+  const r = m.run({
+    MUTATION_SHARD: "1/1",
+    MUTATION_PKGS: "./internal/p",
+    MUTATION_COUNTS_OUT: out,
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readFileSync(out, "utf8").trim(), "0 0 0 0 package");
+  const whole = m.run();
+  assert.notEqual(whole.status, 0, whole.out);
+});
+
+test("a diff whose only mutant is not viable passes with zero counts: gremlins 0.8 exits 19 after a full summary, 0.7 passed", () => {
+  // The changed line holds nothing but a + b on strings, which gremlins turns into a - b, and that does not
+  // compile. gremlins 0.8 then exits 19 ("no mutant reached a verdict") after printing the summary. A pull
+  // request that touches only such a line is no safety change; failing it would block the merge for a reason
+  // that says nothing about the tests. The gate decides on the counts (here: nothing to decide), like in a shard.
+  const m = newModule();
+  m.write(
+    "internal/p/j.go",
+    "package p\n\nfunc J(a, b string) string { return a + b }\n",
+  );
+  m.write(
+    "internal/p/j_test.go",
+    'package p\n\nimport "testing"\n\nfunc TestJ(t *testing.T) {\n\tif J("a", "b") != "ab" {\n\t\tt.Fatal("J")\n\t}\n}\n',
+  );
+  m.git("add", "-A");
+  m.git("commit", "-q", "-m", "j");
+  m.edit("internal/p/j.go", "return a + b }", "return a + b } // changed");
+  const r = m.run({ MUTATION_DIFF: "HEAD" });
+  assert.match(r.out, /diff scope/);
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /gremlins failed/);
+});
+
+test("a diff whose only mutant errors (its test binary is killed by a signal) fails: no verdict is no pass", () => {
+  // gremlins 0.8 reports a mutant whose test binary dies from a signal (e.g. an OOM kill) as ERRORED, not as
+  // lived, and exits 19 when nothing else reached a verdict. Counted as nothing, that diff would pass as "no
+  // mutant on the changed lines" although a mutant ran and the tests never judged it. 0.7 failed such a diff.
+  const m = newModule();
+  m.write("internal/p/k.go", "package p\n\nfunc K(a, b int) int { return a * b }\n");
+  m.write(
+    "internal/p/k_test.go",
+    'package p\n\nimport (\n\t"os"\n\t"syscall"\n\t"testing"\n)\n\nfunc TestK(t *testing.T) {\n\tif K(2, 3) != 6 {\n\t\t_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)\n\t}\n}\n',
+  );
+  m.git("add", "-A");
+  m.git("commit", "-q", "-m", "k");
+  m.edit("internal/p/k.go", "return a * b }", "return a * b } // changed");
+  const r = m.run({ MUTATION_DIFF: "HEAD" });
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /Errored: 1/);
+  assert.match(r.out, /no mutant was killed or survived/);
 });
 
 test("the report of a run without mutation packages is empty but valid", () => {
