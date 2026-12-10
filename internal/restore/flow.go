@@ -29,6 +29,18 @@ func (m *Manager) step(ctx context.Context, j *Job, state, detail string) {
 	}
 }
 
+// backupOf takes the safety or the verification backup of the device a job restores, chosen by the path the backup
+// takes, not by the job's transport. A backup over HTTP (a restore over HTTP, or the verification of a restore over
+// MQTT whose restart HTTP proved, R36) backs up dev, whose Address is the IP the start resolved and the identity check
+// proved, so the dump and the stored login go to that host, not to whatever the stored name resolves to now (#1530,
+// R5). A backup over MQTT goes by device ID as every backup over MQTT does.
+func (m *Manager) backupOf(ctx context.Context, j Job, dev model.Device) ([]model.Backup, error) {
+	if pin, _ := transport.PathFrom(ctx); j.Transport == model.TransportMQTT && pin != transport.HTTP {
+		return m.o.Backups.Backup(ctx, j.Actor, j.DeviceID)
+	}
+	return m.o.Backups.BackupOf(ctx, j.Actor, dev.ID, dev, "")
+}
+
 func (m *Manager) fail(ctx context.Context, j *Job, why string) {
 	m.step(ctx, j, store.RestoreFailed, why)
 	m.record(ctx, j.Actor, "restore.finish", j.ID, j.DeviceID, "error: "+why, "")
@@ -58,7 +70,7 @@ func (m *Manager) run(ctx context.Context, j Job, dev model.Device, dmp []byte, 
 	}
 
 	m.step(ctx, &j, store.RestoreBackup, "taking a backup of the current configuration")
-	pre, err := m.o.Backups.Backup(ctx, j.Actor, dev.ID)
+	pre, err := m.backupOf(ctx, j, dev)
 	if err != nil {
 		m.fail(ctx, &j, failPreBackup+err.Error())
 		return
@@ -267,7 +279,7 @@ func (m *Manager) finish(ctx context.Context, j Job, dev model.Device, dmp []byt
 		}
 	}
 	detail, verified, changes, err := m.verify(ctx, j, dmp, func() ([]model.Backup, error) {
-		return m.o.Backups.Backup(ctx, j.Actor, j.DeviceID)
+		return m.backupOf(ctx, j, dev)
 	}, fo.check)
 	if err != nil {
 		m.fail(ctx, &j, failAfterRestore+"verification failed: "+err.Error())

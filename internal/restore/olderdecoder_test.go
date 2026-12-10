@@ -148,7 +148,7 @@ func TestTheVerificationComparesACopyOfAnOlderDecoderAndSaysSo(t *testing.T) {
 			e := newFlowWith(t, devBuild, dec)
 			a := e.dumpBackup(t, e.dumpA)
 			e.sim.SetConfigDump(e.dumpB)
-			e.hb.hook = func(call int) {
+			e.hb.hookOf = func(call int) {
 				if call == 2 { // the check backup: the device holds what it made of the dump
 					dec.exact.Store(tc.checkExact)
 					e.sim.SetConfigDump(tc.after)
@@ -187,7 +187,7 @@ func TestTheVerificationStoresNoValueOfAMisreadCopy(t *testing.T) {
 	e := newFlowWith(t, devBuild, &misreadDecoder{})
 	a := e.dumpBackup(t, e.dumpA)
 	e.sim.SetConfigDump(e.dumpB)
-	e.hb.hook = func(call int) {
+	e.hb.hookOf = func(call int) {
 		if call == 2 {
 			e.sim.SetConfigDump(dumpWith(1, 99))
 		}

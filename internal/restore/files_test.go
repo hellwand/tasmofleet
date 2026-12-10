@@ -447,7 +447,7 @@ func TestReplaceFilesFailureLeavesTheEntryAlone(t *testing.T) {
 func TestFilesAreNotWrittenToAnotherDeviceAtTheAddress(t *testing.T) {
 	t.Parallel()
 	e, a := filesFlow(t)
-	e.hb.hook = func(call int) {
+	e.hb.hookOf = func(call int) {
 		if call == 1 { // the safety backup is the last step before the files
 			e.cl.mu.Lock()
 			e.cl.status5 = "aa:bb:cc:99:99:99"
@@ -695,7 +695,7 @@ func TestVerificationSeparatesDifferingFromUnreadableFiles(t *testing.T) {
 	a := e.dumpBackup(t, e.dumpA)
 	e.sim.SetConfigDump(e.dumpB)
 	e.setDevFile(t, "/autoexec.be", "drifted")
-	e.hb.hook = func(call int) {
+	e.hb.hookOf = func(call int) {
 		if call == 2 { // the verification backup: the device rewrote one file and grew another past the cap
 			e.setDevFile(t, "/lib/a.be", strings.Repeat("G", 1100*1024))
 			e.setDevFile(t, "/autoexec.be", "rewritten by the device")

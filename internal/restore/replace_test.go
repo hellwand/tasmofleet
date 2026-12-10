@@ -611,7 +611,7 @@ func TestAdoptedMACIsRecheckedBeforeTheUpload(t *testing.T) {
 	if err := e.st.UpdateDevice(t.Context(), dev); err != nil {
 		t.Fatal(err)
 	}
-	e.hb.hook = func(call int) {
+	e.hb.hookOf = func(call int) {
 		if call == 1 {
 			e.setStatus("aa:bb:cc:dd:ee:ff", "")
 		}

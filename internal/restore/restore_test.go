@@ -216,20 +216,25 @@ func (c *hookClient) sent(prefix string) []string {
 	return out
 }
 
-// verifyHook runs before the verification backup (the second Backup call).
+// hookBackups runs a hook before each backup, numbered from 1 per method: a backup of a restore over MQTT backs up by
+// device ID (hook); a backup over HTTP (a restore over HTTP, the verification of a restore over MQTT that HTTP proved)
+// and Replace back up the device they resolved (hookOf). Call 1 of a restore is the safety backup, call 2 the
+// verification backup when both take the same path.
 type hookBackups struct {
 	Backups
 	mu     sync.Mutex
 	calls  int
-	hook   func(call int)
+	hook   func(call int) // before Backup, numbered from 1
 	ofCall int
 	hookOf func(call int) // before BackupOf, numbered from 1
+	ofSrc  []model.Device // the device each BackupOf was asked to back up, in call order
 }
 
 func (b *hookBackups) BackupOf(ctx context.Context, actor string, owner model.DeviceID, src model.Device, note string) ([]model.Backup, error) {
 	b.mu.Lock()
 	b.ofCall++
 	n := b.ofCall
+	b.ofSrc = append(b.ofSrc, src)
 	b.mu.Unlock()
 	if b.hookOf != nil {
 		b.hookOf(n)
@@ -548,7 +553,7 @@ func TestVerificationIgnoresVolatileButNotRealDifferences(t *testing.T) {
 			e := newFlow(t, "15.6.0")
 			a := e.dumpBackup(t, e.dumpA)
 			e.sim.SetConfigDump(e.dumpB)
-			e.hb.hook = func(call int) {
+			e.hb.hookOf = func(call int) {
 				if call == 2 { // the verification backup: the firmware re-serialised
 					e.sim.SetConfigDump(tc.after)
 				}
@@ -718,7 +723,7 @@ func TestIdentityIsCheckedAgainBeforeTheUpload(t *testing.T) {
 	t.Parallel()
 	e := newFlow(t, "15.6.0")
 	a := e.dumpBackup(t, e.dumpA)
-	e.hb.hook = func(call int) {
+	e.hb.hookOf = func(call int) {
 		if call == 1 { // the pre-restore backup runs after Start's check
 			e.setStatus("aa:bb:cc:dd:ee:ff", "")
 		}
