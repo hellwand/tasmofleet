@@ -291,7 +291,6 @@ test("ESP32-S2: refused until a build is chosen, then previewed and started", { 
   await expect(page.locator("body")).not.toContainText("remembered from your last update");
 });
 
-// Quarantined: https://github.com/hellwand/tasmofleet/issues/20
 test("update batch: preview, staged ESP8266 and direct ESP32 succeed, unknown chip is refused", { tag: "@core" }, async ({ page, request }) => {
   test.setTimeout(240_000);
   const addr = env.devices["lamp-1m"].addr;
@@ -312,7 +311,15 @@ test("update batch: preview, staged ESP8266 and direct ESP32 succeed, unknown ch
   await expect(page).toHaveURL(/\/transactions\/\d+$/);
   // Calm live view: while the update runs, no device row changes its size or position, so
   // nothing below it jumps (one line per row, the state in a box of fixed width).
-  const layout = () => page.locator(".upd-row").evaluateAll((els) => els.map((e) => `${Math.round(e.getBoundingClientRect().top)}/${Math.round(e.getBoundingClientRect().height)}`));
+  // One evaluation finds the rows and measures them. locator.evaluateAll finds them first and measures them in a
+  // second step, and the page refreshes the rows on every job event (htmx swaps the innerHTML of #txn-rows-a and -b): a swap
+  // between the two steps leaves the handles on rows that are no longer in the page, and a detached element measures
+  // 0/0. That is no layout of the page (it holds two rows with a box all the time) and no user can see it; it was
+  // the flake of #218 (CI run 40938108311: baseline 0/0 and 0/0, then 285/48 and 333/48; CI run 46378618013: baseline
+  // 285/48 and 333/48, then 0/0 and 0/0; both green on a rerun). Forced by
+  // answering every refresh with a changed data-v every ~30 ms: through locator.evaluateAll about 5 % of the samples
+  // measured 0/0 with isConnected false, in one evaluation none of them did.
+  const layout = () => page.evaluate(() => [...document.querySelectorAll(".upd-row")].map((e) => `${Math.round(e.getBoundingClientRect().top)}/${Math.round(e.getBoundingClientRect().height)}`));
   // The device behind the job is silent while it flashes: its page says "Updating", not a red failure.
   // The hold lasts as long as the job, about 15 s for the staged flow at the devenv's time scale (#20):
   // the device page is opened directly, not through the device list, whose click took 46 s on a
@@ -335,7 +342,7 @@ test("update batch: preview, staged ESP8266 and direct ESP32 succeed, unknown ch
   // 40938108311: baseline 0/0 and 0/0, then 285/48 and 333/48 from the first sample on), which is not a
   // layout move of the page. toBeVisible alone was not enough (the same failure came back in the v0.21.0
   // tag run, #218): the measurement itself is polled until both rows report a box, and that
-  // measurement is the baseline.
+  // measurement is the baseline. Every sample below is the same atomic measurement (see layout above).
   for (const name of ["lamp-1m", "esp32-dimmer"]) await expect(page.locator(".upd-row").filter({ hasText: name })).toBeVisible();
   await expect.poll(async () => (await layout()).filter((box) => !box.endsWith("/0")).length, { message: "both device rows get a box before the baseline", timeout: 15_000 }).toBe(2);
   const before0 = await layout();
