@@ -50,6 +50,8 @@ var simpleModeViews = []string{
 	"internal/web/web.go: type Deps",                        // Deps.SimpleMode
 	"internal/web/web.go: type view",                        // view.Simple
 	"internal/web/web.go: (*handler).view",                  // view.Simple = h.simpleMode(r)
+
+	"internal/web/updates.go: (*handler).refuseTemplateRetry", // the refusal's words only: Simple does not point at "Check again…"; status and refusal are the same in both modes (#1378)
 }
 
 // simpleModeWiring is the code outside internal/web that may refer to the mode: the setting, its validation and the

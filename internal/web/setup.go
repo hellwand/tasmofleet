@@ -16,7 +16,8 @@ import (
 
 // SetupService backs the first-run setup. Optional: without it there is no setup page.
 type SetupService interface {
-	// Done reports whether the setup was finished or skipped.
+	// Done reports whether the setup was finished or skipped, and only that: configured device networks are
+	// NetworksConfigured, because a new installation whose container sets them is still new (#1378).
 	Done() bool
 	// Finish records that the setup is over.
 	Finish(ctx context.Context, actor string) error

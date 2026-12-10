@@ -2011,9 +2011,17 @@ func (h *handler) needAdminForBatch(w http.ResponseWriter, r *http.Request, id m
 }
 
 // refuseTemplateRetry: a template transaction is never re-run. The devices may have changed since the
-// preview, so the person checks them again on the GPIO templates tab and applies from a fresh preview.
+// preview, so the person checks them again on the GPIO templates tab and applies from a fresh preview. Simple mode
+// hides "Check again…" (a way into the GPIO templates), so there the text names the step Simple does offer, the
+// switch to Full mode on the Settings page, and nothing the page does not show (#1378). Only the words differ: the status and the refusal are the same in both modes.
 func (h *handler) refuseTemplateRetry(w http.ResponseWriter, r *http.Request) {
-	h.message(w, r, http.StatusConflict, h.view(r, "Retry not offered", "transactions", "A GPIO template is not re-run: use \"Check again…\" on the job to compare the devices and apply from a fresh preview."))
+	text := "A GPIO template is not re-run: the devices may have changed since the preview."
+	if h.simpleMode(r) {
+		text += " To apply it again, use \"Switch to Full mode\" in Settings (General, Mode), then compare the devices from the job."
+	} else {
+		text += " Use \"Check again…\" on the job to compare the devices and apply from a fresh preview."
+	}
+	h.message(w, r, http.StatusConflict, h.view(r, "Retry not offered", "transactions", text))
 }
 
 // retryViewOf is the retry page's data: the sentences per kind and one row per device.

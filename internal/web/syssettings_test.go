@@ -706,3 +706,37 @@ func TestBrokerGroupCarriesTheStoredBrokerAfterARefusedSave(t *testing.T) {
 		t.Errorf("the host input must show what was typed: %s", in)
 	}
 }
+
+// Why (#1378, #1358): a broker host that cannot be parsed is refused before the broker URL is composed, so the page
+// was drawn from the stored URL: the host input came back with the stored host, or empty on a fresh install, and
+// the person could not see what they typed to fix it. A refused broker edit shows the typed host, port and TLS; the
+// save bar still compares with the stored broker (data-sys-stored-*), so the unsaved edit reads as unsaved; nothing is
+// stored; and the typed parts live only in that one answer (a reload draws the stored broker again).
+func TestRefusedBrokerHostShowsWhatWasTyped(t *testing.T) {
+	e, svc, mem, _ := sysEnv(t, true)
+	before, rowBefore := svc.Snapshot().MQTTURL, mem.rows["MQTT_URL"]
+	r, body := e.do(t, "POST", "/settings/system?tab=mqtt", "admin", url.Values{"csrf": {"tok"}, "mqtt.host": {"bad host"}, "mqtt.port": {"1884"}, "mqtt.tls": {"1"}})
+	if r.StatusCode != 422 {
+		t.Fatalf("status %d, want a refusal", r.StatusCode)
+	}
+	in := inputTag(t, body, "mqtt.host")
+	if !strings.Contains(in, `value="bad host"`) {
+		t.Errorf("the host input must show what was typed: %s", in)
+	}
+	if port := inputTag(t, body, "mqtt.port"); !strings.Contains(port, `value="1884"`) {
+		t.Errorf("the port input must show what was typed: %s", port)
+	}
+	if tls := inputTag(t, body, "mqtt.tls"); !strings.Contains(tls, "checked") {
+		t.Errorf("the TLS switch must show what was typed: %s", tls)
+	}
+	if !strings.Contains(body, `data-sys-stored-host="broker.lan" data-sys-stored-port="1883" data-sys-stored-tls="0"`) {
+		t.Error("the stored broker must stay on the page for the save bar to compare with")
+	}
+	if mem.rows["MQTT_URL"] != rowBefore || svc.Snapshot().MQTTURL != before {
+		t.Error("a refused broker edit changed the stored broker")
+	}
+	_, page := e.do(t, "GET", "/settings/system?tab=mqtt", "admin", nil)
+	if in := inputTag(t, page, "mqtt.host"); !strings.Contains(in, `value="broker.lan"`) {
+		t.Errorf("a reload must draw the stored broker again: %s", in)
+	}
+}

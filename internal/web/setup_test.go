@@ -350,6 +350,26 @@ func TestSetupStartsSimpleUnlessFixedOrDoneBefore(t *testing.T) {
 	}
 }
 
+// Why (#1378): an installation whose container already sets the device networks has nothing to be guided through,
+// so the admin is not sent to the setup (the dashboard asks NetworksConfigured). That is all the networks decide: the
+// setup is not done, so it is a new installation, and finishing it by its address starts Simple (#1051). Before, the
+// app's Done answered true for it and the first setup of such an installation ended in Full.
+func TestEnvironmentNetworksSkipTheRedirectButNotTheSimpleStart(t *testing.T) {
+	e, svc, fs := setupHandlerEnv(t)
+	if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Values: map[string]string{"DEVICE_NETWORKS": "192.168.7.0/24"}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.do(t, "GET", "/", "admin", nil); r.StatusCode != 200 {
+		t.Fatalf("an admin of an installation with device networks is not sent to the setup: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if fs.done {
+		t.Fatal("the setup was never finished")
+	}
+	if r, body := e.do(t, "POST", "/setup/finish", "admin", url.Values{"csrf": {"tok"}, "v.DEVICE_NETWORKS": {"192.168.7.0/24"}}); r.StatusCode != 303 || svc.Snapshot().UIMode != "simple" {
+		t.Fatalf("setup: %d, mode %q, want simple: %s", r.StatusCode, svc.Snapshot().UIMode, body)
+	}
+}
+
 // Why (#1130, A7-018): the first account's name was a read-only input between two editable ones: a new admin clicked it,
 // typed, and nothing happened. A value that cannot be edited is text, and the form posts only what can be typed.
 func TestSetupAccountShowsTheUsernameAsText(t *testing.T) {

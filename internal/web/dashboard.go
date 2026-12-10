@@ -57,8 +57,9 @@ type dashView struct {
 
 func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	seq := h.eventSeq() // before anything is read (#160)
-	// An admin on a fresh install lands in the setup until it is finished or skipped.
-	if p, _ := auth.FromContext(r.Context()); h.d.Setup != nil && h.d.SysConfig != nil && p.Role >= model.RoleAdmin && !h.d.Setup.Done() {
+	// An admin on a fresh install lands in the setup until it is finished or skipped. An installation that already has
+	// device networks (configured by the environment, an upgrade) is not pushed into it.
+	if p, _ := auth.FromContext(r.Context()); h.d.Setup != nil && h.d.SysConfig != nil && p.Role >= model.RoleAdmin && !h.d.Setup.Done() && !h.d.Setup.NetworksConfigured() {
 		redirect(w, r, setupPath)
 		return
 	}

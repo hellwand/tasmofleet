@@ -20,9 +20,10 @@ func newSetupService(sys *sysconfig.Service) *setupService {
 	return &setupService{sys: sys, addrs: net.InterfaceAddrs}
 }
 
-// Done: the setup was finished or skipped, or the installation already has device
-// networks (an upgrade from environment-based configuration must not be pushed into it).
-func (s *setupService) Done() bool { return s.sys.SetupDone() || s.NetworksConfigured() }
+// Done: the setup was finished or skipped (the stored marker), nothing else. Device networks that the environment
+// sets do not make a new installation old: whether networks are configured is NetworksConfigured, which the
+// dashboard asks so that an installation configured by environment is not pushed into the setup (#1378).
+func (s *setupService) Done() bool { return s.sys.SetupDone() }
 
 func (s *setupService) Finish(ctx context.Context, actor string) error {
 	return s.sys.MarkSetupDone(ctx, actor)

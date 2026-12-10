@@ -20,9 +20,12 @@ import (
 // dumps field names (#1118). The raw action, target and JSON stay available
 // in Details. The user page's Recent activity reads the same label and summary.
 
-// auditSummaryMax is the longest summary in characters; longer ones are cut
-// with an ellipsis and the full text is the tooltip.
-const auditSummaryMax = 48
+// auditSummaryMax is the longest summary in characters. A sentence the page generates is never cut: the limit is
+// the longest sentence for three changed device fields (TestAuditSummaryLimitFitsThreeChangedFields measures it),
+// and a longer list of names is shortened by words that say so ("and 3 more", listSentence). Only text somebody
+// typed or a device sent (a command, a reason, a long name) is cut, at a word boundary with an ellipsis; the full
+// text is the tooltip.
+const auditSummaryMax = 66
 
 // auditLabels turn the dotted action keys into names a person reads.
 var auditLabels = map[string]string{ //nolint:gosec // G101: words for action keys such as "device.mqtt_password", not credentials
@@ -178,14 +181,24 @@ func join(parts ...string) string {
 	return strings.Join(out, " · ")
 }
 
-// clip cuts s to max characters, ending in an ellipsis.
+// clip cuts s to max characters, ending in an ellipsis. It cuts after a whole word; only one word longer than the
+// limit is cut inside.
 func clip(s string, max int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if utf8.RuneCountInString(s) <= max {
 		return s
 	}
 	r := []rune(s)
-	return strings.TrimRight(string(r[:max-1]), " ") + "…"
+	cut := r[:max-1]
+	if r[max-1] != ' ' {
+		for i := len(cut) - 1; i > 0; i-- {
+			if cut[i] == ' ' {
+				cut = cut[:i]
+				break
+			}
+		}
+	}
+	return strings.TrimRight(string(cut), " ") + "…"
 }
 
 // failureText is the reason of a failed or refused row without the status
@@ -212,7 +225,10 @@ func failureText(e model.AuditEvent) string {
 // the reason instead. A row whose action has no sentence below has no summary
 // ("" and the page draws "-"): its details are in the Details row, and a
 // dump of field names is never made up from them (#1118).
-func auditSummary(e model.AuditEvent) string {
+func auditSummary(e model.AuditEvent) string { return auditSummaryWithin(e, 0) }
+
+// auditSummaryWithin is auditSummary with the lists of names shortened to fit max characters (0: whole).
+func auditSummaryWithin(e model.AuditEvent, max int) string {
 	d := detailOf(e.Detail)
 	if st := auditStatus(e); st != auditOK {
 		if e.Action == "device.upsert" {
@@ -233,7 +249,7 @@ func auditSummary(e model.AuditEvent) string {
 		}
 		return repeatsBadge(failureText(e))
 	}
-	s, _ := summaryOK(e, d)
+	s, _ := summaryOK(e, d, max)
 	return s
 }
 
@@ -261,9 +277,11 @@ func passwordTestText(outcome string) string {
 	return ""
 }
 
-func auditShort(e model.AuditEvent) string { return clip(auditSummary(e), auditSummaryMax) }
+func auditShort(e model.AuditEvent) string {
+	return clip(auditSummaryWithin(e, auditSummaryMax), auditSummaryMax)
+}
 
-func summaryOK(e model.AuditEvent, d map[string]any) (string, bool) {
+func summaryOK(e model.AuditEvent, d map[string]any, max int) (string, bool) {
 	switch e.Action {
 	case "auth.login.local", "auth.logout", "account.password.change", "discovery.scan_cancel",
 		"restore.stepup", "import.stepup", "sysconfig.stepup":
@@ -308,7 +326,7 @@ func summaryOK(e model.AuditEvent, d map[string]any) (string, bool) {
 		if from, to := dStr(d, "address_from"), dStr(d, "address_to"); from != "" {
 			return from + " → " + to, true
 		}
-		return changedSentence(d), true
+		return changedSentence(d, max), true
 	case "device.delete":
 		return join(dStr(d, "address")), true
 	case "settings.set", "policy.copy":
@@ -328,10 +346,10 @@ func summaryOK(e model.AuditEvent, d map[string]any) (string, bool) {
 		}
 		return join(v, count(n, "rule", "rules"), count(c, "change", "changes")), true
 	case "sysconfig.update", "sysconfig.reset":
-		return settingsSentence("Changed", settingLabels(d, "changes")), true
+		return settingsSentence("Changed", settingLabels(d, "changes"), max), true
 	case "sysconfig.env_import":
 		if names := settingLabels(d, "keys"); len(names) > 0 {
-			return "From the environment: " + strings.Join(names, ", "), true
+			return listSentence("From the environment: ", names, false, max), true
 		}
 		return "", true
 	case "sysconfig.mqtt_test":
@@ -596,7 +614,7 @@ var deviceFieldWords = map[string]string{
 // changedSentence words the "changed" list of a device edit ("Changed the name and the tags"). Only the names
 // are read: the record holds no values, so notes and credentials never reach the page. A missing, null or empty
 // list is a save that changed nothing (the upsert path records it that way).
-func changedSentence(d map[string]any) string {
+func changedSentence(d map[string]any, max int) string {
 	ch, _ := d["changed"].([]any)
 	var words []string
 	for _, c := range ch {
@@ -611,7 +629,7 @@ func changedSentence(d map[string]any) string {
 	if len(words) == 0 {
 		return "Nothing changed"
 	}
-	return "Changed " + joinAnd(words)
+	return listSentence("Changed ", words, true, max)
 }
 
 // settingLabels names the settings of a sysconfig audit record ({"changes":[{"key":..}]} or {"keys":[..]}) as
@@ -640,14 +658,35 @@ func settingLabels(d map[string]any, field string) []string {
 }
 
 // settingsSentence is "Changed setting: X" or "Changed settings: X, Y"; "" when the record names none.
-func settingsSentence(lead string, names []string) string {
+func settingsSentence(lead string, names []string, max int) string {
 	switch len(names) {
 	case 0:
 		return ""
 	case 1:
 		return lead + " setting: " + names[0]
 	}
-	return lead + " settings: " + strings.Join(names, ", ")
+	return listSentence(lead+" settings: ", names, false, max)
+}
+
+// listSentence is lead followed by the names, as "a, b and c" (and) or "a, b, c". With max above 0 it names as
+// many as fit in max characters and ends in "and N more", so a sentence the page generates is shortened in words
+// and never cut in the middle (#1378); the whole list stays in the Details and the tooltip. It is the one place
+// that rule is written.
+func listSentence(lead string, names []string, and bool, max int) string {
+	whole := lead + strings.Join(names, ", ")
+	if and {
+		whole = lead + joinAnd(names)
+	}
+	if max <= 0 || utf8.RuneCountInString(whole) <= max || len(names) < 2 {
+		return whole
+	}
+	for n := len(names) - 1; n >= 1; n-- {
+		short := lead + strings.Join(names[:n], ", ") + " and " + strconv.Itoa(len(names)-n) + " more"
+		if utf8.RuneCountInString(short) <= max || n == 1 {
+			return short
+		}
+	}
+	return whole
 }
 
 // auditNameMax is the longest device name shown in the target cell.

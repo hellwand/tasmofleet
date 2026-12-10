@@ -530,6 +530,35 @@ func TestSimpleHidesLinksToFullPlaces(t *testing.T) {
 	}
 }
 
+// Why (#1378, #1051): refusing the retry of a GPIO template job told the person to use "Check again…", which
+// Simple hides together with the GPIO templates, so the text pointed at something that is not on the page. In
+// Simple the text names the one step Simple offers (the mode button of the Settings page); in Full it names Check again. The refusal itself is the
+// same in both modes (409, nothing started): Simple only changes the words, never what is allowed.
+func TestTemplateRetryRefusalNamesOnlyWhatTheModeShows(t *testing.T) {
+	var simple atomic.Bool
+	txn := resultEnvWith(t, func(d *Deps) { simpleSwitch(d, &simple) },
+		model.Job{ID: 3, BatchID: 9, DeviceID: 1, Kind: model.KindTemplate, Commands: `Template {"NAME":"x","GPIO":[1],"FLAG":0,"BASE":45}`, State: model.JobFailed, CreatedBy: "adam", CreatedAt: time.Now()})
+	var status [2]int
+	for i, isSimple := range []bool{false, true} {
+		simple.Store(isSimple)
+		r, body := txn.do(t, "GET", "/transactions/9/retry", "admin", nil)
+		status[i] = r.StatusCode
+		text := pageText(between(body, `<main id="main" tabindex="-1">`, "</main>"))
+		if !strings.Contains(text, "A GPIO template is not re-run: the devices may have changed since the preview.") {
+			t.Errorf("simple=%v: the reason is missing: %s", isSimple, text)
+		}
+		if got := strings.Contains(text, "Switch to Full mode"); got != isSimple {
+			t.Errorf("simple=%v: names the switch to Full mode = %v; only Simple, which cannot reach Check again, needs it: %s", isSimple, got, text)
+		}
+		if got := strings.Contains(text, "Check again"); got == isSimple {
+			t.Errorf("simple=%v: names \"Check again…\" = %v; Full must name it, Simple must not: %s", isSimple, got, text)
+		}
+	}
+	if status[0] != 409 || status[1] != 409 {
+		t.Errorf("the refusal must be the same in both modes: %v", status)
+	}
+}
+
 // guardStack serves the UI of deps the way internal/app does, with the checks that live outside internal/web: the real
 // auth service resolves the principal (auth.Service.Middleware), the CSRF middleware refuses an unsafe request without
 // the session's token, and the account routes (/users) answer next to the UI.

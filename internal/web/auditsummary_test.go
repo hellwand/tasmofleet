@@ -1,11 +1,14 @@
 package web
 
 import (
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/sysconfig"
 )
 
 // Why: the audit table is read by people. Each action type gets a short
@@ -132,16 +135,95 @@ func TestAuditSummaryPerActionType(t *testing.T) {
 	}
 }
 
-// Why: a long error or command must never widen the row; it is cut at 40
-// characters with an ellipsis and the full text stays in the tooltip.
+// Why (#1378): a long command must never widen the row, so text somebody typed is cut with an ellipsis and
+// the full text stays in the tooltip. It is cut after a whole word: "Delay 1…" reads like a command that
+// was never meant, "Delay…" reads as cut. A single word longer than the limit has no boundary and is cut inside.
 func TestAuditSummaryIsClippedToOneLine(t *testing.T) {
-	long := model.AuditEvent{Action: "command.send", Result: "ok", Detail: `{"command":"Backlog Power1 1; Delay 10; Power1 0; Delay 10; Power2 1"}`}
+	const cmd = "Backlog Power1 1; Delay 10; Power1 0; Delay 10; Power2 1; Delay 10; Power2 0; Delay 10; Power3 1"
+	long := model.AuditEvent{Action: "command.send", Result: "ok", Detail: `{"command":"` + cmd + `"}`}
 	short := auditShort(long)
-	if utf8.RuneCountInString(short) != auditSummaryMax || !strings.HasSuffix(short, "…") {
+	if utf8.RuneCountInString(short) > auditSummaryMax || !strings.HasSuffix(short, "…") {
 		t.Fatalf("short = %q", short)
 	}
-	if !strings.Contains(auditSummary(long), "Power2 1") {
+	cut := strings.TrimSuffix(short, "…")
+	if !strings.HasPrefix(cmd, cut+" ") {
+		t.Errorf("the cut %q does not end at a word boundary of the command", cut)
+	}
+	if !strings.Contains(auditSummary(long), "Power3 1") {
 		t.Fatal("the full text must stay available")
+	}
+	if got := clip(strings.Repeat("x", 100), 10); got != strings.Repeat("x", 9)+"…" {
+		t.Errorf("one long word is cut inside: %q", got)
+	}
+}
+
+// Why (#1378): a sentence the page writes must never be cut: "Changed the full top…" is neither a sentence nor
+// the data. auditSummaryMax is the longest sentence for three changed device fields, so any three read whole,
+// and the limit is not a guess that a longer field word would quietly break: this test measures it, and
+// fails when the limit is longer than the longest sentence (a stale limit) as well as shorter.
+func TestAuditSummaryLimitFitsThreeChangedFields(t *testing.T) {
+	var keys []string
+	for k := range deviceFieldWords {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	longest := 0
+	for i := range keys {
+		for j := i + 1; j < len(keys); j++ {
+			for k := j + 1; k < len(keys); k++ {
+				e := model.AuditEvent{Action: "device.update", Result: "ok", Detail: `{"changed":["` + keys[i] + `","` + keys[j] + `","` + keys[k] + `"]}`}
+				full := auditSummary(e)
+				longest = max(longest, utf8.RuneCountInString(full))
+				if got := auditShort(e); got != full || strings.Contains(got, "more") {
+					t.Errorf("three fields %v %v %v: short %q differs from %q", keys[i], keys[j], keys[k], got, full)
+				}
+			}
+		}
+	}
+	if longest != auditSummaryMax {
+		t.Errorf("the longest sentence for three fields has %d characters, auditSummaryMax is %d", longest, auditSummaryMax)
+	}
+}
+
+// Why (#1378): more names than fit are shortened in words ("and 7 more"), never cut: the cell keeps every
+// name it shows whole and says that there are more, and the tooltip (auditSummary) still lists all of them.
+// The same holds for the settings list, whose names are the settings page's labels.
+func TestAuditSummaryShortensLongListsInWords(t *testing.T) {
+	var fields, keys []string
+	for k := range deviceFieldWords {
+		fields = append(fields, `"`+k+`"`)
+	}
+	sort.Strings(fields)
+	for _, f := range sysconfig.Fields() {
+		if len(keys) < 6 {
+			keys = append(keys, `{"key":"`+f.Key+`"}`)
+		}
+	}
+	var envKeys []string
+	for _, f := range sysconfig.Fields() {
+		envKeys = append(envKeys, `"`+f.Key+`"`)
+	}
+	for name, e := range map[string]model.AuditEvent{
+		"device edit": {Action: "device.update", Result: "ok", Detail: `{"changed":[` + strings.Join(fields, ",") + `]}`},
+		"settings":    {Action: "sysconfig.update", Result: "ok", Detail: `{"changes":[` + strings.Join(keys, ",") + `]}`},
+		// Why: the environment import is a generated sentence of setting labels like the settings one, so it is
+		// never cut in the middle of a label either.
+		"environment import": {Action: "sysconfig.env_import", Result: "ok", Detail: `{"keys":[` + strings.Join(envKeys, ",") + `]}`},
+	} {
+		short, full := auditShort(e), auditSummary(e)
+		if strings.Contains(short, "…") || utf8.RuneCountInString(short) > auditSummaryMax || !regexp.MustCompile(` and \d+ more$`).MatchString(short) {
+			t.Errorf("%s: the cell reads %q, want whole names and \"and N more\" within %d characters", name, short, auditSummaryMax)
+		}
+		if strings.Contains(full, "more") || utf8.RuneCountInString(full) <= auditSummaryMax {
+			t.Errorf("%s: the tooltip must name everything, got %q", name, full)
+		}
+	}
+	// the list helper alone: one name, and a list that fits, are written whole
+	if got := listSentence("Changed ", []string{"the name"}, true, 5); got != "Changed the name" {
+		t.Errorf("one name is never shortened: %q", got)
+	}
+	if got := listSentence("Changed ", []string{"the name", "the tags"}, true, 0); got != "Changed the name and the tags" {
+		t.Errorf("no limit writes everything: %q", got)
 	}
 }
 
