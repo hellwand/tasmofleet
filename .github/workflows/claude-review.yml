@@ -95,7 +95,7 @@ jobs:
           # A symlink in the PR could lead Claude's file tools out of the workspace; diff.patch still shows each one.
           find pr-head -type l -not -path 'pr-head/.git/*' -print -delete
 
-      - uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1.0.295
+      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         id: claude
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
