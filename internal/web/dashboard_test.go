@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,74 @@ func TestDashboardTilesLinkToTheirFilters(t *testing.T) {
 	}
 	if strings.Contains(between(body, `<div class="pghead-acts">`, `</div>`), "Add devices") {
 		t.Error("operator is offered Add devices, an admin page")
+	}
+}
+
+// tileOf returns the value and the hint of the dashboard tile with the given label.
+func tileOf(t *testing.T, body, label string) (value, hint string) {
+	t.Helper()
+	tiles := strings.ReplaceAll(between(body, `<div class="stat-grid">`, `<svg class="health-bar"`), "</span> <span", "</span><span")
+	m := regexp.MustCompile(`>` + regexp.QuoteMeta(label) + `</span><span class="stat-value">([^<]*)</span><span class="stat-hint">([^<]*)</span>`).FindStringSubmatch(tiles)
+	if m == nil {
+		t.Fatalf("no %q tile in %s", label, tiles)
+	}
+	return m[1], m[2]
+}
+
+// Why (#1335): a lab device that is unplugged is not an incident, but the Offline tile counted it like a production
+// device that fell over, so a fleet with a bench of lab devices always looked broken. The tile keeps its number and
+// its link (it is what the Offline filter lists), and its hint says how many of them are production, so the reader
+// sees at a glance whether the number is worth a look. A device that never answered is Unknown, not Offline, in
+// either environment; and a fleet whose offline devices are all production keeps the plain hint.
+func TestOfflineTileHintSplitsByEnvironment(t *testing.T) {
+	seen := time.Now().Add(-5 * time.Hour)
+	add := func(e *env, id model.DeviceID, name string, env model.Environment, answered bool) {
+		d := model.Device{ID: id, Name: name, Address: "10.0.1." + itoa(int(id)), Environment: env}
+		h := model.Health{DeviceID: id, State: model.HealthOffline}
+		if answered {
+			d.Identity.DetectedAt, h.LastSeen = seen, seen
+		}
+		e.inv.devs[id], e.health[id] = d, h
+	}
+	// dashFleet already has one offline device without an environment (hallway: production by default).
+	e, _ := dashFleet(t, nil)
+	_, body := e.do(t, "GET", "/", "admin", nil)
+	if value, hint := tileOf(t, body, "Offline"); value != "1" || hint != "not reachable" {
+		t.Fatalf("baseline: Offline = %q %q, want 1 and the plain hint", value, hint)
+	}
+	unknown, _ := tileOf(t, body, "Unknown")
+
+	add(e, 20, "prod-a", model.EnvProduction, true)
+	add(e, 21, "prod-b", model.EnvProduction, true)
+	add(e, 22, "bench-a", model.EnvLab, true)
+	add(e, 23, "bench-b", model.EnvDevelopment, true)
+	add(e, 24, "bench-never", model.EnvLab, false)
+	_, body = e.do(t, "GET", "/", "admin", nil)
+	value, hint := tileOf(t, body, "Offline")
+	if value != "5" {
+		t.Errorf("Offline value = %q, want 5 (3 production + 2 development or lab)", value)
+	}
+	// Each number is joined to the word it counts by a no-break space, so a narrow tile never ends a line on a bare number.
+	if want := "3\u00a0production · 2\u00a0development or lab"; hint != want {
+		t.Errorf("Offline hint = %q, want %q", hint, want)
+	}
+	if !strings.Contains(body, `href="/tf/devices?health=offline"`) {
+		t.Error("the Offline tile no longer links to the offline filter")
+	}
+	wantUnknown, err := strconv.Atoi(unknown)
+	if err != nil {
+		t.Fatalf("Unknown tile value %q is not numeric: %v", unknown, err)
+	}
+	if got, _ := tileOf(t, body, "Unknown"); got != itoa(wantUnknown+1) {
+		t.Errorf("Unknown = %q, want %d: the never-answered lab device is Unknown and in no Offline number", got, wantUnknown+1)
+	}
+
+	// Only production devices offline (the lab device never answered): nothing to split.
+	e, _ = dashFleet(t, nil)
+	add(e, 24, "bench-never", model.EnvLab, false)
+	_, body = e.do(t, "GET", "/", "admin", nil)
+	if value, hint := tileOf(t, body, "Offline"); value != "1" || hint != "not reachable" {
+		t.Errorf("only production offline: Offline = %q %q, want 1 and %q", value, hint, "not reachable")
 	}
 }
 

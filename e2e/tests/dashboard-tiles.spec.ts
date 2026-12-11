@@ -162,3 +162,37 @@ test("a finished transaction is a compact row with a time on the dashboard, not 
   await expect(mine.locator(".txn-when time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
   await expect(page.locator(`a.txn-card[href$="/transactions/${batch}"]`)).toHaveCount(0);
 });
+
+// Why (#1335): a lab device that is unplugged must not read as an incident. The Offline tile keeps its number and its
+// link, and its hint says how many of those are production. The device is marked Lab on its Edit page and its plug is
+// pulled (for good: the simulator has no way back, which is why this test is the last of the file and the fleet is
+// this file's own); the dashboard, open and not reloaded, is then waited for. Marked production again, the same device
+// is part of a plain "not reachable".
+test("the Offline tile's hint splits a lab device from the production ones", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setExtraHTTPHeaders(adam);
+  await page.goto(app.url + "/devices");
+  await page.getByRole("link", { name: "plug-4m", exact: true }).click();
+  const edit = page.url().replace(/\/?$/, "") + "/edit";
+  const setEnvironment = async (value: string) => {
+    await page.goto(edit);
+    await page.getByLabel("Environment").selectOption(value);
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page).not.toHaveURL(/\/edit/);
+  };
+  const offline = page.locator("a.stat-tile").filter({ hasText: "Offline" });
+  await setEnvironment("lab");
+  await page.goto(app.url + "/");
+  const r = await fetch(env.vars.DEVENV_CONTROL_URL + "/device/plug-4m/off", { method: "POST" });
+  expect(r.status, "plug pulled").toBe(204);
+  await expect(offline.locator(".stat-hint")).toHaveText(/^\d+\sproduction · 1\sdevelopment or lab$/, { timeout: 60_000 });
+  const n = Number(await offline.locator(".stat-value").innerText());
+  await expect(offline.locator(".stat-hint")).toHaveText(`${n - 1}\u00a0production · 1\u00a0development or lab`);
+  await expect(offline).toHaveAttribute("href", /\/devices\?health=offline$/);
+
+  await setEnvironment("production");
+  await page.goto(app.url + "/");
+  await expect(offline.locator(".stat-value")).toHaveText(String(n));
+  await expect(offline.locator(".stat-hint")).toHaveText("not reachable");
+});

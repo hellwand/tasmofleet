@@ -31,6 +31,29 @@ const (
 	wordNotCheckedYet     = "Not checked yet"
 )
 
+// The Offline tile's hint (#1335): plain, or the number split by environment while an offline device is not
+// production. One format string, so the sentence cannot drift between its two numbers. A no-break space joins each
+// number to the word it counts, so a narrow tile wraps between the two parts and not inside one.
+const (
+	hintNotReachable     = "not reachable"
+	offlineByEnvironment = "%d\u00a0production · %d\u00a0development or lab"
+)
+
+// isProduction is the one rule for "counts as production": everything but development and lab, so a device
+// without an environment (a writer that does not know the field) is production, as the store defaults it.
+func isProduction(e model.Environment) bool {
+	return e != model.EnvDevelopment && e != model.EnvLab
+}
+
+// offlineHint is the hint of the Offline tile: "3 production · 9 development or lab" while at least one offline
+// device is not production, otherwise "not reachable". The two numbers always add up to the tile's value.
+func offlineHint(s fleetSummary) string {
+	if rest := s.Offline - s.OfflineProduction; rest > 0 {
+		return fmt.Sprintf(offlineByEnvironment, s.OfflineProduction, rest)
+	}
+	return hintNotReachable
+}
+
 // notChecked is "6 not checked yet": how many devices have a rule value that is not read yet.
 func notChecked(n int) string { return strconv.Itoa(n) + " " + strings.ToLower(wordNotCheckedYet) }
 
@@ -101,6 +124,7 @@ type fleetSummary struct {
 	// Stale and AuthFailed (shown in "Needs attention") are counted too. Unknown
 	// is "never answered since start", separate from Offline.
 	Online, Offline, Unknown int
+	OfflineProduction        int // of Offline, the production devices (#1335): the rest is development or lab
 	States                   map[model.HealthState]int
 	Latest                   string // the release "Firmware behind" compares with; "" hides the tile's number
 	Outdated                 int
@@ -211,6 +235,9 @@ func summarize(rows []deviceRow, f fleetFacts, props []discovery.Proposal, withD
 	rules := map[string]bool{}
 	for _, r := range rows {
 		s.States[r.Health.State]++ // rows carry shownHealth: the one never-answered rule (devices.go)
+		if r.Health.State == model.HealthOffline && isProduction(r.Device.Environment) {
+			s.OfflineProduction++
+		}
 		if r.Outdated {
 			s.Outdated++
 		}

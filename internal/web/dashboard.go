@@ -191,7 +191,7 @@ func dashTiles(base string, s fleetSummary) []ui.StatTileData {
 	health := func(st model.HealthState) string { return base + "/devices?health=" + string(st) }
 	tiles := []ui.StatTileData{
 		{Tone: ui.ToneOK, Label: "Online", Value: itoa(s.Online), Hint: "of " + itoa(s.Total) + " " + noun(s.Total, "device", "devices"), Href: health(model.HealthOnline)},
-		{Tone: ui.ToneDanger, Label: "Offline", Value: itoa(s.Offline), Hint: "not reachable", Href: health(model.HealthOffline)},
+		{Tone: ui.ToneDanger, Label: "Offline", Value: itoa(s.Offline), Hint: offlineHint(s), Href: health(model.HealthOffline)},
 		{Tone: ui.ToneNeutral, Label: "Unknown", Value: itoa(s.Unknown), Hint: "never answered", Href: health(model.HealthUnknown)},
 	}
 	fw := ui.StatTileData{Tone: ui.ToneAccent, Label: wordUpdateAvailable, Value: itoa(s.Outdated), Hint: "to " + s.Latest, Href: chip(chipOutdated)}
