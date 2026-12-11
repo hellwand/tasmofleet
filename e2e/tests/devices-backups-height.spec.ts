@@ -17,12 +17,14 @@ test.use({ extraHTTPHeaders: designAdmin });
 // The issue asks for under 2500 px. 25 phone rows of two lines are about 1,900 px and the short cards above them
 // about 1,300 px, so the measured page is about 3,400 px (6,253 before): the bound is set from that measurement, well
 // under the old height and above what the page measures, and the PR says the 2500 is not met.
+// #1271: the phone type is 17 px with 1.5 line height, text and rows grow with it and the page measures 4,018 px
+// (no wasted space found: it is text flow and 25 two-line rows), so the bound is 4,100 px.
 test("at 375 px the page is far shorter than the 6,253 px of the unpaged list", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto(fleet.app.url + "/devices/backups");
   await expect(page.locator(".bk-table tbody tr").first()).toBeVisible();
   const height = await page.evaluate(() => document.documentElement.scrollHeight);
-  expect(height, "document height at 375 x 800 (6,253 px before #1127)").toBeLessThan(3700);
+  expect(height, "document height at 375 x 800 (6,253 px before #1127)").toBeLessThan(4100);
   expect(await page.locator(".bk-table tbody tr").count(), "one page of the table").toBe(25);
 });
 

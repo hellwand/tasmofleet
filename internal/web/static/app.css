@@ -4345,6 +4345,11 @@ button.btn[aria-disabled="true"]:focus-visible {
 /* a long value (KVRow Wide: Hostname, MQTT topic, OTA URL, Notes, the firmware version) takes the whole row on a phone, the
    label above it: beside a 118px key a 40 character topic is squeezed into a narrow column and breaks mid-word (#1112) */
 @media (max-width: 44.99rem) {
+  /* at 17 px "Espressif SDK" and its info icon are wider than 118 px and the icon fell to a line of its own (#680, #1271): the
+     key column is as wide as the longest label with an icon needs */
+  .ukv-row {
+    grid-template-columns: 136px minmax(0, 1fr);
+  }
   .ukv-row.ukv-wide {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-2);
@@ -4725,8 +4730,8 @@ button.btn[aria-disabled="true"]:focus-visible {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--sp-4) var(--sp-8);
-    padding: var(--sp-10) var(--sp-12);
+    gap: var(--sp-2) var(--sp-8); /* the 1.2 line of the value and the 1.5 lines of the hint carry the air between them (#1271) */
+    padding: var(--sp-8) var(--sp-12);
   }
   .stat-grid > .stat-tile .stat-hint {
     grid-column: 1 / -1;
@@ -6123,6 +6128,12 @@ body.page-auth main {
      indent under the name), so 'SSO · Single sign-on' beside 'Today 06:29 AM · No sessions' fit one line at 375px. */
   .users-list .urow-meta + .urow-meta {
     grid-area: 2 / 2 / 3 / 5;
+  }
+  /* line 2 is source and last sign-in side by side: at the 15 px of --fs-meta "SSO · Single sign-on" (144 px) and
+     "Today 4:00 PM · No sessions" (202 px) are 346 px in a row 334 px wide, so one of them wrapped (#1271). Both
+     take the 13 px hint size, which is still above the 12.5 px they had before #1271. */
+  .users-list .urow-meta {
+    font-size: var(--fs-small);
   }
   .users-list .urow > .rowmenu,
   .users-list .urow > a.btn {
@@ -13019,8 +13030,22 @@ main.bare {
     margin-left: var(--sp-8);
   }
   .bk-runs .bk-row {
-    padding-block: var(--sp-4);
+    padding-block: var(--sp-2);
     row-gap: var(--sp-2);
+  }
+  /* at 17 px the date, "Newest" and "Details" no longer share a line, and the badge dropped under the date (123 px row, #1271):
+     the title takes its own line, "Details" ends the detail line */
+  .bk-more > summary .bk-title {
+    grid-column: 1 / -1;
+  }
+  .bk-more > summary .bk-detail {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .bk-more > summary .bk-more-h {
+    grid-column: 2;
+    grid-row: 2;
+    line-height: var(--lh-tight); /* the 17 px body line height would make the detail line taller than its text */
   }
 }
 /* a run's Files block (#324), folded into the row: last child, under the text and the actions. The box holds the fold

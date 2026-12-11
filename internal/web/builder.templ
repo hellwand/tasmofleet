@@ -92,7 +92,7 @@ templ bldProfilesCard(p bldPage) {
 									<div class="bld-file">{ msgBldOnShared(r.SharedName) }</div>
 								}
 								for _, f := range r.P.Files {
-									<div class="bld-file" title={ f.SHA256 }><span class="mono">{ f.Name }</span> <span class="bld-file-s">{ bldFileLine(f) }</span></div>
+									<div class="bld-file" title={ f.SHA256 }><span class="mono">@ui.Soft(f.Name)</span> <span class="bld-file-s">{ bldFileLine(f) }</span></div>
 								}
 							</div>
 						</td>
