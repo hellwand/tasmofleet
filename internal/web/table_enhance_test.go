@@ -25,6 +25,18 @@ func TestEmptyTableOffersNoControls(t *testing.T) {
 	}
 }
 
+// Why (#1270): the select-all box of a table sits in a label that is its 28 px target (label.hit). Select all of nothing
+// is removed with the box: a label left behind would be an empty target that answers a click with nothing. This guards
+// the regex that removes the wrapper; the header markup of the lists is held by TestSelectAllHeaderCellIsASelectionCell.
+func TestEmptyTableLeavesNoSelectAllLabel(t *testing.T) {
+	sortFixture(t)
+	in := `<table class="dense" data-table="t_versions"><thead><tr><th class="sel"><label class="hit"><input type="checkbox" data-select-all hidden aria-label="all"></label></th><th>Version</th><th>When</th><th>Who</th><th>Note</th><th>Actions</th></tr></thead><tbody><tr><td colspan="6" class="empty">No saved versions yet.</td></tr></tbody></table>`
+	out := string(applyTablePrefsSorted([]byte(in), nil, map[string]sortLink{"t_versions": {Base: "/tf/x", Key: "version", Dir: "desc"}}))
+	if strings.Contains(out, `class="hit"`) || strings.Contains(out, "data-select-all") {
+		t.Errorf("an empty table keeps its select-all target:\n%s", out)
+	}
+}
+
 // Why: a confirmation table is read, not rearranged. It has more than two columns, so the column-count
 // rule (fewer than three: no chooser) does not cover it and it needs the explicit data-nomenu.
 func TestNoMenuAttributeSuppressesTheColumnsChooser(t *testing.T) {

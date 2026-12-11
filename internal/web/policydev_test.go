@@ -92,6 +92,28 @@ func TestPolicyDeviationsBoxesFollowSeverityAndSource(t *testing.T) {
 	}
 }
 
+// Why: policy.js unhides the select-all box only when a row can be ticked. When every deviation
+// is known from a backup only (nothing to fix), the page still shows the header cell, but a
+// select-all label there is a 28/44 px target that selects nothing and resets at once.
+func TestPolicyDeviationsBackupOnlyHasNoSelectAll(t *testing.T) {
+	rep := devReport()
+	rep.Outcomes = rep.Outcomes[2:3] // attic: Required, backup-only value
+	rep.Findings = rep.Findings[2:3]
+	body := devPage(t, "admin", "", rep)
+	if !strings.Contains(body, `data-dev-group`) || !strings.Contains(body, "attic") {
+		t.Fatalf("the backup-only deviation must be listed:\n%s", body)
+	}
+	if strings.Contains(body, "data-pick-all") {
+		t.Error("nothing is pickable: no select-all box")
+	}
+	if !strings.Contains(body, `<th class="sel"></th>`) {
+		t.Error("the empty header cell stays so the columns stay aligned")
+	}
+	if full := devPage(t, "admin", "", devReport()); !strings.Contains(full, "data-pick-all") {
+		t.Error("with a pickable row the select-all box stays")
+	}
+}
+
 // Why: operators may look, not change devices: no boxes, no Make compliant, no Back up.
 func TestPolicyDeviationsOperatorSeesNoActions(t *testing.T) {
 	body := devPage(t, "operator", "", devReport())

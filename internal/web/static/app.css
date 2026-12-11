@@ -125,6 +125,8 @@
   --ctl: 34px;
   --ctl-sm: 32px;
   --ctl-lg: 40px;
+  --ctl-xs: 28px; /* compact controls: Copy, the update button, crumb and cell links, the info button's hit box (#1270) */
+  --gap-btn: var(--sp-12); /* between bezeled buttons side by side (Apple HIG: about 12 pt, #1270) */
   --ctl-pad: 14px;
   --ctl-pad-sm: 10px;
 
@@ -716,8 +718,8 @@ small.error {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: var(--ctl-xs);
+  min-height: var(--ctl-xs);
   cursor: pointer;
 }
 
@@ -928,6 +930,30 @@ td.p1 a:not(.btn):hover,
 td a:not(:disabled):not(.btn):hover {
   text-decoration: underline;
 }
+/* a cell link is at least --ctl-xs high (28 px with a pointer; a phone's rule is below, 44 px): it grows in the line, as
+   the phone rule does, so no ancestor of it counts an overflow (tables.js shows a bubble for a cut-off cell by its
+   scroll height). A block name link keeps its own rule (it stays a block under the tags), a badge link and a button
+   have their own hit box, a menu entry its own height, and the list of names in a .cell keeps its line pitch (#1270) */
+@media (min-width: 45rem) {
+  td a:not(:disabled):not(.btn):not(.bdg):not(.cell a):not(.rowmenu-body a):not(td.dv-name > a):not(.bk-nm > a):not(.audittable td.nowrap > a) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ctl-xs);
+  }
+  /* a link a cell cuts with an ellipsis (a long name of the backups table, the audit target) stays text-overflow's own:
+     a flex container has no ellipsis, so these are blocks with the target as their line (as the phone rule below). Only
+     the audit table: the device list's Address link (a.ext) is also a direct link of a td.nowrap and stays an inline-flex
+     row, or its icon would touch the address */
+  .audittable td.nowrap > a {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: var(--ctl-xs);
+  }
+}
+
 td.empty {
   padding: var(--sp-24) var(--sp-16);
   color: var(--color-text-2);
@@ -1221,16 +1247,13 @@ details.fold[open] > summary {
     --ctl: 44px;
     --ctl-sm: 44px;
     --ctl-lg: 44px;
+    --ctl-xs: 44px;
   }
   .menu a,
   .menu button,
   .rowmenu-body a,
   .rowmenu-body button {
     height: var(--ctl-sm);
-  }
-  .hit {
-    min-width: var(--ctl-sm);
-    min-height: var(--ctl-sm);
   }
   .m-hide {
     display: none !important;
@@ -2627,7 +2650,7 @@ td.sel > label.hit {
   margin-left: auto;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--sp-4);
+  gap: var(--gap-btn);
   align-items: center;
 }
 @media (max-width: 44.99rem) {
@@ -2727,9 +2750,13 @@ table[data-table="firmware_files"] small.keep {
 }
 
 /* the select-all box sits on the same line as the row boxes below it */
-th.sel > input[type="checkbox"]:not([hidden]) {
-  display: block;
-  margin: 0 auto;
+/* the label that wraps it (.hit) is the target; without its script the box stays hidden and takes no room */
+th.sel > label.hit {
+  display: flex;
+  margin-inline: auto;
+}
+label.hit:has(> input[hidden]) {
+  display: none !important; /* whatever display a table gives the label: no empty target around a hidden box */
 }
 
 /* stat-card legends: the part above the rule is the page, not the card */
@@ -3929,6 +3956,7 @@ html[data-live="offline"] .pghead-stale {
   overflow-wrap: anywhere;
 }
 .toast .toast-x {
+  flex: none; /* it keeps its size when the text is long: it was squeezed to 15 px (#1270) */
   width: 30px;
   height: 30px;
   padding: 0;
@@ -3937,6 +3965,12 @@ html[data-live="offline"] .pghead-stale {
   color: var(--color-text-3);
   font: 400 var(--fs-title-sm) var(--font-sans);
   text-box: normal;
+}
+@media (max-width: 44.99rem) {
+  .toast .toast-x {
+    width: var(--ctl-sm);
+    height: var(--ctl-sm);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .sb-dot.run,
@@ -4014,7 +4048,7 @@ html[data-live="offline"] .pghead-stale {
 }
 .pghead-acts {
   display: flex;
-  gap: var(--sp-8);
+  gap: var(--gap-btn);
   flex-wrap: wrap;
 }
 .pghead-acts:empty {
@@ -4171,7 +4205,7 @@ button.btn[aria-disabled="true"]:focus-visible {
 }
 .btn-row {
   display: flex;
-  gap: var(--sp-8);
+  gap: var(--gap-btn);
   flex-wrap: wrap;
   align-items: center;
 }
@@ -4335,6 +4369,11 @@ button.btn[aria-disabled="true"]:focus-visible {
 .toast .toast-act:hover {
   background: none;
   color: var(--color-accent-hover);
+}
+@media (max-width: 44.99rem) {
+  .toast .toast-act {
+    height: var(--ctl-sm); /* one height with the close button beside it (guard e), and a thumb's target (#1270) */
+  }
 }
 .sg-toasts .toast {
   max-width: 100%;
@@ -4553,6 +4592,9 @@ button.btn[aria-disabled="true"]:focus-visible {
   flex: none;
   align-items: center;
   justify-content: center;
+  min-width: var(--ctl-xs); /* the 22 px track is a 28 px target; the margin keeps its row (#1270) */
+  min-height: var(--ctl-xs);
+  margin-block: calc((var(--sp-22) - var(--ctl-xs)) / 2);
   cursor: pointer;
 }
 .uswitch input {
@@ -4828,7 +4870,7 @@ a.att-more:hover {
 }
 .att-acts {
   display: flex;
-  gap: var(--sp-6);
+  gap: var(--gap-btn);
 }
 .att-acts form {
   margin: 0;
@@ -5152,7 +5194,7 @@ dialog.stepup {
 .udlg-foot {
   display: flex;
   justify-content: flex-end;
-  gap: var(--sp-8);
+  gap: var(--gap-btn);
   flex-wrap: wrap;
   margin: 0;
 }
@@ -5509,7 +5551,7 @@ dialog.stepup {
 }
 .console-quick {
   display: flex;
-  gap: var(--sp-6);
+  gap: var(--gap-btn);
   flex-wrap: wrap;
   margin: 0;
   padding: 0 var(--sp-10) var(--sp-10);
@@ -5788,6 +5830,11 @@ body.page-auth main {
 .page-auth .brand-mark {
   width: 28px;
   height: 28px;
+}
+@media (max-width: 44.99rem) {
+  .page-auth .brand {
+    min-height: var(--ctl-sm); /* the way home is a touch target on the sign-in page (#1270) */
+  }
 }
 .auth-card .banner {
   margin: 0;
@@ -6116,7 +6163,7 @@ form.useradd:has(input[name="otp"][value="1"]:checked) .useradd-pw {
   grid-column: 1 / -1;
   display: flex;
   justify-content: flex-end;
-  gap: var(--sp-8);
+  gap: var(--gap-btn);
   border-top: var(--hair-w) solid var(--color-border);
   padding-top: var(--sp-14);
 }
@@ -6307,13 +6354,13 @@ form.useradd:has(input[name="otp"][value="1"]:checked) .useradd-pw {
   }
 }
 
-/* phones: a crumb link is a touch target without moving the line */
-@media (max-width: 44.99rem) {
-  nav.crumbs a {
-    display: inline-block;
-    padding: calc((var(--ctl-sm) - 1lh) / 2) 0;
-    margin: calc((var(--ctl-sm) - 1lh) / -2) 0;
-  }
+/* a crumb link is a --ctl-xs touch target (28 px with a pointer, 44 px on a phone) without moving the line; it sits
+   above the heading below it, whose box its lower half reaches into (#1270) */
+nav.crumbs a {
+  display: inline-block;
+  position: relative;
+  padding: calc((var(--ctl-xs) - 1lh) / 2) 0;
+  margin: calc((var(--ctl-xs) - 1lh) / -2) 0;
 }
 
 /* ==== page: Dashboard (/, WP P1): tiles, health bar, "Needs attention" and the transactions ==== */
@@ -7370,7 +7417,7 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
   }
   .tablescroll > table.devtable > thead > tr > th.sel,
   .tablescroll > table.devtable > tbody > tr > td.sel {
-    padding: 0 0 0 var(--sp-14);
+    padding: 0 0 0 var(--sp-12); /* the 28 px target (--ctl-xs) of the box starts 12 px in, so the box keeps its 26 px centre in the 43 px column (#1270) */
     text-align: left;
   }
   /* relative: a cell is the containing block of its screen-reader texts (absolute), which
@@ -7392,7 +7439,9 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
   /* the name wraps in full: a clamp to two lines lost the end of a long name under the text-spacing override of
      WCAG 1.4.12 (#1273) */
   table.devtable td.dv-name > a {
-    display: block;
+    display: flex; /* a block (the tags go under it) that centres its text in its --ctl-xs target (#1270) */
+    align-items: center;
+    min-height: var(--ctl-xs);
     font: 500 var(--fs-ui)/1.3 var(--font-sans);
     overflow-wrap: anywhere;
   }
@@ -7407,24 +7456,19 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
     padding: 0 var(--sp-6);
     overflow: visible;
   }
-  /* the selection box sits 14 px in, with the browser's own checkbox margin, like the prototype's */
+  /* the selection box is 15 px in a 28 px label (.hit: the target, --ctl-xs), centred in it */
   table.devtable input[type="checkbox"] {
     width: 15px;
     height: 15px;
-    margin: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
+    margin: 0;
     vertical-align: middle;
     accent-color: var(--color-accent);
   }
-  .tablescroll > table.devtable > thead > tr > th.sel > input:not([hidden]) {
-    display: inline-block;
-    margin: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
-  }
-  table.devtable td.sel > label.hit {
-    display: inline;
-    min-width: 0;
-    min-height: 0;
+  table.devtable td.sel > label.hit,
+  table.devtable th.sel > label.hit {
+    display: inline-flex; /* its own 28 px, not the cell's width */
     margin: 0;
-    padding: 0;
+    vertical-align: middle;
   }
   table.devtable .sortlink .sortmark {
     display: none;
@@ -7673,7 +7717,7 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   margin: 0;
 }
 .devhd-upd button {
-  height: 22px;
+  height: var(--ctl-xs);
   padding: 0 var(--sp-8);
   border: 0;
   border-radius: var(--r-badge);
@@ -7685,7 +7729,7 @@ body:has(.dv-list .bulkbar:not([hidden])) {
 }
 .devhd-acts {
   display: flex;
-  gap: var(--sp-6);
+  gap: var(--gap-btn);
   flex-wrap: wrap;
 }
 /* Edit and Delete are buttons here and entries of the "⋯" menu on a phone (#1079): the wrapper lays out as if it
@@ -8237,7 +8281,7 @@ tr.is-saved > td {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-6);
+  gap: var(--gap-btn);
   margin: 0;
   padding: var(--sp-8) var(--sp-14);
   border-top: var(--hair-w) solid var(--color-console-rule);
@@ -8343,7 +8387,7 @@ tr.is-saved > td {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--sp-8);
+  gap: var(--gap-btn);
   padding-top: var(--sp-14);
   border-top: var(--hair-w) solid var(--color-border);
 }
@@ -8481,6 +8525,16 @@ tr.is-saved > td {
 /* an indented reply folds into its first line; the body is a block of its own so the summary keeps its marker */
 .console-reply > summary {
   cursor: pointer;
+}
+/* a phone folds with a finger: the summary is a 44 px target, the marker and the text on its first line (#1391) */
+@media (max-width: 44.99rem) {
+  .console-reply > summary {
+    padding-block: calc((var(--ctl-sm) - 1lh) / 2);
+  }
+  /* the time stamp of a folded reply keeps the line of the summary's text, which the padding moved down */
+  .console-line:has(> .console-text > .console-reply) > .console-time {
+    padding-top: calc((var(--ctl-sm) - 1lh) / 2);
+  }
 }
 .console-reply-body {
   display: block;
@@ -8775,7 +8829,7 @@ nav.crumbs a {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: var(--sp-8);
+  gap: var(--gap-btn);
 }
 
 /* ==== page: Updates (WP P4): /transactions, /transactions/{batch}, /updates/new and its preview ====
@@ -10293,7 +10347,7 @@ html:has(dialog#dlg-txn:modal) body {
   background: none;
 }
 .fw-sum .btn.btn-sm {
-  height: 20px;
+  height: var(--ctl-xs);
   padding: 0 var(--sp-7);
   font-size: var(--fs-badge);
 }
@@ -10306,7 +10360,8 @@ html:has(dialog#dlg-txn:modal) body {
 /* compact only above phone width: phones keep --ctl-sm (touch target) */
 @media (min-width: 45rem) {
   .ukv dd.ukv-copy .btn.btn-sm {
-    height: 20px;
+    height: var(--ctl-xs);
+    margin-block: calc((var(--fs-ui) * var(--lh-body) - var(--ctl-xs)) / 2); /* the row keeps the label's line: the target hangs over it */
     padding: 0 var(--sp-7);
     font-size: var(--fs-badge);
   }
@@ -11627,7 +11682,7 @@ a.bk-namelink:hover {
 .lrow {
   display: flex;
   align-items: center;
-  gap: var(--sp-6);
+  gap: var(--sp-8); /* the info button's 28 px hit box (6 px beyond its drawing) ends before the next control (#1270) */
   min-height: 20px;
   margin-bottom: var(--sp-5);
 }
@@ -11676,8 +11731,8 @@ a.bk-namelink:hover {
      resizes under the pointer when it is ticked (#1075) */
   display: inline-grid;
   align-items: center;
-  min-height: 24px; /* a 24 px target; the margin keeps the label row's height */
-  margin-block: calc(-1 * var(--sp-2));
+  min-height: var(--ctl-xs); /* a 28 px target (44 px on a phone); the margin keeps the label row's height (#1270) */
+  margin-block: calc(-1 * var(--sp-4));
   font: 500 var(--fs-small) var(--font-sans);
   color: var(--color-accent-fg);
   cursor: pointer;
@@ -11889,11 +11944,11 @@ a.bk-namelink:hover {
   place-items: center;
   flex: none;
 }
-/* the drawing stays 16 px; the hit box is 24 x 24 (design system, Info button; #1075) */
+/* the drawing stays 16 px; the hit box is --ctl-xs square, 28 px (design system, Info button; #1075, #1270) */
 .uinfo::after {
   content: "";
   position: absolute;
-  inset: calc(-4px - var(--hair-w));
+  inset: calc((var(--sp-16) - var(--ctl-xs)) / 2 - var(--hair-w));
 }
 .uinfo:hover,
 .uinfo[aria-expanded="true"] {
@@ -12128,6 +12183,10 @@ a.bk-namelink:hover {
   }
   .uinfo::after {
     inset: 0; /* the button is the touch-target box itself */
+  }
+  /* the button's 44 px box reaches 14 px past its 16 px drawing: the reset beside it starts after the box, not under it (#1270) */
+  .sf.w-xs .meta {
+    margin-left: var(--sp-8);
   }
   /* hovered or open, the 16px picture changes colour; the touch-target box must not fill (#680: it covered the last letters of the label) */
   .uinfo:hover,
@@ -12478,6 +12537,11 @@ a.sys-sum[aria-current] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@media (min-width: 45rem) {
+  .bk-table td.dv-name .bk-nm > a {
+    line-height: var(--ctl-xs); /* the --ctl-xs target (#1270): the line is the target, the ellipsis stays */
+  }
+}
 .bk-table td.dv-name .bk-devid {
   flex: none;
 }
@@ -12530,8 +12594,8 @@ a.sys-sum[aria-current] {
 }
 /* The Partial and Settings only badges of the Files column link to the device's backups (#1127). A table cell link is
    accent text with a 44 px phone box; the badge keeps its tone colour and its 20 px look, so the hover is a slightly darker badge and
-   the touch target is an ::after that grows the hit area to 28 px without changing the badge's box (more would
-   reach the next row's device link, 5 px below) */
+   the touch target is an ::after that grows the hit area to --ctl-xs (28 px, 44 px on a phone) without changing the
+   badge's box (more would reach the next row's device link, 5 px below, on a desktop) */
 .syspage.bk-page .bk-table td a.bdg {
   color: var(--t-fg);
   font-weight: 500;
@@ -12547,8 +12611,9 @@ a.sys-sum[aria-current] {
 .syspage.bk-page .bk-table td a.bdg::after {
   content: "";
   position: absolute;
-  inset: -4px 0;
+  inset: calc((20px - var(--ctl-xs)) / 2) 0; /* the badge is 20 px high: 28 px with a pointer, 44 px on a phone (#1270) */
 }
+
 .syspage.bk-page .bk-table td[data-label="Files"] {
   overflow: visible;
 }

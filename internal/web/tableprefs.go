@@ -523,7 +523,9 @@ func bodyRows(body string) int {
 	return len(rowRe.FindAllStringIndex(body, -1))
 }
 
-var selectAllRe = regexp.MustCompile(`<input\b[^>]*data-select-all[^>]*>`)
+// selectAllRe is the select-all box of a header cell with the label that is its target (<label class="hit">, #1270): the
+// label and the box go together, or an empty 28 px target is left in the header of an empty table.
+var selectAllRe = regexp.MustCompile(`<label class="hit"><input\b[^>]*data-select-all[^>]*></label>|<input\b[^>]*data-select-all[^>]*>`)
 
 // emptyBody reports a table with no data row: none at all, or only the "Nothing here yet"
 // placeholder row (td.empty).

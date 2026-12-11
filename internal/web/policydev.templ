@@ -67,7 +67,11 @@ templ policyDevTable(p devView) {
 					<thead>
 						<tr>
 							if p.CanFix {
-								<th class="sel"><input type="checkbox" data-pick-all hidden aria-label="Select all"/></th>
+								<th class="sel">
+									if p.Pickable > 0 {
+										<label class="hit"><input type="checkbox" data-pick-all hidden aria-label="Select all"/></label>
+									}
+								</th>
 							}
 							<th>Device / rule</th>
 							<th>Expected, now</th>

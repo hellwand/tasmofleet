@@ -32,7 +32,7 @@ func TestTableFrame(t *testing.T) {
 	for _, want := range []string{
 		`<table class="devtable dense" data-table="devices" data-sortbase="/d?q=a&amp;b" data-sort="name" data-dir="asc">`,
 		`<col class="c-sel">`, `<col class="c-name"><col></colgroup>`,
-		`<th scope="col" class="sel"><input type="checkbox" data-select-all hidden aria-label="Select all">`,
+		`<th scope="col" class="sel"><label class="hit"><input type="checkbox" data-select-all hidden aria-label="Select all"></label>`,
 		`<th scope="col">Name</th>`, `<th scope="col"><span class="sr-only">Actions</span></th>`, `<tbody><tr><td>r</td></tr></tbody>`,
 	} {
 		if !strings.Contains(out, want) {

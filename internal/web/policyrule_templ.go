@@ -1552,7 +1552,7 @@ func ruleDevTable(v ruleDevicesView) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if v.offersFix() {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, "<th class=\"sel\"><input type=\"checkbox\" data-pick-all hidden aria-label=\"Select all\"></th>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, "<th class=\"sel\"><label class=\"hit\"><input type=\"checkbox\" data-pick-all hidden aria-label=\"Select all\"></label></th>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

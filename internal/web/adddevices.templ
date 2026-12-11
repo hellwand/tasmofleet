@@ -279,7 +279,7 @@ templ discoveredBody(p discView) {
 						<tr>
 							<th class="sel">
 								if p.NewCount != 0 {
-									<input type="checkbox" data-select-all aria-label="Select all"/>
+									<label class="hit"><input type="checkbox" data-select-all aria-label="Select all"/></label>
 								}
 							</th>
 							@sortTh(p, "name", "Device name")
@@ -300,7 +300,7 @@ templ discoveredBody(p discView) {
 							<tr class={ templ.KV("is-ign", r.Ignored) }>
 								<td class="sel">
 									if !r.Ignored {
-										<input type="checkbox" name="id" value={ strconv.FormatInt(r.ID, 10) + ":" + r.Version } aria-label={ "Select " + r.Label() }/>
+										<label class="hit"><input type="checkbox" name="id" value={ strconv.FormatInt(r.ID, 10) + ":" + r.Version } aria-label={ "Select " + r.Label() }/></label>
 									}
 								</td>
 								<td class="name" title={ nameTip(r) }>
@@ -826,7 +826,7 @@ templ scanLive(b scanBodyView) {
 						<thead>
 							<tr>
 								if b.Selectable {
-									<th class="sel"><input type="checkbox" data-select-all aria-label="Select all"/></th>
+									<th class="sel"><label class="hit"><input type="checkbox" data-select-all aria-label="Select all"/></label></th>
 								}
 								<th>Name</th>
 								<th>IP</th>
@@ -842,7 +842,7 @@ templ scanLive(b scanBodyView) {
 									if b.Selectable {
 										<td class="sel">
 											if r.Kind == "new" {
-												<input type="checkbox" name="id" value={ strconv.FormatInt(r.ProposalID, 10) + ":" + r.Version } aria-label={ "Select " + r.Name }/>
+												<label class="hit"><input type="checkbox" name="id" value={ strconv.FormatInt(r.ProposalID, 10) + ":" + r.Version } aria-label={ "Select " + r.Name }/></label>
 											}
 										</td>
 									}

@@ -157,6 +157,40 @@ test("a JSON reply folds, a quick button says what it does and Power TOGGLE says
   expect(await body.innerText()).toContain("\n  ");
 });
 
+// Why (#1391): the summary of a folded reply is the only way to fold or open it, and smallTargets above does not see it
+// (a bare <summary> has no class the filter matches). 20.6 px high at 375 px is a target a thumb misses; it is 44 px there.
+// The console keeps its density with a pointer: no height is asserted at 1280 px.
+test("the summary of a folded reply is a 44 px target at 375 px", async ({ page }) => {
+  await openConsole(page, 375, "light");
+  await page.locator(".console-quick button[value='Status 11']").click();
+  const summary = page.locator(".console-reply > summary").last();
+  await expect(summary).toBeVisible();
+  const box = (await summary.boundingBox())!;
+  expect(box.height, "the fold's summary is under 44 px").toBeGreaterThanOrEqual(44);
+  const body = page.locator(".console-reply-body").last();
+  await expect(body).toBeVisible();
+  // a tap in the lower corner of the 44 px box folds it, so the box is the target and not only the line of text
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 2);
+  await expect(body).toBeHidden();
+});
+
+// Why (#1391): the 44 px summary pads its text down; the time stamp of the same line must follow, or a reader sees a
+// time that belongs to no line (it stood 12 px above the reply's first line).
+test("the time stamp of a folded reply stays on the line of the summary's text at 375 px", async ({ page }) => {
+  await openConsole(page, 375, "dark");
+  await page.locator(".console-quick button[value='Status 11']").click();
+  const dy = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".console-line.is-reply")].pop()!;
+    const top = (el: Element) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect().top;
+    };
+    return Math.abs(top(line.querySelector(".console-time")!) - top(line.querySelector(".console-reply > summary")!));
+  });
+  expect(dy, "the time stamp and the summary's text are on different lines").toBeLessThan(2);
+});
+
 // On a phone every button is a 44 px target (design-system.md: chips are 28 px with a pointer and --ctl-sm on phones).
 // The quick buttons were 44 px on the page and became 28 px when they moved into the panel; the mobile-density guard
 // does not visit the console tab, so this is where it is held. Clear history only shows after a command was sent.

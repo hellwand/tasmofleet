@@ -188,6 +188,9 @@ test("at 375 px Cancel and Delete device are equally tall, in the dialog and on 
   await page.setExtraHTTPHeaders(admin);
   const name = deviceName(4);
   const deviceURL = await openDevice(page, name); // the list is a table at 1280 px
+  // the page shows the box "Also delete its backups" only for a device that has one: take one, so the checks below
+  // cannot be skipped by a device without a backup (#1391)
+  await backUp(page);
   await page.setViewportSize({ width: 375, height: 800 });
   await page.locator(".devhd-more summary").click();
   await page.locator('.devhd-more a[data-dialog="dlg-device-delete"]').click();
@@ -204,7 +207,8 @@ test("at 375 px Cancel and Delete device are equally tall, in the dialog and on 
   const pageVerb = await height(page.locator(".dd-acts").getByRole("button", { name: "Delete device" }));
   expect(pageVerb, "the page's buttons differ in height").toBe(pageCancel);
   const pageBox = page.locator(".dd-form label.dd-also");
-  if ((await pageBox.count()) > 0) expect(await height(pageBox), "the page's box row is under 44 px").toBeGreaterThanOrEqual(44);
+  await expect(pageBox, "the page offers the box once the device has a backup").toHaveCount(1);
+  expect(await height(pageBox), "the page's box row is under 44 px").toBeGreaterThanOrEqual(44);
 });
 
 // Why: deleting must work without JavaScript: the row menu is a <details>, the page a plain form with the same

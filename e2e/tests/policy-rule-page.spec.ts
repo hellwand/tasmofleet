@@ -469,6 +469,13 @@ test("the Deviate view makes the rule's deviating devices compliant and Cancel r
   await expect(pick.locator("input[name=from]")).toHaveValue("rule");
   await expect(pick.locator("input[name=rule]")).toHaveValue(id);
 
+  // the select-all is a 28 px target in a label.hit like the row boxes (#1270): the same size on the same column line, so it
+  // does not slide off the boxes below it (a bare box in a left-aligned header cell sat about 4 px to the left)
+  const headBox = await page.locator("th.sel label.hit").boundingBox();
+  const rowBox = await page.locator("td.sel label.hit").first().boundingBox();
+  expect(headBox!.width).toBeGreaterThanOrEqual(28);
+  expect(headBox!.height).toBeGreaterThanOrEqual(28);
+  expect(Math.abs(headBox!.x + headBox!.width / 2 - (rowBox!.x + rowBox!.width / 2))).toBeLessThan(1);
   await page.locator("input[data-pick-all]").check();
   await expect(button).toHaveText(`Make compliant… (${n} selected)`);
   await shot(page, "rule-deviate-make-compliant");

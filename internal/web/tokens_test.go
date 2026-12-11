@@ -264,7 +264,8 @@ func TestPhoneControlTokensAreTouchTargets(t *testing.T) {
 	if controls == "" {
 		t.Fatal("design-system.md has no Controls row in the token table")
 	}
-	wantDesktop := map[string]string{"--ctl": "34px", "--ctl-sm": "32px", "--ctl-lg": "40px"}
+	// --ctl-xs (#1270) is the compact control (Copy, the update button, crumb and table links, the info button's hit box): 28 pt with a pointer (Apple HIG), 44 px on a phone
+	wantDesktop := map[string]string{"--ctl": "34px", "--ctl-sm": "32px", "--ctl-lg": "40px", "--ctl-xs": "28px"}
 	for name, want := range wantDesktop {
 		if desktop[name] != want {
 			t.Errorf("desktop %s = %q, want %q (a pointer needs no more, desktop density stays)", name, desktop[name], want)

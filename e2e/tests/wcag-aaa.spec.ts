@@ -1,7 +1,8 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { contrast, flatColours, ratio } from "../support/contrast";
 import { test, expect } from "../support/fixtures";
-import { App, startApp } from "../support/stack";
+import { App, Devenv, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
+import { openSchedule } from "../support/nav";
 
 // #1269: colour pairs that met WCAG 1.4.3 (4.5:1) but not 1.4.6 (7:1), and a focus ring that is smaller than a 2 px
 // perimeter where a clipping container pushes it inside the box (2.4.13). The pairs are the rows 29 to 43 of
@@ -128,3 +129,292 @@ for (const scheme of ["light", "dark"] as const) {
     expect(outside.offset, "the ring sits outside the box").toBeGreaterThan(0);
   });
 }
+
+// #1270: targets and the space between buttons (Apple HIG: 28 pt with a pointer, 44 pt on a phone, about 12 pt around a
+// bezeled control; WCAG 2.5.5: 44 px). A person with a tremor or a finger misses a 16 px info button or a 20 px Copy
+// button and hits the one beside it. Every compact control the issue lists answers elementFromPoint in a box of the
+// size centred on it (a hit area drawn by an ::after counts: a finger hits it), 28 x 28 with a pointer and 44 x 44 at 375.
+// An enlarged hit area must also leave its neighbours alone: the centre of every target answers to the target itself.
+test.describe("target sizes and spacing (#1270)", () => {
+  let env: Devenv;
+  let fleet: App;
+  let bare: App;
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    env = await startDevenv();
+    fleet = await startApp({
+      env: {
+        TASMOFLEET_AUTH_MODE: "header",
+        TASMOFLEET_TRUSTED_PROXIES: "127.0.0.1/32",
+        TASMOFLEET_ADMIN_GROUPS: "adm",
+        TASMOFLEET_MQTT_URL: env.vars.TASMOFLEET_MQTT_URL,
+        TASMOFLEET_POLL_INTERVAL: "1h",
+      },
+    });
+    fleet.cli(["import", "tasmoadmin", writeTasmoAdminDir(env.devices)]);
+    // header mode whose only trusted proxy is not the browser: the browser meets the sign-in page
+    bare = await startApp({
+      env: { TASMOFLEET_AUTH_MODE: "header", TASMOFLEET_TRUSTED_PROXIES: "127.0.0.2/32", TASMOFLEET_ADMIN_GROUPS: "adm" },
+    });
+  });
+  test.afterAll(async () => {
+    await fleet?.stop();
+    await bare?.stop();
+    await env?.stop();
+  });
+
+  const widths: [number, number][] = [
+    [1280, 28],
+    [375, 44],
+  ];
+
+  /** devicePath is the first imported device's page. */
+  async function devicePath(page: Page): Promise<string> {
+    await page.goto(fleet.url + "/devices");
+    const href = await page.getByRole("link", { name: "plug-4m-http", exact: true }).first().getAttribute("href");
+    return href!;
+  }
+
+  /** inject appends markup the fixture does not produce (an update, a stored hash, a linked badge) to a real element. */
+  async function inject(page: Page, parent: string, html: string, into?: string): Promise<void> {
+    await page.evaluate(
+      ([p, h, i]) => {
+        const host = document.querySelector(p)!;
+        const box = document.createElement("div");
+        box.className = "sandbox";
+        box.innerHTML = h;
+        (i ? host.querySelector(i)! : host).append(box);
+      },
+      [parent, html, into ?? ""],
+    );
+  }
+
+  /**
+   * probe is support/target.ts's hitBox for a control with rounded corners: the corners of the size x size box are probed
+   * where a rounded corner still is (a point 0.3 radii inside, the circle's own inset), so a 44 px button with a 7 px
+   * radius is not failed for the 2 px its corner rounds away. The edge midpoints stay a hair inside the edge.
+   */
+  async function probe(loc: Locator, size: number): Promise<string[]> {
+    await loc.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    return loc.evaluate((el, n) => {
+      const r = el.getBoundingClientRect();
+      const cx = r.x + r.width / 2;
+      const cy = r.y + r.height / 2;
+      const d = n / 2 - 0.5;
+      const round = (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0) * 0.3;
+      const c = d - round;
+      const misses: string[] = [];
+      for (const [dx, dy] of [[-c, -c], [0, -d], [c, -c], [-d, 0], [d, 0], [-c, c], [0, d], [c, c]]) {
+        const hit = document.elementFromPoint(cx + dx, cy + dy);
+        if (!hit || !el.contains(hit)) {
+          const what = hit ? `${hit.tagName.toLowerCase()}.${String(hit.className).trim().split(/\s+/).join(".")}` : "nothing";
+          misses.push(`${dx.toFixed(1)},${dy.toFixed(1)} hits ${what}`);
+        }
+      }
+      const label = `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/).join(".")} (${Math.round(r.width)} x ${Math.round(r.height)} px drawn)`;
+      return misses.length ? [`${label}: ${misses.join("; ")}`] : [];
+    }, size);
+  }
+
+  /**
+   * reach probes every visible element of sel (at most 8) with probe at size px and checks that nothing else covers its
+   * centre. It returns what missed; an empty list is a pass, and no match is a finding of its own (a selector that
+   * stopped matching must not pass silently).
+   */
+  async function reach(page: Page, sel: string, size: number, label = sel): Promise<string[]> {
+    const els = page.locator(sel);
+    const n = await els.count();
+    const miss: string[] = [];
+    let seen = 0;
+    for (let i = 0; i < n && seen < 8; i++) {
+      const el = els.nth(i);
+      if (!(await el.isVisible())) continue;
+      seen++;
+      miss.push(...(await probe(el, size)));
+      const covered = await el.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return hit && !e.contains(hit) ? `${hit.tagName.toLowerCase()}.${String(hit.className).trim().split(/\s+/).join(".")}` : "";
+      });
+      if (covered) miss.push(`${label}: its centre answers to ${covered}`);
+    }
+    if (seen === 0) miss.push(`${label}: no visible element on the page`);
+    return miss;
+  }
+
+  for (const [width, size] of widths) {
+    test(`the compact controls are ${size} x ${size} targets at ${width} px and leave their neighbours alone`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setExtraHTTPHeaders(admin);
+      await page.setViewportSize({ width, height: 900 });
+      const miss: string[] = [];
+      const phone = width < 720;
+
+      // two stored values that differ from their defaults, so the reset controls show (the second width finds them stored)
+      await page.goto(fleet.url + "/devices/backups");
+      await openSchedule(page);
+      if ((await page.locator("label.srst").count()) === 0) {
+        await page.locator("input[name='v.BACKUP_KEEP']").fill("5");
+        await page.locator("input[name='v.BACKUP_MAX_AGE']").fill("2");
+        await page.getByRole("button", { name: "Save settings" }).click();
+        await page.waitForLoadState("load");
+        await page.goto(fleet.url + "/devices/backups");
+        await openSchedule(page);
+      }
+      miss.push(...(await reach(page, "label.srst", size)), ...(await reach(page, ".uinfo", size)));
+      // the selection boxes and the table links of the backups table, and a linked badge (an accent badge in a cell)
+      miss.push(...(await reach(page, phone ? "td.sel label.hit" : "th.sel label.hit", size, "backups select")));
+      miss.push(...(await reach(page, "td.sel label.hit", size, "backups row select")));
+      await inject(page, "td[data-label='Files']", '<a class="bdg" href="#backups">Partial</a>');
+      miss.push(...(await reach(page, ".sandbox a.bdg", size, "badge link in a cell")));
+      miss.push(...(await reach(page, "td a", size, "backups table link")));
+
+      // the device list: its select-all, its row boxes and its links
+      await page.goto(fleet.url + "/devices");
+      await page.waitForSelector("td.sel", { state: "attached" });
+      if (phone) {
+        miss.push(...(await reach(page, "label.dcard-sel", size, "card select")));
+      } else {
+        miss.push(...(await reach(page, "th.sel label.hit", size, "list select-all")));
+        miss.push(...(await reach(page, "td.sel label.hit", size, "list row select")));
+        miss.push(...(await reach(page, "td a", size, "list table link")));
+      }
+      await page.goto(fleet.url + "/audit");
+      miss.push(...(await reach(page, "td a", size, "audit table link")));
+
+      // a device's page: the crumb, Copy, and the update button (the fixture offers none: one is added in the page's own markup)
+      await page.goto(fleet.url + (await devicePath(page)));
+      miss.push(...(await reach(page, "nav.crumbs a", size, "crumb link")));
+      miss.push(...(await reach(page, "button[data-copy-text]", size, "Copy")));
+      await inject(page, "main", '<div class="devhd-meta"><form class="devhd-upd" onsubmit="return false"><button type="submit">Update to 16.1.0</button></form></div>');
+      miss.push(...(await reach(page, ".devhd-upd button", size, "update button")));
+
+      // the style guide: toast close, the hash with its Copy button and the switches
+      await page.goto(fleet.url + "/styleguide");
+      miss.push(...(await reach(page, ".toast .toast-x", size, "toast close")));
+      await inject(page, "main", '<span class="mono fw-sum"><code>0123abcd</code><button type="button" class="btn btn-sm">Copy</button></span>');
+      miss.push(...(await reach(page, ".fw-sum .btn", size, "hash Copy")));
+      miss.push(...(await reach(page, ".utoggle", size, "setting switch (whole row)")));
+
+      // a setting's bare switch (the system settings draw the track alone, 22 px high)
+      await page.goto(fleet.url + "/settings/system?tab=general");
+      miss.push(...(await reach(page, ".uswitch", size, "system settings switch")));
+
+      // the sign-in page of a fresh install: the brand link is the way home
+      await page.goto(bare.url + "/login");
+      miss.push(...(await reach(page, "main .brand", size, "sign-in brand")));
+
+      expect(miss, `targets under ${size} x ${size} px or covered at ${width} px`).toEqual([]);
+    });
+  }
+
+  // Why: a link a cell cuts with an ellipsis (a long device name of the backups table, a long audit target) must keep the
+  // ellipsis when it takes its 28 px target (#1270): inline-flex has none, and the name would be cut off hard (#993).
+  test("a long name in a backups or audit cell is cut with an ellipsis and keeps its 28 px line at 1280 px", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders(admin);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const long = "a-device-with-a-name-that-is-much-too-long-for-any-column-of-a-table-".repeat(3);
+    for (const [path, sel] of [
+      ["/devices/backups", ".bk-table td.dv-name .bk-nm > a"],
+      ["/audit", "td.nowrap > a"],
+    ]) {
+      await page.goto(fleet.url + path);
+      const link = page.locator(sel).first();
+      await link.evaluate((a, text) => (a.textContent = text), long);
+      const got = await link.evaluate((a) => {
+        const cs = getComputedStyle(a);
+        return { cut: a.scrollWidth > a.clientWidth, ellipsis: cs.textOverflow, h: a.getBoundingClientRect().height, box: cs.display };
+      });
+      expect(got.cut, `${path}: the long name is not cut`).toBe(true);
+      expect(got.ellipsis, `${path}: the cut name has no ellipsis (${got.box})`).toBe("ellipsis");
+      expect(got.box, `${path}: text-overflow draws nothing on a flex container`).not.toMatch(/flex/);
+      expect(got.h, `${path}: the link is under 28 px`).toBeGreaterThanOrEqual(28);
+    }
+  });
+
+  // Why: the ellipsis rule for a cut audit link must not reach the external link of the device list's Address cell
+  // (a.ext, also a direct link of a td.nowrap): it is an inline-flex row of the address and a 12 px icon, and a block
+  // box would close the 4 px gap between them and could clip the icon (#1270).
+  test("the Address link of the device list stays an inline-flex row with a gap before its icon at 1280 px", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setExtraHTTPHeaders(admin);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(fleet.url + "/devices");
+    const link = page.locator('table[data-table="devices"] td[data-label="Address"] a.ext').first();
+    await expect(link).toBeVisible();
+    const got = await link.evaluate((a) => {
+      const range = document.createRange();
+      range.selectNodeContents(a.firstChild!);
+      const text = range.getBoundingClientRect();
+      const icon = a.querySelector(".ico")!.getBoundingClientRect();
+      return { display: getComputedStyle(a).display, gap: icon.left - text.right, h: a.getBoundingClientRect().height };
+    });
+    expect(got.display, "the Address link is no longer an inline-flex row").toBe("inline-flex");
+    expect(got.gap, "the icon touches the address").toBeGreaterThanOrEqual(3);
+    expect(got.h, "the Address link is under 28 px").toBeGreaterThanOrEqual(28);
+  });
+
+  // Why: the Copy button of the Identity row is a 28 px target, but it must not push its value off the label's line: the
+  // value's text and the label's text share one line (#1270).
+  test("the Copy button of an identity row leaves the value on the line of its label at 1280 px", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setExtraHTTPHeaders(admin);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(fleet.url + (await devicePath(page)));
+    const got = await page.evaluate(() => {
+      const row = document.querySelector("dd.ukv-copy .btn")!.closest(".ukv-row")!;
+      const top = (n: Node) => {
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        return r.getBoundingClientRect().top;
+      };
+      const dd = row.querySelector("dd")!;
+      const value = [...dd.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "")!;
+      const label = [...row.querySelector("dt")!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "")!;
+      return { dy: Math.abs(top(value) - top(label)), copy: dd.querySelector(".btn")!.getBoundingClientRect().height };
+    });
+    expect(got.copy).toBeGreaterThanOrEqual(28);
+    expect(got.dy, "the Copy button moved the value off its label's line").toBeLessThan(1.5);
+  });
+
+  // 12 px between bezeled buttons side by side (Apple HIG: about 12 pt of padding around a bezeled element); WCAG 2.5.8
+  // asks 24 px targets or the space. The gap is one token, so the row of Cancel and Delete, the page header's actions
+  // and the device header's buttons cannot drift apart.
+  for (const [width] of widths) {
+    test(`bezeled buttons side by side are at least 12 px apart at ${width} px`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setExtraHTTPHeaders(admin);
+      await page.setViewportSize({ width, height: 900 });
+      const dev = await devicePath(page);
+      const tight: string[] = [];
+      for (const path of ["/styleguide", dev, dev + "/delete", dev + "/console", dev + "/edit", "/settings/system?tab=general", "/devices/backups", "/devices"]) {
+        await page.goto(fleet.url + path);
+        await page.evaluate(() => document.fonts.ready);
+        const found = await page.evaluate(() => {
+          const btns = [...document.querySelectorAll<HTMLElement>(".btn")].filter((b) => {
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && !b.closest("dialog:not([open]), [hidden], details:not([open]) > :not(summary), .sandbox");
+          });
+          const name = (e: Element) => `"${(e.textContent || "").trim().slice(0, 20)}" in .${(e.parentElement?.className || "").trim().split(/\s+/).join(".")}`;
+          const out: string[] = [];
+          for (let i = 0; i < btns.length; i++)
+            for (let j = i + 1; j < btns.length; j++) {
+              const a = btns[i].getBoundingClientRect();
+              const b = btns[j].getBoundingClientRect();
+              const sameRow = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;
+              const gap = Math.max(b.left - a.right, a.left - b.right);
+              // a gap of 0 or less is one joined control (a segmented group), not two buttons
+              if (sameRow && gap > 0.5 && gap < 11.5) out.push(`${name(btns[i])} and ${name(btns[j])} are ${gap.toFixed(1)} px apart`);
+            }
+          return out;
+        });
+        for (const f of found) tight.push(`${path}: ${f}`);
+      }
+      expect(tight, "buttons closer than 12 px").toEqual([]);
+    });
+  }
+});

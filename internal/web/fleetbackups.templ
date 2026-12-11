@@ -325,7 +325,7 @@ templ fleetTable(v fleetView) {
 			<thead>
 				<tr>
 					if v.Admin {
-						<th class="sel"><input type="checkbox" data-select-all aria-label="Select all devices on this page"/><span class="sr-only">Select</span></th>
+						<th class="sel"><label class="hit"><input type="checkbox" data-select-all aria-label="Select all devices on this page"/></label><span class="sr-only">Select</span></th>
 					}
 					@fleetSortTh(v, "device", "Device")
 					@fleetSortTh(v, "newest", "Last backup")

@@ -35,8 +35,10 @@ type BackupFleet interface {
 	Run(ctx context.Context, id int64) (run model.BackupRun, ok bool, err error)
 	// Overview has one row per inventory device and does no device I/O: it reads the database and,
 	// for the files columns, the manifest of each device's newest archive on disk. Files is the number
-	// of stored files in that archive; FilesNote says why the newest run has none ("settings only: no
-	// file system", "files need HTTP") and is empty otherwise.
+	// of stored files in that archive; FilesNote says why the newest run has none and is empty otherwise: "settings
+	// only: ..." for a device without file access ("settings only: no file system"), "files archive could not be
+	// read" when the manifest of the newest archive cannot be read, else the files sentence the run carries
+	// (backup.NoteFilesPrefix and its reason, #1197), which the page shows as a partial backup. The page shows each as is.
 	Overview(ctx context.Context) ([]model.BackupDeviceRow, error)
 	// PrunePlan says, per device, what Prune now would remove (#622): the runs the retention lists
 	// minus the newest run and the runs a restore uses, and whether the device is left out.

@@ -150,6 +150,13 @@ test("select one row: the preview lists only that command and the run fixes only
   await page.setExtraHTTPHeaders(admin);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(app.url + "/policy/deviations");
+  // the select-all is a 28 px target in a label.hit like the row boxes (#1270): the same size on the same column line, so it
+  // does not slide off the boxes below it (a bare box in a left-aligned header cell sat about 4 px to the left)
+  const headBox = await page.locator("th.sel label.hit").boundingBox();
+  const rowBox = await page.locator("td.sel label.hit").first().boundingBox();
+  expect(headBox!.width).toBeGreaterThanOrEqual(28);
+  expect(headBox!.height).toBeGreaterThanOrEqual(28);
+  expect(Math.abs(headBox!.x + headBox!.width / 2 - (rowBox!.x + rowBox!.width / 2))).toBeLessThan(1);
   await page.locator("input[data-pick-all]").check(); // all rows ...
   await page.locator("input[data-pick-all]").uncheck(); // ... then none
   await expect(page.locator("input[name=pick]:checked")).toHaveCount(0);
