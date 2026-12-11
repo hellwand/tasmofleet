@@ -19,7 +19,7 @@ const deviceCols = `id, name, address, port, mac, topic, full_topic, tags, notes
 	net_subnet, net_dns, ota_url, relay_names, group_topic, ota_url_read_at, group_topic_read_at,
 	mqtt_password, mqtt_password_mode, mqtt_password_bad_at, fw_reach, fw_reach_at, fw_reach_detail, identity_lang_known, fwr_facts, build_memory,
 	mqtt_password_source, mqtt_password_set_at, mqtt_password_ok_at, more_group_topics, more_group_topics_read_at,
-	more_group_topics_gen`
+	more_group_topics_gen, environment`
 
 // relayNamesJSON is the stored form of relay names (a JSON array like tags); "" for none.
 func relayNamesJSON(names []string) string {
@@ -51,7 +51,7 @@ func (s *SQLite) scanDevice(r scanner) (model.Device, error) {
 		&d.Net.Hostname, &d.Net.IP, &d.Net.Gateway, &d.Net.SSID, &d.Net.BSSID, &d.Net.Channel, &wired, &netAt, &d.DeviceName, &d.KeptDeviceName,
 		&d.Net.Subnet, &d.Net.DNS, &d.OTAURL, &relayNames, &d.GroupTopic, &otaAt, &groupAt,
 		&sealedMQTT, &pwMode, &badAt, &reach, &reachAt, &d.FWReach.Detail, &langKnown, &fwr, &buildMemory,
-		&pwSource, &pwSetAt, &pwOKAt, &moreGroups, &moreGroupsAt, &d.MoreGroupTopicsGen)
+		&pwSource, &pwSetAt, &pwOKAt, &moreGroups, &moreGroupsAt, &d.MoreGroupTopicsGen, &d.Environment)
 	if err != nil {
 		return model.Device{}, err
 	}
@@ -226,6 +226,16 @@ func (s *SQLite) inventoryArgs(d model.Device) ([]any, error) {
 		d.HTTPUser, sealed, b2i(d.OTAExcluded), string(d.MQTT)}, nil
 }
 
+// newEnvironment is the environment a new row gets: production when d has none, the same as the column default.
+// UpdateDevice has no such fallback: a writer that hands over a device it did not read fails on the CHECK
+// instead of putting a lab device back into production (#1335).
+func newEnvironment(e model.Environment) string {
+	if e == "" {
+		return string(model.EnvProduction)
+	}
+	return string(e)
+}
+
 // CreateDevice inserts d (ID is ignored). Duplicate MAC, topic or
 // address+port yield ErrConflict.
 func (s *SQLite) CreateDevice(ctx context.Context, d model.Device) (model.DeviceID, error) {
@@ -241,7 +251,7 @@ func (s *SQLite) CreateDevice(ctx context.Context, d model.Device) (model.Device
 		toMS(d.Identity.DetectedAt), created, toMS(now), d.MQTTHost, d.MQTTPort,
 		d.Net.Hostname, d.Net.IP, d.Net.Gateway, d.Net.SSID, d.Net.BSSID, d.Net.Channel, b2i(d.Net.Wired), toMS(d.Net.ReadAt),
 		d.Net.Subnet, d.Net.DNS, d.OTAURL, relayNamesJSON(d.RelayNames), d.GroupTopic, nullMS(d.OTAURLReadAt), nullMS(d.GroupTopicReadAt), b2i(d.Identity.LanguageKnown), fwrJSON(d.Identity.FWR),
-		relayNamesJSON(d.MoreGroupTopics), nullMS(d.MoreGroupTopicsReadAt))
+		relayNamesJSON(d.MoreGroupTopics), nullMS(d.MoreGroupTopicsReadAt), newEnvironment(d.Environment))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -255,8 +265,8 @@ func (s *SQLite) CreateDevice(ctx context.Context, d model.Device) (model.Device
 		http_user, http_password, ota_excluded, mqtt_capability, chip_family, hardware, single_core, fw_version, fw_image,
 		fw_variant, fw_language, flash_size_kb, program_flash_kb, free_kb, identity_at, created_at, updated_at, mqtt_host, mqtt_port,
 		net_hostname, net_ip, net_gateway, net_ssid, net_bssid, net_channel, net_wired, net_at, net_subnet, net_dns, ota_url, relay_names, group_topic, ota_url_read_at, group_topic_read_at, identity_lang_known, fwr_facts,
-		more_group_topics, more_group_topics_read_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, append([]any{id}, args...)...); err != nil {
+		more_group_topics, more_group_topics_read_at, environment)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, append([]any{id}, args...)...); err != nil {
 		return 0, mapErr(err)
 	}
 	for _, m := range macSet(d.MAC, d.MACs) {
@@ -268,7 +278,7 @@ func (s *SQLite) CreateDevice(ctx context.Context, d model.Device) (model.Device
 }
 
 // UpdateDevice writes the inventory fields (name, address, port, MAC, topic,
-// tags, notes, credentials, OTAExcluded, MQTT capability and broker). The MAC
+// tags, notes, credentials, OTAExcluded, MQTT capability and broker, environment). The MAC
 // set is kept: only when the primary MAC itself changes (an admin edit) is the
 // old primary replaced by the new one in the set; d.MACs is ignored here. The detected
 // identity and the health summary are not touched: they have their own
@@ -284,7 +294,7 @@ func (s *SQLite) UpdateDevice(ctx context.Context, d model.Device) error {
 	if err != nil {
 		return err
 	}
-	args = append(args, d.MQTTHost, d.MQTTPort, toMS(s.now()), d.Address, d.Port, d.ID)
+	args = append(args, d.MQTTHost, d.MQTTPort, string(d.Environment), toMS(s.now()), d.Address, d.Port, d.ID)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -295,7 +305,7 @@ func (s *SQLite) UpdateDevice(ctx context.Context, d model.Device) error {
 		return notFound(err)
 	}
 	if err := affected(tx.ExecContext(ctx, `UPDATE devices SET name=?, address=?, port=?, mac=?, topic=?, full_topic=?, tags=?,
-		notes=?, http_user=?, http_password=?, ota_excluded=?, mqtt_capability=?, mqtt_host=?, mqtt_port=?, updated_at=?,
+		notes=?, http_user=?, http_password=?, ota_excluded=?, mqtt_capability=?, mqtt_host=?, mqtt_port=?, environment=?, updated_at=?,
 		net_at = CASE WHEN address<>? OR port<>? THEN 0 ELSE net_at END WHERE id=?`, args...)); err != nil {
 		return mapErr(err)
 	}

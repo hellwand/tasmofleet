@@ -46,6 +46,7 @@ func raceSetup(t *testing.T) (*Prober, *store.SQLite, model.DeviceID, model.Devi
 	}
 	t.Cleanup(func() { _ = st.Close() }) // temp DB
 	d.Name, d.MAC = "plug", "aa:bb:cc:00:00:01"
+	d.Environment = model.EnvProduction // d stands for the stored record, which the tests write back with UpdateDevice
 	id, err := st.CreateDevice(context.Background(), d)
 	if err != nil {
 		t.Fatal(err)

@@ -2,11 +2,18 @@ package web
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/hellwand/tasmofleet/internal/inventory"
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/secretbox"
+	"github.com/hellwand/tasmofleet/internal/store"
 )
 
 // Why (#502): the edit form changes name, address, port, credentials, tags and notes, nothing
@@ -76,5 +83,85 @@ func TestEditGivesUpWhenTheDeviceKeepsChanging(t *testing.T) {
 	}
 	if n != editTries || e.inv.devs[1].Notes == "typed by the admin" {
 		t.Fatalf("%d tries (want %d), stored notes %q", n, editTries, e.inv.devs[1].Notes)
+	}
+}
+
+// envEdit is the edit page on the real inventory and store, with one device "porch" (as editPost posts it) set
+// to environment. The rule lives in the inventory, so the page is tested against the real one.
+func envEdit(t *testing.T, environment model.Environment) (*env, *inventory.Manager, model.DeviceID) {
+	t.Helper()
+	dir := t.TempDir()
+	box, err := secretbox.LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(dir, "tasmofleet.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	aud := &fakeAudit{}
+	inv, err := inventory.New(inventory.Options{Store: st, Audit: aud, Networks: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := inv.Create(t.Context(), "seed", model.Device{Name: "porch", Address: "10.0.0.7", Environment: environment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return setupWith(t, func(d *Deps) { d.Inventory, d.Recorder, d.Audit = inv, aud, aud }), inv, id
+}
+
+// Why (#1335): the Edit page is where an admin marks a device as development or lab. What they pick must be what is
+// stored; a post without the field (an older form, a script that posts only the fields it knows) must keep the
+// device's environment rather than put it back into production; and a forged value must save nothing at all and
+// point at the field.
+func TestEditSavesTheEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stored model.Environment
+		form   url.Values
+		status int
+		want   model.Environment
+	}{
+		{"lab picked", model.EnvProduction, url.Values{"environment": {"lab"}}, 303, model.EnvLab},
+		{"development picked", model.EnvLab, url.Values{"environment": {"development"}}, 303, model.EnvDevelopment},
+		{"no field keeps lab", model.EnvLab, url.Values{"notes": {"by the door"}}, 303, model.EnvLab},
+		{"forged value", model.EnvLab, url.Values{"environment": {"staging"}, "notes": {"by the door"}}, 422, model.EnvLab},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, inv, id := envEdit(t, tc.stored)
+			res, body := e.do(t, "POST", "/devices/"+strconv.FormatInt(int64(id), 10), "admin", editPost(tc.form))
+			if res.StatusCode != tc.status {
+				t.Fatalf("status %d, want %d: %s", res.StatusCode, tc.status, body)
+			}
+			got, err := inv.Get(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Environment != tc.want {
+				t.Fatalf("stored environment %q, want %q", got.Environment, tc.want)
+			}
+			if tc.status != 422 {
+				return
+			}
+			if got.Notes != "" {
+				t.Fatalf("the refused save stored the notes %q", got.Notes)
+			}
+			if !regexp.MustCompile(`<select name="environment"[^>]*aria-invalid="true"`).MatchString(body) || !strings.Contains(body, "Choose Production, Development or Lab.") {
+				t.Fatalf("the refusal does not point at the Environment field: %s", body)
+			}
+		})
+	}
+}
+
+// Why (#1335): the Edit page must show the environment the device has, or a save without a look would move it.
+func TestEditPageShowsTheStoredEnvironment(t *testing.T) {
+	e, _, id := envEdit(t, model.EnvDevelopment)
+	_, body := e.do(t, "GET", "/devices/"+strconv.FormatInt(int64(id), 10)+"/edit", "admin", nil)
+	for _, want := range []string{`<select name="environment"`, `<option value="development" selected>Development</option>`, `<option value="production">Production</option>`, `<option value="lab">Lab</option>`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("edit page lacks %s", want)
+		}
 	}
 }

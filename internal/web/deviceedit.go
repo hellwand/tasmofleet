@@ -112,6 +112,8 @@ func formProblem(err error) (field, msg string) {
 			return "notes", "The notes are too long."
 		case strings.HasPrefix(detail, "tag "), strings.Contains(detail, " tags"):
 			return "tags", "Use at most 32 tags of up to 50 characters each, without control characters."
+		case strings.HasPrefix(detail, "environment "):
+			return "environment", "Choose Production, Development or Lab."
 		}
 	}
 	return "", errText(err)
@@ -160,6 +162,11 @@ func applyForm(r *http.Request, d model.Device) (model.Device, error) {
 	}
 	d.Notes = strings.TrimSpace(r.PostFormValue("notes"))
 	d.OTAExcluded = r.PostFormValue("ota_excluded") == "1"
+	// A post without the field keeps the device's environment: the Add page has none (a new device is production),
+	// and neither has a form from before #1335. The inventory refuses a value that is not one of the three.
+	if v, ok := r.PostForm["environment"]; ok && len(v) > 0 {
+		d.Environment = model.Environment(v[0])
+	}
 	// The port is read and refused last: a refused post redraws the form from the returned device, so every
 	// field the person typed must be on it already (#1130). A bad port leaves it 0, the form's "empty".
 	d.Port = 0

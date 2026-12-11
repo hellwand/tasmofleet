@@ -248,6 +248,12 @@ func (m *Manager) validate(d *model.Device) error {
 	if d.Tags, err = normaliseTags(d.Tags); err != nil {
 		return err
 	}
+	if d.Environment == "" {
+		d.Environment = model.EnvProduction // a new device, from any writer that does not know the field (#1335)
+	}
+	if !d.Environment.Valid() {
+		return fmt.Errorf("%w: environment %q", ErrInvalid, d.Environment)
+	}
 	return nil
 }
 
@@ -790,6 +796,7 @@ func updateDetail(old, nu model.Device) map[string]any {
 	add("credentials", old.HTTPUser != nu.HTTPUser || old.HTTPPassword != nu.HTTPPassword)
 	add("ota_excluded", old.OTAExcluded != nu.OTAExcluded)
 	add("mqtt", old.MQTT != nu.MQTT)
+	add("environment", old.Environment != nu.Environment)
 	sort.Strings(changed)
 	detail := map[string]any{"changed": changed}
 	if old.Address != nu.Address || portOf(old) != portOf(nu) {

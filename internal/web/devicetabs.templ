@@ -376,6 +376,26 @@ templ editPage(f deviceForm, base, csrf string) {
 			}
 		</label>
 		@editField(f, ui.FieldData{Label: "Tags", Name: "tags", Value: f.TagsText, Wide: true, Help: "Comma separated."}, "", "", "")
+		<label class="ufield">
+			<span class="ufield-label">Environment</span>
+			<select
+				name="environment"
+				if f.ErrField == "environment" {
+					aria-invalid="true"
+					aria-describedby="err-environment"
+					autofocus
+				}
+			>
+				for _, e := range model.Environments() {
+					<option value={ string(e) } selected?={ f.Device.Environment == e }>{ environmentLabel(e) }</option>
+				}
+			</select>
+			if f.ErrField == "environment" {
+				<span class="ufield-err" id="err-environment">{ f.Error }</span>
+			} else {
+				<span class="ufield-help">Marks what the device is for. It shows as a tag in the list and on the device page; nothing else changes.</span>
+			}
+		</label>
 		<div class="ufield-wide devform-checks">
 			if f.HasPassword {
 				<label class="ucheck">

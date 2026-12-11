@@ -24,7 +24,7 @@ func TestTheRecordCoversWhatAMoveDependsOn(t *testing.T) {
 	bound := strings.Fields("ID Name Address Port MAC MACs Topic FullTopic HTTPUser HTTPPassword")
 	free := strings.Fields(`Tags Notes MQTTPassword MQTTPasswordMode MQTTPasswordBadAt MQTTPasswordSource MQTTPasswordSetAt MQTTPasswordOKAt
 		FWReach OTAExcluded MQTT MQTTHost MQTTPort Identity Net OTAURL OTAURLReadAt GroupTopic GroupTopicReadAt MoreGroupTopics
-		MoreGroupTopicsReadAt MoreGroupTopicsGen RelayNames DeviceName KeptDeviceName BuildMemory CreatedAt UpdatedAt`)
+		MoreGroupTopicsReadAt MoreGroupTopicsGen RelayNames DeviceName KeptDeviceName BuildMemory CreatedAt UpdatedAt Environment`)
 	want := map[string]bool{}
 	for _, f := range bound {
 		want[f] = true

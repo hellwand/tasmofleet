@@ -172,7 +172,7 @@ func TestDeviceRoundTrip(t *testing.T) {
 	at := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	in := model.Device{
 		Name: "kitchen", Address: "10.0.0.5", Port: 8080, MAC: "AA:BB:CC:00:11:22", Topic: "kitchen", FullTopic: "%prefix%/%topic%/",
-		Tags: []string{"kitchen", "plug"}, Notes: "n", HTTPUser: "admin", HTTPPassword: "pw", OTAExcluded: true, MQTT: model.MQTTOurs,
+		Tags: []string{"kitchen", "plug"}, Notes: "n", HTTPUser: "admin", HTTPPassword: "pw", OTAExcluded: true, MQTT: model.MQTTOurs, Environment: model.EnvLab,
 		Identity: model.Identity{Family: model.ChipESP32C3, Hardware: "ESP32-C3", SingleCore: true, Version: "16.0.0", Image: "tasmota32c3", Variant: "tasmota", Language: "DE", FlashSizeKB: 4096, ProgramFlashSizeKB: 1856, FreeKB: 900, DetectedAt: at},
 	}
 	id, err := s.CreateDevice(ctx, in)
@@ -279,7 +279,7 @@ func TestUpdateDeviceKeepsIdentity(t *testing.T) {
 	if err := s.UpdateIdentity(ctx, id, ident); err != nil {
 		t.Fatal(err)
 	}
-	stale := model.Device{ID: id, Name: "renamed", Address: "10.0.0.1"}
+	stale := model.Device{ID: id, Name: "renamed", Address: "10.0.0.1", Environment: model.EnvProduction}
 	if err := s.UpdateDevice(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
