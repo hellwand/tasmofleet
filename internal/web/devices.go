@@ -74,9 +74,20 @@ type rowsData struct {
 	Console bool // Console and Restart need the command service
 	Select  bool
 	Rows    []deviceRow
-	None    bool   // the inventory is empty (not just filtered to nothing)
-	AddHref string // where Add devices leads for an admin, empty for everyone else
-	Simple  bool   // Simple mode (#1051): no policy badge; the one rule is devs
+	None    bool         // the inventory is empty (not just filtered to nothing)
+	AddHref string       // where Add devices leads for an admin, empty for everyone else
+	Simple  bool         // Simple mode (#1051): no policy badge; the one rule is devs
+	Filter  deviceFilter // the page's filter and sort, for the links of the Tags column
+	Sort    tableSort
+}
+
+// tagHref is the list narrowed to one tag, from the Tags column: the page's search, selects, chip and sort stay, the
+// tag is the one clicked. Unlike chipHref it keeps the health filter: a tag is no status filter, so a click narrows
+// the view the person is looking at. It sets the same ?tag= as the Tag select of the filter bar.
+func (d rowsData) tagHref(tag string) string {
+	f := d.Filter
+	f.Tag = tag
+	return d.Base + "/devices?" + d.Sort.values(f.values()).Encode()
 }
 
 // devs is how many policy deviations the row's badge counts: none in Simple mode (#1051), which leaves the badge out
@@ -282,7 +293,7 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 	p := devicesPage{
 		Filter: f, Query: ts.values(f.values()).Encode(), Rows: shown, Sort: ts,
 		RowsData: rowsData{Base: base, Select: h.d.DeviceCmd != nil, Rows: shown,
-			Admin: v.IsAdmin, Console: h.d.DeviceCmd != nil, Simple: v.Simple},
+			Admin: v.IsAdmin, Console: h.d.DeviceCmd != nil, Simple: v.Simple, Filter: f, Sort: ts},
 	}
 	p.RowsData.None = len(rows) == 0
 	p.Summary = h.fleetSummaryFor(r.Context(), v, rows, facts)

@@ -215,6 +215,9 @@ func sortDevices(rows []deviceRow, s tableSort) {
 		key = byStr(func(r deviceRow) string { return r.Device.OTAURL }, lower)
 	case "grouptopic":
 		key = byStr(func(r deviceRow) string { return r.Device.GroupTopic }, lower)
+	case "tags":
+		// in stored order, as the cell shows them; NUL cannot be part of a tag (the Edit page refuses control characters)
+		key = byStr(func(r deviceRow) string { return strings.Join(r.Device.Tags, "\x00") }, lower)
 	case "power":
 		key = func(a, b deviceRow) (int, bool, bool) {
 			x, y := powerRank(a.Power), powerRank(b.Power)

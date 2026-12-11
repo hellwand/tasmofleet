@@ -935,7 +935,7 @@ td a:not(:disabled):not(.btn):hover {
    scroll height). A block name link keeps its own rule (it stays a block under the tags), a badge link and a button
    have their own hit box, a menu entry its own height, and the list of names in a .cell keeps its line pitch (#1270) */
 @media (min-width: 45rem) {
-  td a:not(:disabled):not(.btn):not(.bdg):not(.cell a):not(.rowmenu-body a):not(td.dv-name > a):not(.bk-nm > a):not(.audittable td.nowrap > a) {
+  td a:not(:disabled):not(.btn):not(.bdg):not(.cell a):not(.rowmenu-body a):not(td.dv-name > a):not(.bk-nm > a):not(.audittable td.nowrap > a):not(.dv-tags > a) {
     display: inline-flex;
     align-items: center;
     min-height: var(--ctl-xs);
@@ -1939,6 +1939,9 @@ td.wrap {
 .devtable col.c-gt {
   width: 8rem;
 }
+.devtable col.c-tags {
+  width: 11rem;
+}
 .devtable col.c-pow {
   width: 9rem;
 }
@@ -2278,7 +2281,8 @@ button.chip-x {
   table.tfix .c-wifi,
   table.tfix .c-restart,
   table.tfix .c-ota,
-  table.tfix .c-gt {
+  table.tfix .c-gt,
+  table.tfix .c-tags {
     display: table-cell;
   }
   table.hc1 > :is(thead, tbody) > tr > :is(th, td):nth-child(1):not([colspan]) {
@@ -7431,6 +7435,9 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
   table.devtable col.c-gt {
     width: 130px;
   }
+  table.devtable col.c-tags {
+    width: 180px;
+  }
   table.devtable col.c-pow {
     width: 72px;
   }
@@ -7551,6 +7558,26 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
 }
 .dv-gtmore {
   flex: none;
+}
+/* The Tags column (#1006): the tags wrap inside their cell, a tag wider than the cell is cut off with an ellipsis
+   (its title holds the whole tag), so a tag never spills into the next cell. A tag link is as high as any cell link,
+   the --ctl-xs target (28 px), so the link itself carries the target: an ::after hit box would be clipped by the
+   overflow that the ellipsis needs. */
+.dv-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.dv-tags > a.tag {
+  display: block; /* a flex container has no ellipsis; the cell-link rule above leaves these links out */
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: var(--ctl-xs);
+  line-height: calc(var(--ctl-xs) - 2 * var(--hair-w)); /* the target less its two borders: the text sits in the middle without the flex centring */
+  text-box: none; /* the optical trim of .tag assumes that flex centring */
 }
 .dv-mono {
   font: 400 var(--fs-meta) var(--font-mono);

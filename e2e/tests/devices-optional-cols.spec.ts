@@ -11,6 +11,7 @@ import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from
 // with the whole value on hover, never widen the table or the page. They sort like the others.
 // UX_SHOTS=<dir> keeps screenshots (375 and 1280, light and dark).
 const shots = process.env.UX_SHOTS;
+const LONG_TAG = "a-tag-of-fifty-characters-wider-than-its-cell-0123";
 const adam = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 
 let app: App;
@@ -33,6 +34,17 @@ test.beforeAll(async () => {
   });
   const pick = ["lamp-1m", "plug-4m"];
   app.cli(["import", "tasmoadmin", writeTasmoAdminDir(Object.fromEntries(pick.map((n) => [n, env.devices[n]])))]);
+  // tags for the Tags column test (the import carries none): lamp-1m two, one of them as long as the Edit page allows
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(app.dataDir, "tasmofleet.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    const set = db.prepare("UPDATE devices SET tags=? WHERE name=?");
+    set.run(JSON.stringify(["kitchen", LONG_TAG]), "lamp-1m");
+    set.run(JSON.stringify(["garden"]), "plug-4m");
+  } finally {
+    db.close();
+  }
 });
 test.afterAll(async () => {
   await app?.stop();
@@ -88,4 +100,65 @@ test("OTA URL and Group topic are optional columns, cut off by the cell and sort
       }
     }
   }
+});
+
+// Why (#1006): the Tags column is a shortcut to the Tag select: a click on a tag narrows the list to the devices
+// with it, and the select says so. A tag wider than its cell is cut off and never reaches into the next cell.
+test("the Tags column shows each device's tags inside its cell and a click on one filters the list", async ({ page }) => {
+  await page.setExtraHTTPHeaders(adam);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(app.url + "/devices");
+  await expect(page.getByRole("row").filter({ hasText: "lamp-1m" }).getByText("Online", { exact: true }).first()).toBeVisible({ timeout: 40_000 });
+  await expect(table(page).locator("thead th", { hasText: "Tags" })).toBeHidden();
+
+  await page.locator("details.colmenu > summary").first().click();
+  await page.locator("details.colmenu").first().getByRole("checkbox", { name: "Tags" }).check();
+  await page.locator("details.colmenu > summary").first().click();
+  await expect(table(page).locator("thead th", { hasText: "Tags" })).toBeVisible();
+
+  // every tag's box lies inside its cell, the long one cut off with the whole tag as its title
+  const cell = table(page).locator("tr", { hasText: "lamp-1m" }).locator('td[data-label="Tags"]');
+  await expect(cell.locator("a.tag")).toHaveCount(2);
+  const inside = await cell.evaluate((td) => {
+    const c = td.getBoundingClientRect();
+    return [...td.querySelectorAll("a.tag")].map((a) => {
+      const r = a.getBoundingClientRect();
+      return r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5;
+    });
+  });
+  expect(inside).toEqual([true, true]);
+  await expect(cell.locator("a.tag", { hasText: LONG_TAG })).toHaveAttribute("title", LONG_TAG);
+  // a tag link is a cell link: at least the 28 px --ctl-xs target (pointer users hit it, not only see it)
+  const heights = await cell.evaluate((td) => [...td.querySelectorAll("a.tag")].map((a) => a.getBoundingClientRect().height));
+  expect(heights.every((h) => h >= 28)).toBe(true);
+  // the box of a block link always lies in its cell, so the cut-off is pinned on the link itself: the long tag's text is
+  // wider than its box and the box clips it with an ellipsis
+  const cut = await cell.locator("a.tag", { hasText: LONG_TAG }).evaluate((a) => {
+    const cs = getComputedStyle(a);
+    return { wider: a.scrollWidth > a.clientWidth, overflowX: cs.overflowX, ellipsis: cs.textOverflow };
+  });
+  expect(cut).toEqual({ wider: true, overflowX: "hidden", ellipsis: "ellipsis" });
+  await expectNoOverflow(page, "devices with Tags");
+
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const w of [1280, 375]) {
+        await page.setViewportSize({ width: w, height: 800 });
+        await page.goto(app.url + "/devices");
+        await expect(page.locator("table[data-table=devices], li.dcard").first()).toBeAttached();
+        await frameScroll(page, "end", ".tablescroll");
+        await page.screenshot({ path: join(shots, `devices-tags-${w}-${scheme}.png`), fullPage: true });
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(app.url + "/devices");
+  }
+
+  await cell.locator("a.tag", { hasText: "kitchen" }).click();
+  await expect(page).toHaveURL(/tag=kitchen/);
+  await expect(table(page).locator("tbody tr")).toHaveCount(1);
+  await expect(table(page).locator("tbody tr").first()).toContainText("lamp-1m");
+  await expect(page.locator("select[name=tag]")).toHaveValue("kitchen");
 });

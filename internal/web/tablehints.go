@@ -16,6 +16,7 @@ var colTips = map[string]string{ //nolint:gosec // G101: header texts, no creden
 	"devices.restart":    "When the device last restarted.",
 	"devices.otaurl":     "Where the device would update from (OtaUrl), as last read.",
 	"devices.grouptopic": "Group topics the device listens on, as last read; +N for the others.",
+	"devices.tags":       "Tags set on the device; select a tag to show only the devices with it.",
 	"devices.power":      "Relay state of the device.",
 	"devices.actions":    "Actions for the device.",
 

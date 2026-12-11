@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -327,6 +329,53 @@ func TestDeviceListOnlineChipSitsRightAfterAll(t *testing.T) {
 	}
 	if o, out, nc := unk, pos("Update available"), pos("Differs from policy"); o >= out || out >= nc {
 		t.Errorf("want Online before Update available before Differs from policy: %s", chips)
+	}
+}
+
+// Why (#1006): a tag in the Tags column is a shortcut to the Tag select, so a click must narrow the view the person
+// is looking at and not start over: the search, the Chip, the health filter and the sort stay, only the tag changes.
+// The tag is data typed by a person (it may hold & or a space), so it must reach the address escaped, and a device
+// without tags shows the dash that the other optional columns show for no value.
+func TestDeviceTagLinksKeepTheOtherFilters(t *testing.T) {
+	e := setup(t)
+	d := e.inv.devs[1]
+	d.Tags = []string{"kitchen", "r&d lab"}
+	e.inv.devs[1] = d
+	_, body := e.do(t, "GET", "/devices?q=kitchen&health=online&family="+string(model.ChipESP8266)+"&tag=kitchen&sort=uptime&dir=desc", "operator", nil)
+	cells := strings.Split(body, `data-label="Tags"`)
+	if len(cells) != 2 {
+		t.Fatalf("want one Tags cell (the filter leaves one device), got %d", len(cells)-1)
+	}
+	cell, _, _ := strings.Cut(cells[1], "</td>")
+	links := regexp.MustCompile(`<a class="tag" href="([^"]*)" title="([^"]*)">([^<]*)</a>`).FindAllStringSubmatch(cell, -1)
+	if len(links) != 2 {
+		t.Fatalf("want one tag link per tag, got %d in %s", len(links), cell)
+	}
+	for i, tag := range []string{"kitchen", "r&d lab"} {
+		l := links[i]
+		u, err := url.Parse(html.UnescapeString(l[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := url.Values{"q": {"kitchen"}, "health": {"online"}, "family": {string(model.ChipESP8266)}, "tag": {tag}, "sort": {"uptime"}, "dir": {"desc"}}
+		if !strings.HasSuffix(u.Path, "/devices") || !reflect.DeepEqual(u.Query(), want) {
+			t.Errorf("link of %q = %s, want .../devices with %v", tag, l[1], want)
+		}
+		if html.UnescapeString(l[2]) != tag || html.UnescapeString(l[3]) != tag {
+			t.Errorf("link of %q has title %q and text %q", tag, l[2], l[3])
+		}
+	}
+	// the other device has no tags: its cell is the dash
+	_, all := e.do(t, "GET", "/devices", "operator", nil)
+	var dashes int
+	for _, part := range strings.Split(all, `data-label="Tags"`)[1:] {
+		c, _, _ := strings.Cut(part, "</td>")
+		if strings.Contains(c, `<span class="muted">-</span>`) && !strings.Contains(c, `class="tag"`) {
+			dashes++
+		}
+	}
+	if dashes != 1 {
+		t.Errorf("want the dash in the cell of the one device without tags, got %d", dashes)
 	}
 }
 

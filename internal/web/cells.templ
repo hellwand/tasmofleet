@@ -100,6 +100,20 @@ templ (h *handler) readValueCell(v string, at time.Time) {
 	}
 }
 
+// tagsCell is the device's tags (#1006), each a link to the list narrowed to it (rowsData.tagHref); no tag is a dash.
+// The tags wrap inside the cell (.dv-tags), and one that is wider than the cell is cut off with the whole tag as title.
+templ tagsCell(d rowsData, tags []string) {
+	if len(tags) == 0 {
+		<span class="muted">-</span>
+	} else {
+		<span class="dv-tags">
+			for _, t := range tags {
+				@ui.TagOf(ui.TagData{Label: t, Title: t, Href: d.tagHref(t)})
+			}
+		</span>
+	}
+}
+
 // groupTopicCell is the device's group topics (#1005): GroupTopic1 cut off by the cell, then "+N" for the further
 // ones that are set (GroupTopic2 to GroupTopic4), which never shrinks; the title holds all of them. Under it when
 // GroupTopic1 was read, as in readValueCell; no group topic is a dash.
@@ -217,6 +231,9 @@ templ (h *handler) deviceRows(d rowsData) {
 			</td>
 			<td data-label="Group topic" class="nowrap c-gt m-hide dv-mono">
 				@h.groupTopicCell(row.Device)
+			</td>
+			<td data-label="Tags" class="c-tags m-hide">
+				@tagsCell(d, row.Device.Tags)
 			</td>
 			<td data-label="Power" class="nowrap p2 pcell" sse-swap={ "power-" + devID(row.Device.ID) }>
 				@powerCellView(row.Power)

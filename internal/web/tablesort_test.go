@@ -181,6 +181,29 @@ func TestSortDevicesByOtaURLAndGroupTopic(t *testing.T) {
 	}
 }
 
+// Why (#1006): the Tags column is for seeing at a glance which devices carry the same tags, so devices whose tags
+// read alike must sit together, whatever the letter case. The tags are compared in the order they are stored (the
+// order the cell shows them): sorting them first would put "Zoo, kitchen" and "kitchen, Zoo" side by side while
+// the cells read differently. Devices without a tag go last in both directions, never first.
+func TestSortDevicesByTags(t *testing.T) {
+	mk := func(name string, tags ...string) deviceRow {
+		return deviceRow{Device: model.Device{Name: name, Tags: tags}}
+	}
+	rows := func() []deviceRow {
+		return []deviceRow{mk("a", "kitchen", "Zoo"), mk("b", "Zoo", "kitchen"), mk("c", "Kitchen"), mk("d"), mk("e", "garden")}
+	}
+	for _, c := range []struct{ dir, want string }{
+		{"asc", "e c a b d "},  // garden, Kitchen (a shorter list before its longer one), kitchen+Zoo, Zoo+kitchen
+		{"desc", "b a c e d "}, // the order turns, the untagged device stays last
+	} {
+		r := rows()
+		sortDevices(r, tableSort{"tags", c.dir})
+		if got := names(r); got != c.want {
+			t.Errorf("sort tags %s = %q, want %q", c.dir, got, c.want)
+		}
+	}
+}
+
 // Why (#1601): the restart instant used to be worked out on every read as LastSeen minus the uptime. LastSeen moves
 // with every message of the device (a sensor, a power change), the uptime only with a STATE, so two devices that
 // restarted in the same order swapped places and the "Last restart" text jumped while nothing restarted. The column
