@@ -304,18 +304,25 @@ func (c ChipData) inputType() string {
 
 // TagData is a tag that needs more than its words (#1095): a hint, a link (a device in a list), the mono font (an
 // address or an id, never a name) or an attribute a script finds it by. Tag(label) is the short form. A tag is never a state.
+// Long is the full word for a screen reader after a code ("PROD", #1335), as ChipData.Long; a title alone is not read by
+// every reader. Strong is the one emphasized tag of a group (PROD among DEV and LAB): full-strength text on a filled ground.
 type TagData struct {
 	Label, Title string
+	Long         string
 	Href         string
-	Mono         bool
+	Mono, Strong bool
 	Attrs        templ.Attributes // see pageAttrs; a title goes through Title
 }
 
 func (t TagData) classes() string {
+	c := "tag"
 	if t.Mono {
-		return "tag mono"
+		c += " mono"
 	}
-	return "tag"
+	if t.Strong {
+		c += " tag-strong"
+	}
+	return c
 }
 
 func (t TagData) attrs() templ.Attributes { return attrsWithoutTitle(t.Attrs) }

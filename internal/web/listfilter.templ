@@ -6,7 +6,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
-// The filter bar of a device list (#1198): the search, the Chip and Tag selects (and, on the device list, the Sort select) in
+// The filter bar of a device list (#1198): the search, the Chip, Environment (#1335) and Tag selects (and, on the device list, the Sort select) in
 // the Filters fold. The device list and Device backups draw it through this one component, so what narrows a list, how it
 // is labelled and how it behaves on a phone cannot drift apart. The page keeps what is its own: the state chips, which it
 // passes as the children, and the form around the bar.
@@ -21,17 +21,19 @@ type listFilter struct {
 	Form           string
 	Q              string
 	Family, Tag    string
+	Env            string // the environment parameter, "" for All (#1335)
 	Families, Tags []facet
+	Envs           []facet // the environments in display order, the full word as label
 	Hidden         []hiddenParam // sent as they stand; an empty value is left out
 	Sorts          []sortOption  // the Sort select; none draws none
 	Sort           string
 }
 
-// activeFilters counts the filters the Filters fold holds that are on: the Chip and the Tag picker. Sort is no
+// activeFilters counts the filters the Filters fold holds that are on: the Chip, Environment and Tag pickers. Sort is no
 // filter, and the chips and the search stay on screen, so they do not count.
 func (f listFilter) activeFilters() int {
 	n := 0
-	for _, v := range []string{f.Family, f.Tag} {
+	for _, v := range []string{f.Family, f.Env, f.Tag} {
 		if v != "" {
 			n++
 		}
@@ -39,8 +41,8 @@ func (f listFilter) activeFilters() int {
 	return n
 }
 
-// filtersLabel is the summary of the Filters fold: "Filters", or "Filters (2)" while the list is narrowed by Chip and
-// Tag, so a person who left the fold shut still sees that it is.
+// filtersLabel is the summary of the Filters fold: "Filters", or "Filters (2)" while the list is narrowed by two of
+// Chip, Environment and Tag, so a person who left the fold shut still sees that it is.
 func (f listFilter) filtersLabel() string {
 	if n := f.activeFilters(); n > 0 {
 		return "Filters (" + strconv.Itoa(n) + ")"
@@ -58,7 +60,7 @@ templ listFilterBar(f listFilter) {
 	}
 	<div class="dv-filterbar">
 		{ children... }
-		// Chip, Tag and Sort are one fold on a phone (#1133, A1-024); from 45rem the fold shows open and
+		// Chip, Environment, Tag and Sort are one fold on a phone (#1133, A1-024); from 45rem the fold shows open and
 		// its summary is hidden, so the wide toolbar is what it was. It stays in this GET form: the
 		// selects keep their names, and the noscript Filter button submits them.
 		<details class="dv-filters">
@@ -71,6 +73,15 @@ templ listFilterBar(f listFilter) {
 						<option value="">All</option>
 						for _, o := range f.Families {
 							<option value={ o.Value } selected?={ o.Value == f.Family }>{ o.Label } · { strconv.Itoa(o.N) }</option>
+						}
+					</select>
+				</label>
+				<label class={ "dv-pick", templ.KV("on", f.Env != "") }>
+					Environment
+					<select name="environment" aria-label="Environment" data-autosubmit if f.Form != "" { form={ f.Form } }>
+						<option value="">All</option>
+						for _, o := range f.Envs {
+							<option value={ o.Value } selected?={ o.Value == f.Env }>{ o.Label } · { strconv.Itoa(o.N) }</option>
 						}
 					</select>
 				</label>

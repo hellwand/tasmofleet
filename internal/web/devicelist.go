@@ -20,7 +20,7 @@ import (
 // deviceCols are the header and colgroup classes of the device table, by column id (the
 // labels come from the column registry, so the two cannot drift).
 var deviceCols = map[string]ui.TableCol{
-	"name": {Col: "c-name"}, "status": {Col: "c-status"}, "reach": {Class: "c-reach", Col: "c-reach"}, "firmware": {Col: "c-fw"},
+	"name": {Col: "c-name"}, "status": {Col: "c-status"}, "env": {Class: "c-env", Col: "c-env"}, "reach": {Class: "c-reach", Col: "c-reach"}, "firmware": {Col: "c-fw"},
 	"family": {Class: "c-fam", Col: "c-fam"}, "address": {Col: "c-addr"}, "uptime": {Class: "c-up", Col: "c-up"},
 	"wifi": {Class: "c-wifi", Col: "c-wifi"}, "restart": {Class: "c-restart", Col: "c-restart"},
 	"otaurl": {Class: "c-ota", Col: "c-ota"}, "grouptopic": {Class: "c-gt", Col: "c-gt"}, "tags": {Class: "c-tags", Col: "c-tags"},
@@ -80,7 +80,7 @@ func (h *handler) deviceList(ctx context.Context, p *devicesPage) error {
 		l.Cards = append(l.Cards, ui.DeviceCardData{
 			ID: id, Name: row.Device.Name, Href: p.RowsData.Base + "/devices/" + id, Meta: meta, Select: p.RowsData.Select,
 			UpdateTo: row.UpdateTo, Deviations: p.RowsData.devs(row),
-			Status: h.statusCell(row.Health), Stability: stabBadge(row.Stab), Uptime: h.uptimeCell(row.Vitals),
+			Status: h.statusCell(row.Health), Env: envTag(row.Device.Environment), Stability: stabBadge(row.Stab), Uptime: h.uptimeCell(row.Vitals),
 			Wifi: wifiCell(row.Vitals), Power: powerCellView(row.Power),
 			Menu: deviceMenu(p.RowsData.Menu(i)),
 		})

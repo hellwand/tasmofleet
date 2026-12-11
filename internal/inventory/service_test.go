@@ -350,6 +350,20 @@ func TestCreateNormalisesAndAudits(t *testing.T) {
 	}
 }
 
+// Why (#1335): subscribers (the live list, the dashboard) take the published device as the stored one. A new
+// device is stored as production, so the event must say production too, not the empty value the caller handed in.
+func TestCreatePublishesTheStoredDevice(t *testing.T) {
+	m, _, _, h := newSvc(t)
+	id, err := m.Create(context.Background(), "t", model.Device{Name: " lamp ", Address: "172.31.13.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := h.got[len(h.got)-1].Payload.(model.Device)
+	if p.ID != id || p.Environment != model.EnvProduction || p.Name != "lamp" {
+		t.Errorf("published %+v, want the stored device: id %d, production, name %q", p, id, "lamp")
+	}
+}
+
 func TestCreateDuplicateReportsConflictAndAuditsFailure(t *testing.T) {
 	m, _, al, h := newSvc(t)
 	if _, err := m.Create(context.Background(), "t", model.Device{Name: "a", Address: "172.31.13.5", MAC: "aa:bb:cc:dd:ee:ff"}); err != nil {

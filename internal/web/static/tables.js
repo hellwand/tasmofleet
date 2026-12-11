@@ -2294,9 +2294,20 @@
     b.style.left = "auto";
     b.style.right =
       Math.max(0, document.documentElement.clientWidth - r.right) + "px";
-    var h = b.getBoundingClientRect().height,
-      below = window.innerHeight - r.bottom;
-    if (below < h + 8 && r.top > below) {
+    var need = b.getBoundingClientRect().height + 8,
+      below = window.innerHeight - r.bottom,
+      up = below < need && r.top > below;
+    // The fixed menu escapes the frame's clipping, but what lies outside the frame (the filter bar, the Columns
+    // button) is drawn over it. When the frame holds the menu on one side of the button only, that side wins, even
+    // where the window has more room on the other (a first row under a filter bar that wraps, #1335); the page
+    // scrolls to the rest. With room in the frame on both sides or on neither, the window decides as before.
+    var f = d.closest(".tablescroll").getBoundingClientRect(),
+      downIn = f.bottom - r.bottom >= need,
+      upIn = r.top - f.top >= need;
+    if (downIn !== upIn) {
+      up = upIn;
+    }
+    if (up) {
       b.style.top = "auto";
       b.style.bottom = window.innerHeight - r.top + 4 + "px";
     } else {

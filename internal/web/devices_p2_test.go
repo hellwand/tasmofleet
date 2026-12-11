@@ -340,8 +340,9 @@ func TestDeviceTagLinksKeepTheOtherFilters(t *testing.T) {
 	e := setup(t)
 	d := e.inv.devs[1]
 	d.Tags = []string{"kitchen", "r&d lab"}
+	d.Environment = model.EnvLab
 	e.inv.devs[1] = d
-	_, body := e.do(t, "GET", "/devices?q=kitchen&health=online&family="+string(model.ChipESP8266)+"&tag=kitchen&sort=uptime&dir=desc", "operator", nil)
+	_, body := e.do(t, "GET", "/devices?q=kitchen&health=online&family="+string(model.ChipESP8266)+"&environment=lab&tag=kitchen&sort=uptime&dir=desc", "operator", nil)
 	cells := strings.Split(body, `data-label="Tags"`)
 	if len(cells) != 2 {
 		t.Fatalf("want one Tags cell (the filter leaves one device), got %d", len(cells)-1)
@@ -357,7 +358,7 @@ func TestDeviceTagLinksKeepTheOtherFilters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := url.Values{"q": {"kitchen"}, "health": {"online"}, "family": {string(model.ChipESP8266)}, "tag": {tag}, "sort": {"uptime"}, "dir": {"desc"}}
+		want := url.Values{"q": {"kitchen"}, "health": {"online"}, "family": {string(model.ChipESP8266)}, "environment": {"lab"}, "tag": {tag}, "sort": {"uptime"}, "dir": {"desc"}}
 		if !strings.HasSuffix(u.Path, "/devices") || !reflect.DeepEqual(u.Query(), want) {
 			t.Errorf("link of %q = %s, want .../devices with %v", tag, l[1], want)
 		}

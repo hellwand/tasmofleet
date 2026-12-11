@@ -99,7 +99,10 @@ func (d rowsData) devs(r deviceRow) int {
 	return r.Deviations
 }
 
-type deviceFilter struct{ Q, Health, Family, Tag, Chip string }
+type deviceFilter struct {
+	Q, Health, Family, Tag, Chip string
+	Env                          model.Environment // #1335: one of model.Environments or "" (envOf)
+}
 
 type devicesPage struct {
 	Filter   deviceFilter
@@ -107,6 +110,7 @@ type devicesPage struct {
 	States   []model.HealthState
 	Families []facet // the Chip select: every chip family in the fleet with its device count
 	Tags     []facet
+	Envs     []facet // the Environment select, in display order (#1335)
 	Rows     []deviceRow
 	RowsData rowsData
 	Summary  fleetSummary // N7: Summary.Chips are the filter chips with their counts
@@ -181,11 +185,15 @@ func vitalsOf(h model.Health) vitals {
 }
 
 // barFilter is the part of a device list's filter that the shared filter bar (listfilter.templ) holds: the search,
-// the Chip and the Tag. It matches a stored device, so the device list and Device backups narrow by one rule.
-type barFilter struct{ Q, Family, Tag string }
+// the Chip, the Environment (#1335) and the Tag. It matches a stored device, so the device list and Device backups narrow
+// by one rule.
+type barFilter struct {
+	Q, Family, Tag string
+	Env            model.Environment // one of model.Environments or "" (envOf)
+}
 
 func barFilterOf(q url.Values) barFilter {
-	return barFilter{Q: strings.TrimSpace(q.Get("q")), Family: q.Get("family"), Tag: q.Get("tag")}
+	return barFilter{Q: strings.TrimSpace(q.Get("q")), Family: q.Get("family"), Tag: q.Get("tag"), Env: envOf(q.Get("environment"))}
 }
 
 // On says whether the bar narrows anything.
@@ -203,13 +211,16 @@ func (b barFilter) match(d model.Device) bool {
 	if b.Family != "" && string(d.Identity.Family) != b.Family {
 		return false
 	}
+	if b.Env != "" && d.Environment != b.Env {
+		return false
+	}
 	return b.Tag == "" || slices.Contains(d.Tags, b.Tag)
 }
 
 // values are the bar's parameters as they stand in an address.
 func (b barFilter) values() url.Values {
 	v := url.Values{}
-	for k, s := range map[string]string{"q": b.Q, "family": b.Family, "tag": b.Tag} {
+	for k, s := range map[string]string{"q": b.Q, "family": b.Family, "tag": b.Tag, "environment": string(b.Env)} {
 		if s != "" {
 			v.Set(k, s)
 		}
@@ -217,11 +228,16 @@ func (b barFilter) values() url.Values {
 	return v
 }
 
-// facetCount tallies the options of the bar's Chip and Tag selects, one device at a time: the device list and Device
-// backups count the same way, over the same stored devices.
-type facetCount struct{ fams, tags map[string]int }
+// facetCount tallies the options of the bar's Chip, Environment and Tag selects, one device at a time: the device list and
+// Device backups count the same way, over the same stored devices.
+type facetCount struct {
+	fams, tags map[string]int
+	envs       map[model.Environment]int
+}
 
-func newFacetCount() *facetCount { return &facetCount{fams: map[string]int{}, tags: map[string]int{}} }
+func newFacetCount() *facetCount {
+	return &facetCount{fams: map[string]int{}, tags: map[string]int{}, envs: map[model.Environment]int{}}
+}
 
 func (c *facetCount) add(d model.Device) {
 	if d.Identity.Family != model.ChipUnknown {
@@ -230,10 +246,20 @@ func (c *facetCount) add(d model.Device) {
 	for _, t := range d.Tags {
 		c.tags[t]++
 	}
+	if d.Environment.Valid() {
+		c.envs[d.Environment]++
+	}
 }
 
-func (c *facetCount) options() (fams, tags []facet) {
-	return facets(c.fams, func(v string) string { return chipLabel(model.ChipFamily(v)) }), facets(c.tags, func(v string) string { return v })
+// options are the selects' options. Chip and Tag are sorted by value; the environments keep their display order
+// (production, development, lab), the meaning order the Edit page and the column sort use, and only the ones a device has.
+func (c *facetCount) options() (fams, tags, envs []facet) {
+	for _, e := range model.Environments() {
+		if n := c.envs[e]; n > 0 {
+			envs = append(envs, facet{Value: string(e), Label: environmentLabel(e), N: n})
+		}
+	}
+	return facets(c.fams, func(v string) string { return chipLabel(model.ChipFamily(v)) }), facets(c.tags, func(v string) string { return v }), envs
 }
 
 func filterOf(q url.Values) deviceFilter {
@@ -244,11 +270,11 @@ func filterOf(q url.Values) deviceFilter {
 		chip = ""
 	}
 	b := barFilterOf(q)
-	return deviceFilter{Q: b.Q, Health: q.Get("health"), Family: b.Family, Tag: b.Tag, Chip: chip}
+	return deviceFilter{Q: b.Q, Health: q.Get("health"), Family: b.Family, Tag: b.Tag, Env: b.Env, Chip: chip}
 }
 
 func (f deviceFilter) match(r deviceRow) bool {
-	if !(barFilter{Q: f.Q, Family: f.Family, Tag: f.Tag}).match(r.Device) {
+	if !(barFilter{Q: f.Q, Family: f.Family, Tag: f.Tag, Env: f.Env}).match(r.Device) {
 		return false
 	}
 	if f.Health != "" && string(r.Health.State) != f.Health {
@@ -259,7 +285,7 @@ func (f deviceFilter) match(r deviceRow) bool {
 
 func (f deviceFilter) values() url.Values {
 	v := url.Values{}
-	for k, s := range map[string]string{"q": f.Q, "health": f.Health, "family": f.Family, "tag": f.Tag, "chip": f.Chip} {
+	for k, s := range map[string]string{"q": f.Q, "health": f.Health, "family": f.Family, "tag": f.Tag, "environment": string(f.Env), "chip": f.Chip} {
 		if s != "" {
 			v.Set(k, s)
 		}
@@ -311,7 +337,7 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 		p.SortBase += "?" + q
 	}
 	p.States = append(p.States, healthStates...)
-	p.Families, p.Tags = count.options()
+	p.Families, p.Tags, p.Envs = count.options()
 	if err := h.deviceList(r.Context(), &p); err != nil {
 		return devicesPage{}, err
 	}
@@ -425,9 +451,10 @@ type deviceTabs struct {
 	// The device header (devicehead.templ) is the same on every tab.
 	Name       string
 	Health     model.HealthState
-	Updating   bool // an operation holds the device: it is expected to be silent
-	CanReplace bool // the Replace device tab
-	Drift      bool // the Drift tab (live snapshots can be read)
+	Env        model.Environment // the tag after the state (#1335), from the stored record
+	Updating   bool              // an operation holds the device: it is expected to be silent
+	CanReplace bool              // the Replace device tab
+	Drift      bool              // the Drift tab (live snapshots can be read)
 
 	CSRF       string
 	IsAdmin    bool
@@ -459,7 +486,7 @@ type deviceTabs struct {
 func tabsFor(v view, d model.Device, hl model.Health, running *model.Job, active string) deviceTabs {
 	t := deviceTabs{Base: v.Base, ID: d.ID, Active: active,
 		Settings: v.IsAdmin && v.Features.Settings, Console: v.Features.DeviceCmd,
-		Name: d.Name, Health: pageHealth(d, hl, running).State, Updating: running != nil,
+		Name: d.Name, Health: pageHealth(d, hl, running).State, Env: d.Environment, Updating: running != nil,
 		CSRF: v.CSRF, IsAdmin: v.IsAdmin, Address: d.Address, Hostname: d.Net.Hostname, Chip: chipText(d.Identity.Family), Version: d.Identity.Version,
 		CanRestart: v.IsAdmin && v.Features.DeviceCmd}
 	if t.Health == "" {

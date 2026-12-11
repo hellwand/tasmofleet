@@ -1013,6 +1013,23 @@ func TestTag(t *testing.T) {
 	}
 }
 
+// Why (#1335): the environment tag shows a code (PROD, DEV, LAB) that means nothing read aloud, so the full word
+// follows it for a screen reader (Long, as ChipData.Long does; a title alone is not read by every reader). Strong is
+// the one emphasized tag of a group (PROD among DEV and LAB): its own class, drawn with tokens in app.css.
+func TestTagOfStrongAndLong(t *testing.T) {
+	got := comp(t, TagOf(TagData{Label: "PROD", Long: "Production", Title: "Production", Strong: true}))
+	if want := `<span class="tag tag-strong" title="Production">PROD<span class="sr-only"> Production</span></span>`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	got = comp(t, TagOf(TagData{Label: "LAB", Long: "Lab", Href: "/d?environment=lab"}))
+	if want := `<a class="tag" href="/d?environment=lab">LAB<span class="sr-only"> Lab</span></a>`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if got := comp(t, TagOf(TagData{Label: "x", Mono: true, Strong: true})); got != `<span class="tag mono tag-strong">x</span>` {
+		t.Errorf("mono and strong: %s", got)
+	}
+}
+
 // Why (#1096): there are two switches and each page used to draw its own, with its own sizes and off state. The
 // setting switch is a checkbox that posts "true" (the settings form's contract) unless a page names another value,
 // and the bare form (no Label) draws only the switch, which a <label for> names. A row's power switch is named by

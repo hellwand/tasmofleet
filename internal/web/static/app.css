@@ -743,6 +743,14 @@ small.error {
   white-space: nowrap;
   text-indent: 0; /* inherited from pre.log > span (hanging indent), it pushed the text out of the box */
 }
+/* The emphasized tag of a group (TagData.Strong): PROD among DEV and LAB (#1335). Still a tag, a kind and never a
+   state: full-strength text (weight 600, the heaviest the type scale has) on a filled ground with the stronger border; text 14.6:1 light, 11.7:1 dark. */
+.tag.tag-strong {
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface-3);
+  border-color: var(--color-text-2);
+}
 
 /* ==========================================================================
    Inline alerts: success (.notice), info (.notice.plain), warning, error.
@@ -1915,6 +1923,9 @@ td.wrap {
 .devtable col.c-status {
   width: 12.5rem;
 }
+.devtable col.c-env {
+  width: 7rem;
+}
 .devtable col.c-fw {
   width: 9rem;
 }
@@ -2352,6 +2363,12 @@ button.chip-x {
     > :is(thead, tbody)
     > tr
     > :is(th, td):nth-child(16):not([colspan]) {
+    display: none !important;
+  }
+  table.hc17
+    > :is(thead, tbody)
+    > tr
+    > :is(th, td):nth-child(17):not([colspan]) {
     display: none !important;
   }
   .colhandle {
@@ -6479,6 +6496,7 @@ nav.crumbs a {
   table.pl14 > :is(thead, tbody) > tr > :nth-child(14),
   table.pl15 > :is(thead, tbody) > tr > :nth-child(15),
   table.pl16 > :is(thead, tbody) > tr > :nth-child(16),
+  table.pl17 > :is(thead, tbody) > tr > :nth-child(17),
   table.pr1 > :is(thead, tbody) > tr > :nth-child(1),
   table.pr2 > :is(thead, tbody) > tr > :nth-child(2),
   table.pr3 > :is(thead, tbody) > tr > :nth-child(3),
@@ -6494,7 +6512,8 @@ nav.crumbs a {
   table.pr13 > :is(thead, tbody) > tr > :nth-child(13),
   table.pr14 > :is(thead, tbody) > tr > :nth-child(14),
   table.pr15 > :is(thead, tbody) > tr > :nth-child(15),
-  table.pr16 > :is(thead, tbody) > tr > :nth-child(16) {
+  table.pr16 > :is(thead, tbody) > tr > :nth-child(16),
+  table.pr17 > :is(thead, tbody) > tr > :nth-child(17) {
     position: sticky;
     z-index: 1;
   }
@@ -6515,6 +6534,7 @@ nav.crumbs a {
     table.pl14 > :is(thead, tbody) > tr > :nth-child(14),
     table.pl15 > :is(thead, tbody) > tr > :nth-child(15),
     table.pl16 > :is(thead, tbody) > tr > :nth-child(16),
+    table.pl17 > :is(thead, tbody) > tr > :nth-child(17),
     table.pr1 > :is(thead, tbody) > tr > :nth-child(1),
     table.pr2 > :is(thead, tbody) > tr > :nth-child(2),
     table.pr3 > :is(thead, tbody) > tr > :nth-child(3),
@@ -6530,7 +6550,8 @@ nav.crumbs a {
     table.pr13 > :is(thead, tbody) > tr > :nth-child(13),
     table.pr14 > :is(thead, tbody) > tr > :nth-child(14),
     table.pr15 > :is(thead, tbody) > tr > :nth-child(15),
-    table.pr16 > :is(thead, tbody) > tr > :nth-child(16)
+    table.pr16 > :is(thead, tbody) > tr > :nth-child(16),
+    table.pr17 > :is(thead, tbody) > tr > :nth-child(17)
   ) {
     background-color: var(--color-surface);
   }
@@ -6551,6 +6572,7 @@ nav.crumbs a {
     table.pl14 > thead > tr > :nth-child(14),
     table.pl15 > thead > tr > :nth-child(15),
     table.pl16 > thead > tr > :nth-child(16),
+    table.pl17 > thead > tr > :nth-child(17),
     table.pr1 > thead > tr > :nth-child(1),
     table.pr2 > thead > tr > :nth-child(2),
     table.pr3 > thead > tr > :nth-child(3),
@@ -6566,7 +6588,8 @@ nav.crumbs a {
     table.pr13 > thead > tr > :nth-child(13),
     table.pr14 > thead > tr > :nth-child(14),
     table.pr15 > thead > tr > :nth-child(15),
-    table.pr16 > thead > tr > :nth-child(16)
+    table.pr16 > thead > tr > :nth-child(16),
+    table.pr17 > thead > tr > :nth-child(17)
   ) {
     z-index: 3;
     background-color: var(--color-surface-2);
@@ -6619,6 +6642,9 @@ nav.crumbs a {
   table.pl16 > :is(thead, tbody) > tr > :nth-child(16) {
     left: var(--pl16, 0px);
   }
+  table.pl17 > :is(thead, tbody) > tr > :nth-child(17) {
+    left: var(--pl17, 0px);
+  }
   table.pr1 > :is(thead, tbody) > tr > :nth-child(1) {
     right: var(--pr1, 0px);
   }
@@ -6667,6 +6693,9 @@ nav.crumbs a {
   table.pr16 > :is(thead, tbody) > tr > :nth-child(16) {
     right: var(--pr16, 0px);
   }
+  table.pr17 > :is(thead, tbody) > tr > :nth-child(17) {
+    right: var(--pr17, 0px);
+  }
   :where(
     table.pl2 > :is(thead, tbody) > tr > :nth-child(2),
     table.pl3 > :is(thead, tbody) > tr > :nth-child(3),
@@ -6682,7 +6711,8 @@ nav.crumbs a {
     table.pl13 > :is(thead, tbody) > tr > :nth-child(13),
     table.pl14 > :is(thead, tbody) > tr > :nth-child(14),
     table.pl15 > :is(thead, tbody) > tr > :nth-child(15),
-    table.pl16 > :is(thead, tbody) > tr > :nth-child(16)
+    table.pl16 > :is(thead, tbody) > tr > :nth-child(16),
+    table.pl17 > :is(thead, tbody) > tr > :nth-child(17)
   ) {
     box-shadow: inset -1px 0 0 var(--color-border);
   }
@@ -6702,7 +6732,8 @@ nav.crumbs a {
     table.pr13 > :is(thead, tbody) > tr > :nth-child(13),
     table.pr14 > :is(thead, tbody) > tr > :nth-child(14),
     table.pr15 > :is(thead, tbody) > tr > :nth-child(15),
-    table.pr16 > :is(thead, tbody) > tr > :nth-child(16)
+    table.pr16 > :is(thead, tbody) > tr > :nth-child(16),
+    table.pr17 > :is(thead, tbody) > tr > :nth-child(17)
   ) {
     box-shadow: inset 1px 0 0 var(--color-border);
   }
@@ -6729,6 +6760,7 @@ nav.crumbs a {
     .tablescroll.more-l > table.pel14 > :is(thead, tbody) > tr > :nth-child(14),
     .tablescroll.more-l > table.pel15 > :is(thead, tbody) > tr > :nth-child(15),
     .tablescroll.more-l > table.pel16 > :is(thead, tbody) > tr > :nth-child(16),
+    .tablescroll.more-l > table.pel17 > :is(thead, tbody) > tr > :nth-child(17),
     .tablescroll.more-r > table.per1 > :is(thead, tbody) > tr > :nth-child(1),
     .tablescroll.more-r > table.per2 > :is(thead, tbody) > tr > :nth-child(2),
     .tablescroll.more-r > table.per3 > :is(thead, tbody) > tr > :nth-child(3),
@@ -6744,7 +6776,8 @@ nav.crumbs a {
     .tablescroll.more-r > table.per13 > :is(thead, tbody) > tr > :nth-child(13),
     .tablescroll.more-r > table.per14 > :is(thead, tbody) > tr > :nth-child(14),
     .tablescroll.more-r > table.per15 > :is(thead, tbody) > tr > :nth-child(15),
-    .tablescroll.more-r > table.per16 > :is(thead, tbody) > tr > :nth-child(16)
+    .tablescroll.more-r > table.per16 > :is(thead, tbody) > tr > :nth-child(16),
+    .tablescroll.more-r > table.per17 > :is(thead, tbody) > tr > :nth-child(17)
   ) {
     overflow: visible;
   }
@@ -6764,7 +6797,8 @@ nav.crumbs a {
     .tablescroll.more-l > table.pel13 > :is(thead, tbody) > tr > :nth-child(13),
     .tablescroll.more-l > table.pel14 > :is(thead, tbody) > tr > :nth-child(14),
     .tablescroll.more-l > table.pel15 > :is(thead, tbody) > tr > :nth-child(15),
-    .tablescroll.more-l > table.pel16 > :is(thead, tbody) > tr > :nth-child(16)
+    .tablescroll.more-l > table.pel16 > :is(thead, tbody) > tr > :nth-child(16),
+    .tablescroll.more-l > table.pel17 > :is(thead, tbody) > tr > :nth-child(17)
   )::before {
     content: "";
     position: absolute;
@@ -6795,7 +6829,8 @@ nav.crumbs a {
     .tablescroll.more-r > table.per13 > :is(thead, tbody) > tr > :nth-child(13),
     .tablescroll.more-r > table.per14 > :is(thead, tbody) > tr > :nth-child(14),
     .tablescroll.more-r > table.per15 > :is(thead, tbody) > tr > :nth-child(15),
-    .tablescroll.more-r > table.per16 > :is(thead, tbody) > tr > :nth-child(16)
+    .tablescroll.more-r > table.per16 > :is(thead, tbody) > tr > :nth-child(16),
+    .tablescroll.more-r > table.per17 > :is(thead, tbody) > tr > :nth-child(17)
   )::before {
     content: "";
     position: absolute;
@@ -7437,6 +7472,9 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
   }
   table.devtable col.c-tags {
     width: 180px;
+  }
+  table.devtable col.c-env {
+    width: 110px; /* the sorted header "Environment" and the tag PROD; tableprefs.go: 11 */
   }
   table.devtable col.c-pow {
     width: 72px;

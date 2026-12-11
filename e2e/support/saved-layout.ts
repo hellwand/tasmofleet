@@ -48,7 +48,18 @@ export const ownerShown = {
  * SAVED_LAYOUT_FORMAT=0.36.0 (ownerShown as it is, before #805) or =b (the pixel widths of #805 to #827).
  */
 const format = process.env.SAVED_LAYOUT_FORMAT;
-export const ownerWide: Record<string, unknown> = format === "0.36.0" ? ownerShown : format === "b" ? { ...ownerShown, b: true } : { ...ownerShown, c: true };
+// The owner saved these widths before the Environment column existed (#1335). It is on by default and would add its own
+// 110 px to the layout every case measures, so the current document hides it, as a person who does not want it does
+// (an older commit does not know the column and refuses its id, so the older formats leave it out).
+export const ownerWide: Record<string, unknown> =
+  format === "0.36.0" ? ownerShown : format === "b" ? { ...ownerShown, b: true } : { ...ownerShown, h: ["env"], c: true };
+
+/**
+ * ownerBefore060 is ownerWide as every person who saved a layout before 0.60 still has it: it does not name the
+ * Environment column (#1335), so the server adds that default-on column to it, just before the pinned Power column.
+ * That is the path each such layout takes on the upgrade; the cases that use it guard it.
+ */
+export const ownerBefore060 = { ...ownerShown, c: true };
 
 /** postPref sends a preference the way the page script does: same origin, token from the page. */
 export async function postPref(page: Page, key: string, doc: unknown): Promise<number> {

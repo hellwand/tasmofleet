@@ -3,7 +3,7 @@ import { test, expect } from "../support/fixtures";
 import { insertProposals } from "../support/discovery-seed";
 import { cardStackGaps, expectLayout, expectTableGuards } from "../support/layout";
 import { pageList, settled } from "../support/page-list";
-import { openSavedLayoutList, ownerWide, ownerWindow } from "../support/saved-layout";
+import { openSavedLayoutList, ownerBefore060, ownerWide, ownerWindow } from "../support/saved-layout";
 import { realisticDevenvArgs, realisticPolicyRules, seedRealisticData } from "../support/seed";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 import { checkTablePage, tablePageCases } from "../support/table-pages";
@@ -113,6 +113,30 @@ test(`devices list with a saved layout at ${ownerWindow}px: layout guards and ta
   await expectLayout(page, `devices list saved layout ${ownerWindow}px`);
   // #912: Last restart shows its whole date: the fit step gives a column that is too narrow for its content the room of columns with spare
   await expectTableGuards(page, `devices list saved layout ${ownerWindow}px`);
+});
+
+// #1335: every layout saved before 0.60 lacks the Environment column, which is on by default, so the server adds it to
+// the person's layout on the upgrade. The fixture above hides it (its widths predate the column); this case runs the
+// same guards on the layout as it is stored, and checks that the new column lands just before the pinned Power column
+// and that Power and Actions stay pinned (pinned-overlap.spec.ts checks the same layout for overlap).
+test(`devices list with a layout saved before 0.60 at ${ownerWindow}px: Environment joins before the pins, layout guards and table guards`, async ({ page }) => {
+  test.setTimeout(600_000); // the pointer pass waits for a bubble per hover
+  await page.emulateMedia({ colorScheme: "light" });
+  await openSavedLayoutList(page, app.url, { width: ownerWindow, doc: ownerBefore060 });
+  await page.waitForTimeout(800);
+  const cols = await page.evaluate(() => {
+    const t = document.querySelector<HTMLTableElement>('table[data-table="devices"]')!;
+    const all = [...t.tHead!.rows[0].cells];
+    // the drawn columns, without the empty spare cell a pixel table keeps before the right pins
+    const drawn = all.filter((c) => getComputedStyle(c).display !== "none" && !c.classList.contains("spare")).map((c) => c.textContent!.trim());
+    const pinned = (label: string) => t.classList.contains(`pr${all.findIndex((c) => c.textContent!.trim() === label) + 1}`);
+    return { drawn, power: pinned("Power"), actions: pinned("Actions") };
+  });
+  expect(cols.drawn.indexOf("Environment"), `Environment just before Power in ${cols.drawn.join(", ")}`).toBe(cols.drawn.indexOf("Power") - 1);
+  expect(cols.power, "Power stays pinned right").toBe(true);
+  expect(cols.actions, "Actions stays pinned right").toBe(true);
+  await expectLayout(page, `devices list layout saved before 0.60 ${ownerWindow}px`);
+  await expectTableGuards(page, `devices list layout saved before 0.60 ${ownerWindow}px`);
 });
 
 // #906: the Address cell is an address and the icon that opens it. A person reads and copies the address from the list,

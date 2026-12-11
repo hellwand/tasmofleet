@@ -108,7 +108,7 @@ func act(cd colDef) colDef { return edge(sideRight, cd) }
 
 var tableDefs = func() map[string]tableDef {
 	list := []tableDef{
-		{"devices", []colDef{edge(sideLeft, srt(lk("name", "Name", 28))), srt(c("status", "Status", 17)), c("reach", "Reachable via", 15), srt(c("firmware", "Firmware", 14)), srt(c("family", "Chip", 10)), srt(c("address", "Address", 15.8)), srt(c("uptime", "Uptime", 11)), srt(c("wifi", "Wi-Fi", 12)), srt(c("restart", "Last restart", 18)), off(srt(c("otaurl", "OTA URL", 24))), off(srt(c("grouptopic", "Group topic", 14))), off(srt(c("tags", "Tags", 18))), pinned(sideRight, srt(c("power", "Power", 7))), act(lk("actions", "Actions", 5))}},
+		{"devices", []colDef{edge(sideLeft, srt(lk("name", "Name", 28))), srt(c("status", "Status", 17)), srt(c("env", "Environment", 11)), c("reach", "Reachable via", 15), srt(c("firmware", "Firmware", 14)), srt(c("family", "Chip", 10)), srt(c("address", "Address", 15.8)), srt(c("uptime", "Uptime", 11)), srt(c("wifi", "Wi-Fi", 12)), srt(c("restart", "Last restart", 18)), off(srt(c("otaurl", "OTA URL", 24))), off(srt(c("grouptopic", "Group topic", 14))), off(srt(c("tags", "Tags", 18))), pinned(sideRight, srt(c("power", "Power", 7))), act(lk("actions", "Actions", 5))}},
 		{"audit", []colDef{srt(lk("when", "When", 10)), srt(c("actor", "User", 12)), srt(c("action", "Action", 14)), srt(c("target", "Target", 10)), c("summary", "Summary", 22), srt(c("result", "Result", 12)), act(lk("details", "Details", 8))}},
 		{"transaction_retry", []colDef{lk("device", "Device", 34), c("target", "Target", 33), c("last", "Last result", 33)}},
 		{"device_settings", []colDef{lk("setting", "Setting", 22), c("command", "Command sent", 34), c("result", "Result", 16), c("readback", "Read back", 28)}},
@@ -457,7 +457,12 @@ var (
 	classAttrRe = regexp.MustCompile(`\bclass="([^"]*)"`)
 )
 
-const maxHideClasses = 16 // CSS has hc1..hc16
+// maxHideClasses is the most cells a registry table may have (#828): app.css has the hide and pin rules of each cell up
+// to this number (hcN, plN, prN, pelN, perN; tables.js builds the classes by index), and a table with more is left as it
+// is (no Columns menu, no pinning). A new default column of the device list can raise the count (Environment, #1335:
+// selection box, 15 columns and the spare cell make 17): raise this number and add the next rule of every family in
+// app.css together; TestTableClassesHaveCSSUpToMax keeps the two equal.
+const maxHideClasses = 17
 
 // applyTablePrefs rewrites every <table data-table="key"> of an HTML page or
 // fragment: saved widths and hidden columns, the data-cols map for the script

@@ -460,7 +460,7 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The bar is the device list's (#1198): the search, the Chip and the Tag test the stored device, one matcher. A row of the
+	// The bar is the device list's (#1198): the search, the Chip, the Environment and the Tag test the stored device, one matcher. A row of the
 	// overview without a stored device (a delete that raced the read) cannot be tested, so it fails closed whenever the
 	// bar narrows anything; with no bar filter every row shows as it always did.
 	bar := barFilterOf(r.URL.Query())
@@ -647,8 +647,8 @@ func (h *handler) fleetOf(r *http.Request, admin bool) (*fleetView, error) {
 	// The bar's own form carries the state of the list, but only what was asked for: a status chip that was never chosen
 	// stays the default, which a changed bar then picks again from its own counts.
 	asked := r.URL.Query()
-	fam, tags := facetN.options()
-	fv.Bar = listFilter{Form: fleetFilterForm, Q: bar.Q, Family: bar.Family, Tag: bar.Tag, Families: fam, Tags: tags}
+	fam, tags, envs := facetN.options()
+	fv.Bar = listFilter{Form: fleetFilterForm, Q: bar.Q, Family: bar.Family, Tag: bar.Tag, Env: string(bar.Env), Families: fam, Tags: tags, Envs: envs}
 	if asked.Get("filter") == fv.Filter {
 		fv.Bar.Hidden = append(fv.Bar.Hidden, hiddenParam{"filter", fv.Filter})
 	}

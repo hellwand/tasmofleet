@@ -286,7 +286,7 @@ templ TagOf(t TagData) {
 				title={ t.Title }
 			}
 			{ t.attrs()... }
-		>{ t.Label }</a>
+		>{ t.Label }@tagLong(t)</a>
 	} else {
 		<span
 			class={ t.classes() }
@@ -294,7 +294,15 @@ templ TagOf(t TagData) {
 				title={ t.Title }
 			}
 			{ t.attrs()... }
-		>{ t.Label }</span>
+		>{ t.Label }@tagLong(t)</span>
+	}
+}
+
+// tagLong is the full word of a tag's code for a screen reader (TagData.Long), right after the code with no space
+// between the elements, as chipBody does.
+templ tagLong(t TagData) {
+	if t.Long != "" {
+		<span class="sr-only">{ " " + t.Long }</span>
 	}
 }
 

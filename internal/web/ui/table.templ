@@ -186,6 +186,8 @@ type DeviceCardData struct {
 	Status, Uptime, Wifi, Power, Menu templ.Component
 	// Stability is the "Boot loop" / "Weak Wi-Fi" badge (nil for a stable device), beside the status.
 	Stability templ.Component
+	// Env is the environment tag (#1335), right after the status badge; nil draws none.
+	Env templ.Component
 }
 
 // DeviceListData is the phone card list: one card per device. "Select all N" is a button of the bulk bar (#1133),
@@ -228,6 +230,7 @@ templ DeviceCard(c DeviceCardData) {
 				<span class="dcard-st" sse-swap={ "health-" + c.ID }>
 					@slot(c.Status)
 				</span>
+				@slot(c.Env)
 				@slot(c.Stability)
 				if c.UpdateTo != "" {
 					<span class="bdg t-accent">{ "Update " + c.UpdateTo }</span>

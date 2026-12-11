@@ -113,11 +113,11 @@ func (p devicesPage) healthChip(base string) (label, href string, n int, ok bool
 	return strings.ToUpper(p.Filter.Health[:1]) + p.Filter.Health[1:], base + "/devices?" + p.Sort.values(f.values()).Encode(), p.Summary.States[st], true
 }
 
-// bar is the shared filter bar's input: the search, the Chip and Tag selects and the Sort select, with the parameters the
+// bar is the shared filter bar's input: the search, the Chip, Environment and Tag selects and the Sort select, with the parameters the
 // list's own chips and sort carry along.
 func (p devicesPage) bar() listFilter {
 	return listFilter{
-		Q: p.Filter.Q, Family: p.Filter.Family, Tag: p.Filter.Tag, Families: p.Families, Tags: p.Tags,
+		Q: p.Filter.Q, Family: p.Filter.Family, Tag: p.Filter.Tag, Env: string(p.Filter.Env), Families: p.Families, Tags: p.Tags, Envs: p.Envs,
 		Hidden: []hiddenParam{{"chip", p.Filter.Chip}, {"health", p.Filter.Health}, {"dir", p.Sort.Dir}},
 		Sorts:  p.sortOptions(), Sort: p.Sort.Key,
 	}

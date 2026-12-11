@@ -21,6 +21,14 @@ func TestNewDeviceIsProduction(t *testing.T) {
 	if got, _ := m.Get(ctx, id); got.Environment != model.EnvProduction {
 		t.Fatalf("new device environment %q, want production", got.Environment)
 	}
+	// a scan that finds a device for the first time creates it through Upsert
+	id, created, err := m.Upsert(ctx, "discovery", model.Device{Name: "plug", Address: "172.31.13.12", MAC: "aa:bb:cc:dd:ee:02"})
+	if err != nil || !created {
+		t.Fatalf("upsert = %d, created %v, %v; want a new device", id, created, err)
+	}
+	if got, _ := m.Get(ctx, id); got.Environment != model.EnvProduction {
+		t.Fatalf("device new to Upsert: environment %q, want production", got.Environment)
+	}
 }
 
 // Why (#1335): discovery finds a device again on every scan and learns what it reports (here its MQTT topic). The
@@ -116,5 +124,32 @@ func TestUnknownEnvironmentSavesNothing(t *testing.T) {
 	}
 	if _, err := m.Create(ctx, "t", model.Device{Name: "other", Address: "172.31.13.11", Environment: "staging"}); !errors.Is(err, inventory.ErrInvalid) {
 		t.Fatalf("create with environment staging: err = %v, want ErrInvalid", err)
+	}
+}
+
+// Why (#1335): the production default is for a new device only. An update that carries no environment (a post with
+// `environment=`, or a writer that hands over a device it did not read) must fail loud, not quietly put a lab device
+// back into production, and the stored value must stay as it was.
+func TestUpdateWithoutEnvironmentIsRefused(t *testing.T) {
+	m, _, _ := realInventory(t)
+	ctx := context.Background()
+	id, err := m.Create(ctx, "t", model.Device{Name: "bench", Address: "172.31.13.10", Environment: model.EnvLab})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := m.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := read
+	next.Notes, next.Environment = "typed", ""
+	if err := m.Update(ctx, "admin", next); !errors.Is(err, inventory.ErrInvalid) {
+		t.Fatalf("Update without environment: err = %v, want ErrInvalid", err)
+	}
+	if err := m.UpdateIf(ctx, "admin", read, next); !errors.Is(err, inventory.ErrInvalid) {
+		t.Fatalf("UpdateIf without environment: err = %v, want ErrInvalid", err)
+	}
+	if got, _ := m.Get(ctx, id); got.Environment != model.EnvLab || got.Notes != "" {
+		t.Fatalf("the refused update changed the record: environment %q, notes %q", got.Environment, got.Notes)
 	}
 }

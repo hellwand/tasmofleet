@@ -199,6 +199,12 @@ func sortDevices(rows []deviceRow, s tableSort) {
 		key = func(a, b deviceRow) (int, bool, bool) {
 			return cmp.Compare(healthSeverity(a.Health.State), healthSeverity(b.Health.State)), true, true
 		}
+	case "env":
+		// the display order (production, development, lab, #1335), not the words; a value outside the three goes last
+		key = func(a, b deviceRow) (int, bool, bool) {
+			x, y := envRank(a.Device.Environment), envRank(b.Device.Environment)
+			return cmp.Compare(x, y), x >= 0, y >= 0
+		}
 	case "firmware":
 		key = byStr(func(r deviceRow) string { return r.Device.Identity.Version }, firmware.CompareVersions)
 	case "family":

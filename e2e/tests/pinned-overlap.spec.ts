@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { hoverTip } from "../support/layout";
-import { openSavedLayoutList, ownerWindow } from "../support/saved-layout";
+import { openSavedLayoutList, ownerBefore060, ownerWindow } from "../support/saved-layout";
 import { designAdmin } from "../support/seed";
 import { startVisualStack, type VisualStack } from "../support/visual-stack";
 
@@ -368,6 +368,16 @@ test(`a saved layout wider than the frame, ${ownerWindow} px (fixture): no colum
   await page.locator(".pwr").first().waitFor({ state: "attached", timeout: 20_000 });
   await expect(page.locator("table[data-table=devices]")).toHaveClass(/tfix/);
   await expect.poll(() => overlaps(page), { timeout: 5_000, message: "a column of the saved layout lies under a pinned column" }).toEqual([]);
+});
+
+// #1335: a layout saved before 0.60 does not name the Environment column, so the server adds it just before the pinned
+// Power column on the upgrade. Every person with a saved layout takes this path; the added column must not lie under
+// the pins either.
+test(`a layout saved before 0.60, ${ownerWindow} px: the added Environment column lies under no pinned column`, async ({ page }) => {
+  await openSavedLayoutList(page, stack.app.url, { width: ownerWindow, doc: ownerBefore060 });
+  await page.locator(".pwr").first().waitFor({ state: "attached", timeout: 20_000 });
+  await expect(page.locator('table[data-table=devices] thead th', { hasText: "Environment" })).toBeVisible();
+  await expect.poll(() => overlaps(page), { timeout: 5_000, message: "a column of the upgraded layout lies under a pinned column" }).toEqual([]);
 });
 
 // #790: in a saved layout that scrolls, the last column seen whole before the right pins is the one a person

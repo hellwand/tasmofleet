@@ -92,7 +92,7 @@ func TestValidatePref(t *testing.T) {
 		{"hiding a default-off column stores nothing", "table.test_off", `{"h":["extra"]}`, "", false},
 		{"only default-off columns can be shown", "table.devices", `{"v":["family"]}`, "", true},
 		{"order", "table.devices", `{"o":["firmware","status"]}`, `{"o":["firmware","status"]}`, false},
-		{"default order needs no storage", "table.devices", `{"o":["status","reach","firmware","family","address","uptime","wifi","restart","otaurl","grouptopic","tags","power"]}`, "", false},
+		{"default order needs no storage", "table.devices", `{"o":["status","env","reach","firmware","family","address","uptime","wifi","restart","otaurl","grouptopic","tags","power"]}`, "", false},
 		{"a column fixed to its edge cannot move (Name)", "table.devices", `{"o":["status","name"]}`, "", true},
 		{"a column fixed to its edge cannot move (Actions)", "table.devices", `{"o":["actions","status"]}`, "", true},
 		{"Power is pinned but movable", "table.devices", `{"o":["power","status"]}`, `{"o":["power","status"]}`, false},
@@ -189,15 +189,15 @@ func TestTemplatesMatchColumnRegistry(t *testing.T) {
 }
 
 const sampleTable = `<p>x</p><table class="devtable dense" data-table="devices"><colgroup><col class="c-sel"></colgroup>` +
-	`<thead><tr><th><input type="checkbox" data-select-all></th><th>Name</th><th>Status</th><th>MQTT · HTTP</th><th>Firmware</th><th>Chip</th><th>Address</th><th>Uptime</th><th>Wi-Fi</th><th>Last restart</th><th>OTA URL</th><th>Group topic</th><th>Tags</th><th>Power</th><th>Actions</th></tr></thead>` +
+	`<thead><tr><th><input type="checkbox" data-select-all></th><th>Name</th><th>Status</th><th>Environment</th><th>MQTT · HTTP</th><th>Firmware</th><th>Chip</th><th>Address</th><th>Uptime</th><th>Wi-Fi</th><th>Last restart</th><th>OTA URL</th><th>Group topic</th><th>Tags</th><th>Power</th><th>Actions</th></tr></thead>` +
 	`<tbody><tr><td colspan="13">empty</td></tr><tr><td colspan="13">more</td></tr></tbody></table><p>y</p>`
 
 // Why: without saved preferences the page must stay exactly as designed (own
 // column widths, no forced layout) but still carry the menu.
 func TestApplyTablePrefsDefaults(t *testing.T) {
 	out := string(applyTablePrefs([]byte(sampleTable), nil))
-	for _, want := range []string{`class="devtable dense pl1 pl2 hc11 hc12 hc13 pr15 pr16"`, `data-cols=",name:28:l:fix,status:17,reach:15,firmware:14,family:10,address:15.8,uptime:11,wifi:12,restart:18,otaurl:24:off,grouptopic:14:off,tags:18:off,~,power:7:r,actions:5:r:fix"`,
-		`data-order="status,reach,firmware,family,address,uptime,wifi,restart,otaurl,grouptopic,tags,power"`, `<div class="tablewrap" data-key="devices">`, `<div class="tablescroll"><table`, `data-colid="family" checked`, `data-cols-reset`, `<col class="c-sel">`, "</table></div></div><p>y</p>"} {
+	for _, want := range []string{`class="devtable dense pl1 pl2 hc12 hc13 hc14 pr16 pr17"`, `data-cols=",name:28:l:fix,status:17,env:11,reach:15,firmware:14,family:10,address:15.8,uptime:11,wifi:12,restart:18,otaurl:24:off,grouptopic:14:off,tags:18:off,~,power:7:r,actions:5:r:fix"`,
+		`data-order="status,env,reach,firmware,family,address,uptime,wifi,restart,otaurl,grouptopic,tags,power"`, `<div class="tablewrap" data-key="devices">`, `<div class="tablescroll"><table`, `data-colid="family" checked`, `data-cols-reset`, `<col class="c-sel">`, "</table></div></div><p>y</p>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
@@ -217,7 +217,7 @@ func TestApplyTablePrefsDefaults(t *testing.T) {
 func TestApplyTablePrefsAppliesWidthsAndHidden(t *testing.T) {
 	prefs := map[string]string{"table.devices": `{"w":{"name":40,"status":10},"h":["family","uptime"]}`}
 	out := string(applyTablePrefs([]byte(sampleTable), prefs))
-	for _, want := range []string{`tfix`, `hc6`, `hc8`, `<col data-id="name" width="400">`, `data-colid="family">`} {
+	for _, want := range []string{`tfix`, `hc7`, `hc9`, `<col data-id="name" width="400">`, `data-colid="family">`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
@@ -280,7 +280,7 @@ func TestSavePrefAuthAndPerUser(t *testing.T) {
 	}
 	// the saved layout is applied for that user only
 	_, page := e.do(t, "GET", "/devices", "operator", nil)
-	if !strings.Contains(page, "tfix") || !strings.Contains(page, "hc5") {
+	if !strings.Contains(page, "tfix") || !strings.Contains(page, "hc6") {
 		t.Error("saved layout not applied to the operator's page")
 	}
 	_, other := e.do(t, "GET", "/devices", "admin", nil)
@@ -559,10 +559,10 @@ func TestDevicesSortIsRememberedPerUser(t *testing.T) {
 func TestColumnOrderIsRenderedOnTheServer(t *testing.T) {
 	in := sampleWithRow()
 	out := string(applyTablePrefs([]byte(in), map[string]string{"table.devices": `{"o":["address","status"]}`}))
-	if !strings.Contains(out, `<tr><td>S</td><td>n</td><td>ad</td><td>st</td><td>mh</td><td>fw</td><td>fa</td><td>up</td><td>wi</td><td>re</td><td>ot</td><td>gt</td><td>tg</td>`+spareTD+`<td>po</td><td>ac</td></tr>`) {
+	if !strings.Contains(out, `<tr><td>S</td><td>n</td><td>ad</td><td>st</td><td>ev</td><td>mh</td><td>fw</td><td>fa</td><td>up</td><td>wi</td><td>re</td><td>ot</td><td>gt</td><td>tg</td>`+spareTD+`<td>po</td><td>ac</td></tr>`) {
 		t.Errorf("body cells not moved:\n%s", out)
 	}
-	if got := heads(out); got != ",Name,Address,Status,MQTT · HTTP,Firmware,Chip,Uptime,Wi-Fi,Last restart,OTA URL,Group topic,Tags,,Power,Actions" {
+	if got := heads(out); got != ",Name,Address,Status,Environment,MQTT · HTTP,Firmware,Chip,Uptime,Wi-Fi,Last restart,OTA URL,Group topic,Tags,,Power,Actions" {
 		t.Errorf("header order %q", got)
 	}
 	if !strings.Contains(out, `data-cols=",name:28:l:fix,address:15.8,status:17,`) || !strings.Contains(out, "tfix") || !strings.Contains(out, `<td colspan="13">empty</td>`) {
@@ -582,7 +582,7 @@ const spareTD = `<td class="spare" aria-hidden="true"></td>`
 
 // sampleWithRow is sampleTable with one data row whose cells name their column.
 func sampleWithRow() string {
-	row := `<tr><td>S</td><td>n</td><td>st</td><td>mh</td><td>fw</td><td>fa</td><td>ad</td><td>up</td><td>wi</td><td>re</td><td>ot</td><td>gt</td><td>tg</td><td>po</td><td>ac</td></tr>`
+	row := `<tr><td>S</td><td>n</td><td>st</td><td>ev</td><td>mh</td><td>fw</td><td>fa</td><td>ad</td><td>up</td><td>wi</td><td>re</td><td>ot</td><td>gt</td><td>tg</td><td>po</td><td>ac</td></tr>`
 	return strings.Replace(sampleTable, `<tbody><tr><td colspan="13">empty</td></tr>`, `<tbody>`+row+`<tr><td colspan="13">empty</td></tr>`, 1)
 }
 
@@ -603,13 +603,13 @@ func heads(out string) string {
 func TestPinnedColumnsAreGroupedAtTheirEdge(t *testing.T) {
 	in := sampleWithRow()
 	out := string(applyTablePrefs([]byte(in), map[string]string{"table.devices": `{"p":{"wifi":"left","status":"right"}}`}))
-	if got := heads(out); got != ",Name,Wi-Fi,MQTT · HTTP,Firmware,Chip,Address,Uptime,Last restart,OTA URL,Group topic,Tags,,Status,Power,Actions" {
+	if got := heads(out); got != ",Name,Wi-Fi,Environment,MQTT · HTTP,Firmware,Chip,Address,Uptime,Last restart,OTA URL,Group topic,Tags,,Status,Power,Actions" {
 		t.Errorf("header order %q", got)
 	}
-	if !strings.Contains(out, `<tr><td>S</td><td>n</td><td>wi</td><td>mh</td><td>fw</td><td>fa</td><td>ad</td><td>up</td><td>re</td><td>ot</td><td>gt</td><td>tg</td>`+spareTD+`<td>st</td><td>po</td><td>ac</td></tr>`) {
+	if !strings.Contains(out, `<tr><td>S</td><td>n</td><td>wi</td><td>ev</td><td>mh</td><td>fw</td><td>fa</td><td>ad</td><td>up</td><td>re</td><td>ot</td><td>gt</td><td>tg</td>`+spareTD+`<td>st</td><td>po</td><td>ac</td></tr>`) {
 		t.Errorf("body cells not grouped:\n%s", out)
 	}
-	if !strings.Contains(out, `class="devtable dense pl1 pl2 pl3 hc10 hc11 hc12 pr14 pr15 pr16 tfix"`) {
+	if !strings.Contains(out, `class="devtable dense pl1 pl2 pl3 hc11 hc12 hc13 pr15 pr16 pr17 tfix"`) {
 		t.Errorf("pin classes wrong:\n%s", out)
 	}
 	for _, want := range []string{
@@ -622,15 +622,15 @@ func TestPinnedColumnsAreGroupedAtTheirEdge(t *testing.T) {
 		}
 	}
 	unpinned := string(applyTablePrefs([]byte(in), map[string]string{"table.devices": `{"p":{"power":"none"},"o":["power","status"]}`}))
-	if got := heads(unpinned); got != ",Name,Power,Status,MQTT · HTTP,Firmware,Chip,Address,Uptime,Wi-Fi,Last restart,OTA URL,Group topic,Tags,,Actions" {
+	if got := heads(unpinned); got != ",Name,Power,Status,Environment,MQTT · HTTP,Firmware,Chip,Address,Uptime,Wi-Fi,Last restart,OTA URL,Group topic,Tags,,Actions" {
 		t.Errorf("unpinned Power: header order %q", got)
 	}
-	if strings.Contains(unpinned, " pr3") || !strings.Contains(unpinned, " pr16") {
+	if strings.Contains(unpinned, " pr3") || !strings.Contains(unpinned, " pr17") {
 		t.Errorf("unpinned Power must not stick, Actions must:\n%s", unpinned)
 	}
 	// a layout saved before pinning existed reads as the defaults
 	old := string(applyTablePrefs([]byte(in), map[string]string{"table.devices": `{"w":{"name":30}}`}))
-	if !strings.Contains(old, " pr15 pr16") || !strings.Contains(old, "pl1 pl2") {
+	if !strings.Contains(old, " pr16 pr17") || !strings.Contains(old, "pl1 pl2") {
 		t.Errorf("an old layout lost the default pins:\n%s", old)
 	}
 }
@@ -666,8 +666,8 @@ func TestPixelTableDrawsItsColumnsInPixels(t *testing.T) {
 		`<col class="spare"><col data-id="power" width="70"><col data-id="actions" width="48"></colgroup>`,
 		// Address has no stored width here: its default, 158 px, fits a 15-character address and its icon (#906)
 		`<col data-id="address" width="158">`,
-		// 43 + (28+17+15+18+6+15.8+11+12+18+7) tenths + 48 = 43 + 1478 + 48
-		`data-basew="1569"`,
+		// 43 + (28+17+11+15+18+6+15.8+11+12+18+7) tenths + 48 = 43 + 1588 + 48
+		`data-basew="1679"`,
 	} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("saved layout: missing %q in\n%s", want, saved)
@@ -678,8 +678,8 @@ func TestPixelTableDrawsItsColumnsInPixels(t *testing.T) {
 	}
 	// a layout without widths (only hidden columns) has the default widths, which are no stretch either
 	hid := string(applyTablePrefs([]byte(sampleTable), map[string]string{"table.devices": `{"h":["family"]}`}))
-	if !strings.Contains(hid, `data-basew="1469"`) || strings.Contains(hid, "data-legacy") {
-		t.Errorf("hidden columns only: want data-basew 1569 - 100:\n%s", hid)
+	if !strings.Contains(hid, `data-basew="1579"`) || strings.Contains(hid, "data-legacy") {
+		t.Errorf("hidden columns only: want data-basew 1679 - 100:\n%s", hid)
 	}
 	// #906: only the default moved. An Address width the person saved is theirs and is drawn as stored
 	own := string(applyTablePrefs([]byte(sampleTable), map[string]string{"table.devices": `{"w":{"address":13},"c":true}`}))
@@ -724,10 +724,10 @@ func TestPixelTableHasASpareCellBeforeTheColumnsPinnedRight(t *testing.T) {
 	in := sampleWithRow()
 	spare := spareTD
 	for _, c := range []struct{ name, layout, row, classes string }{
-		{"default layout", "", `<td>gt</td><td>tg</td>` + spare + `<td>po</td><td>ac</td></tr>`, `pl1 pl2 hc11 hc12 hc13 pr15 pr16`},
-		{"saved layout", `{"w":{"name":30},"c":true}`, `<td>gt</td><td>tg</td>` + spare + `<td>po</td><td>ac</td></tr>`, `pl1 pl2 hc11 hc12 hc13 pr15 pr16 tfix`},
-		{"Power unpinned", `{"p":{"power":"none"}}`, `<td>po</td>` + spare + `<td>ac</td></tr>`, `pl1 pl2 hc11 hc12 hc13 pr16`},
-		{"Status pinned right", `{"p":{"status":"right"}}`, `<td>gt</td><td>tg</td>` + spare + `<td>st</td><td>po</td><td>ac</td></tr>`, `pr14 pr15`},
+		{"default layout", "", `<td>gt</td><td>tg</td>` + spare + `<td>po</td><td>ac</td></tr>`, `pl1 pl2 hc12 hc13 hc14 pr16 pr17`},
+		{"saved layout", `{"w":{"name":30},"c":true}`, `<td>gt</td><td>tg</td>` + spare + `<td>po</td><td>ac</td></tr>`, `pl1 pl2 hc12 hc13 hc14 pr16 pr17 tfix`},
+		{"Power unpinned", `{"p":{"power":"none"}}`, `<td>po</td>` + spare + `<td>ac</td></tr>`, `pl1 pl2 hc12 hc13 hc14 pr17`},
+		{"Status pinned right", `{"p":{"status":"right"}}`, `<td>gt</td><td>tg</td>` + spare + `<td>st</td><td>po</td><td>ac</td></tr>`, `pr15 pr16 pr17`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			prefs := map[string]string{}

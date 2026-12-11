@@ -166,7 +166,8 @@ func TestFleetBackupsAdminPageCarriesEveryFilteredIDAndEveryFleetID(t *testing.T
 
 // Why (#1198): the filter bar is one component of the device list, shared. The device list's markup must not change by
 // being shared: the goldens are what the list rendered before the bar was extracted (plain, and with every
-// parameter set). This is a guard of a refactor, so it passes before and after; it fails when the bar drifts.
+// parameter set), with the one deliberate change since: the Environment select between Chip and Tag (#1335). This is a
+// guard of a refactor, so it passes before and after; it fails when the bar drifts.
 func TestDeviceListFilterBarMarkupIsUnchanged(t *testing.T) {
 	e := setup(t)
 	for name, path := range map[string]string{

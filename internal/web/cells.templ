@@ -189,6 +189,9 @@ templ (h *handler) deviceRows(d rowsData) {
 					@ui.BadgeOf(ui.BadgeData{Tone: ui.ToneWarn, Label: ui.OffPolicy(n), Class: "dv-devs", Title: "Settings of this device that differ from the policy"})
 				}
 			</td>
+			<td data-label="Environment" class="nowrap c-env m-hide">
+				@envTag(row.Device.Environment)
+			</td>
 			<td data-label="Reachable via" class="nowrap s m-hide" sse-swap={ "reach-" + devID(row.Device.ID) }>
 				@h.reachCell(row.Health)
 			</td>

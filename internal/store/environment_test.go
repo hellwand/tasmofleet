@@ -31,11 +31,13 @@ func TestMigration0057GivesEveryExistingDeviceProduction(t *testing.T) {
 // lab device back into production on the next save.
 func TestEnvironmentRoundTripsThroughCreateAndUpdate(t *testing.T) {
 	s, _, _ := newStore(t)
+	want := map[model.DeviceID]model.Environment{} // what each device was last written with
 	for i, env := range model.Environments() {
 		id, err := s.CreateDevice(ctx, model.Device{Name: "dev", Address: "10.0.1." + string(rune('1'+i)), Environment: env})
 		if err != nil {
 			t.Fatal(err)
 		}
+		want[id] = env
 		if got, _ := s.GetDevice(ctx, id); got.Environment != env {
 			t.Fatalf("created with %q, read back %q", env, got.Environment)
 		}
@@ -48,6 +50,7 @@ func TestEnvironmentRoundTripsThroughCreateAndUpdate(t *testing.T) {
 		t.Fatalf("a new device without an environment reads %q, want production (the column default)", got.Environment)
 	}
 	for _, env := range []model.Environment{model.EnvLab, model.EnvDevelopment, model.EnvProduction} {
+		want[id] = env
 		d, err := s.GetDevice(ctx, id)
 		if err != nil {
 			t.Fatal(err)
@@ -60,8 +63,14 @@ func TestEnvironmentRoundTripsThroughCreateAndUpdate(t *testing.T) {
 			t.Fatalf("updated to %q, read back %q", env, got.Environment)
 		}
 	}
-	if list, err := s.ListDevices(ctx); err != nil || len(list) != 4 || list[0].Environment == "" {
-		t.Fatalf("list = %+v, %v; every listed device carries its environment", list, err)
+	list, err := s.ListDevices(ctx)
+	if err != nil || len(list) != len(want) {
+		t.Fatalf("list of %d devices, %v; want %d", len(list), err, len(want))
+	}
+	for _, d := range list {
+		if d.Environment != want[d.ID] {
+			t.Errorf("listed device %d has environment %q, want %q", d.ID, d.Environment, want[d.ID])
+		}
 	}
 }
 

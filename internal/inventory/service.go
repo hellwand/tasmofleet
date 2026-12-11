@@ -248,10 +248,7 @@ func (m *Manager) validate(d *model.Device) error {
 	if d.Tags, err = normaliseTags(d.Tags); err != nil {
 		return err
 	}
-	if d.Environment == "" {
-		d.Environment = model.EnvProduction // a new device, from any writer that does not know the field (#1335)
-	}
-	if !d.Environment.Valid() {
+	if !d.Environment.Valid() { // empty too: only a new device gets the default (newDevice)
 		return fmt.Errorf("%w: environment %q", ErrInvalid, d.Environment)
 	}
 	return nil
@@ -344,24 +341,38 @@ func (m *Manager) Get(ctx context.Context, id model.DeviceID) (model.Device, err
 // Create validates and stores a new device.
 func (m *Manager) Create(ctx context.Context, actor string, d model.Device) (model.DeviceID, error) {
 	m.mu.Lock()
-	id, err := m.create(ctx, d)
+	stored, err := m.create(ctx, d)
 	m.mu.Unlock()
-	m.record(ctx, actor, "device.create", id, createDetail(d), err)
+	m.record(ctx, actor, "device.create", stored.ID, createDetail(d), err)
 	if err != nil {
 		return 0, err
 	}
-	d.ID = id
-	m.publish(d)
-	return id, nil
+	m.publish(stored) // the device as stored (normalised, with its default environment), not as handed in
+	return stored.ID, nil
 }
 
-func (m *Manager) create(ctx context.Context, d model.Device) (model.DeviceID, error) {
+// create validates and stores a new device and returns it as stored.
+func (m *Manager) create(ctx context.Context, d model.Device) (model.Device, error) {
+	newDevice(&d)
 	if err := m.validate(&d); err != nil {
-		return 0, err
+		return model.Device{}, err
 	}
 	now := m.clk.Now().UTC()
 	d.CreatedAt, d.UpdatedAt = now, now
-	return m.st.CreateDevice(ctx, d)
+	id, err := m.st.CreateDevice(ctx, d)
+	if err != nil {
+		return model.Device{}, err
+	}
+	d.ID = id
+	return d, nil
+}
+
+// newDevice gives a device that is about to be created the defaults no writer of a new device knows: production
+// (#1335). An update never gets them: an empty environment there is refused, not reset to production.
+func newDevice(d *model.Device) {
+	if d.Environment == "" {
+		d.Environment = model.EnvProduction
+	}
 }
 
 // Update replaces the editable fields of a device. The write is a full
@@ -479,6 +490,7 @@ func (m *Manager) Upsert(ctx context.Context, actor string, d model.Device) (mod
 // is not that device (ErrConflict).
 func (m *Manager) upsert(ctx context.Context, actor string, d model.Device, only model.DeviceID) (model.DeviceID, bool, error) {
 	in := d
+	newDevice(&in) // for the create path; a merge keeps the stored environment
 	if err := m.validate(&in); err != nil {
 		m.record(ctx, actor, "device.upsert", 0, createDetail(d), err)
 		return 0, false, err
@@ -497,15 +509,14 @@ func (m *Manager) upsert(ctx context.Context, actor string, d model.Device, only
 		return only, false, err
 	}
 	if !found {
-		id, err := m.create(ctx, in)
+		stored, err := m.create(ctx, in)
 		m.mu.Unlock()
 		if err == nil {
 			// CreateDevice persists the identity itself (see store.SQLite), so no extra write.
-			in.ID = id
-			m.publish(in)
+			m.publish(stored)
 		}
-		m.record(ctx, actor, "device.create", id, withKey(createDetail(in), "via", "upsert"), err)
-		return id, true, err
+		m.record(ctx, actor, "device.create", stored.ID, withKey(createDetail(in), "via", "upsert"), err)
+		return stored.ID, true, err
 	}
 	m.mu.Unlock()
 

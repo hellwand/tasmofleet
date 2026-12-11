@@ -315,6 +315,9 @@ templ styleguidePage(v sgView) {
 				@ui.Tag("Network scan")
 				@ui.TagOf(ui.TagData{Label: "no OTA", Title: "Excluded from firmware updates"})
 				@ui.TagOf(ui.TagData{Label: "tasmota_3F2A1B", Href: v.Base + "/styleguide", Mono: true})
+				@ui.TagOf(ui.TagData{Label: "PROD", Long: "Production", Title: "Production", Strong: true})
+				@ui.TagOf(ui.TagData{Label: "DEV", Long: "Development", Title: "Development"})
+				@ui.TagOf(ui.TagData{Label: "LAB", Long: "Lab", Title: "Lab"})
 			</div>
 		}
 		@sgSec("tabs") {

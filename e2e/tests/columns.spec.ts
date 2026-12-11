@@ -19,6 +19,10 @@ const seeded = !!process.env.UX_SEED;
 let app: App;
 let env: Devenv;
 const adam = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
+// The owner's layouts below were saved before the Environment column existed (#1335). It is on by default, so it
+// would add its 110 px to every layout these cases measure; the cases are about the stored columns, so the document
+// hides it, as a person who does not want it does.
+const noEnv = <T extends { h?: string[] }>(doc: T): T => ({ ...doc, h: [...(doc.h ?? []), "env"] });
 const eve = { "X-authentik-username": "eve", "X-authentik-groups": "adm" };
 
 test.beforeAll(async ({ browser }) => {
@@ -263,7 +267,9 @@ async function deviceFrame(page: Page) {
             scroll: f.scrollWidth,
             basew: Number(t.getAttribute("data-basew") ?? 0),
             min: parseFloat(t.style.minWidth) || 0,
-            widths: [...t.tHead!.rows[0].cells].map((c) => c.getBoundingClientRect().width),
+            // the drawn header cells: a column that is off has a hidden cell and no <col> (Tags, #1006), so the list of
+            // widths lines up with ids and give only without it
+            widths: [...t.tHead!.rows[0].cells].filter((c) => getComputedStyle(c).display !== "none").map((c) => c.getBoundingClientRect().width),
             // the <col>s in the order of the header cells, and the room donateRoom moved on each (data-give, #912)
             ids: cols.map((c) => c.getAttribute("data-id") ?? ""),
             give: cols.map((c) => Number(c.getAttribute("data-give")) || 0),
@@ -351,7 +357,7 @@ test("showing a column adds its width and stores the other columns as they were 
   await page.setExtraHTTPHeaders(adam);
   await page.goto(app.url + "/devices");
   try {
-    expect(await postPref(page, "table.devices", ownerLayout)).toBe(204);
+    expect(await postPref(page, "table.devices", noEnv(ownerLayout))).toBe(204);
     await page.reload();
     const start = await deviceFrame(page);
     expect(start.scroll).toBeLessThanOrEqual(start.client);
@@ -406,7 +412,7 @@ test("a saved layout is as wide as its columns: the selection column counts as d
         .reduce((a, [, w]) => a + w, 0) * 10,
     );
     const need = data + 43 + 48;
-    expect(await postPref(page, "table.devices", { ...ownerLayout, c: true })).toBe(204);
+    expect(await postPref(page, "table.devices", noEnv({ ...ownerLayout, c: true }))).toBe(204);
     await page.reload();
     const wide = await deviceFrame(page);
     expect(wide.basew, "the saved layout is as wide as its data columns, the drawn checkbox and the row menu").toBe(need);
@@ -450,7 +456,7 @@ test("a layout stored with stretched widths before 0.36.1 fits its window again,
   });
   await page.goto(app.url + "/devices");
   try {
-    expect(await postPref(page, "table.devices", ownerShown)).toBe(204);
+    expect(await postPref(page, "table.devices", noEnv(ownerShown))).toBe(204);
     await page.reload();
     const start = await deviceFrame(page);
     expect(start.scroll, "the 14 columns fit a 1920 px window without a reset").toBeLessThanOrEqual(start.client);
@@ -568,7 +574,7 @@ const others = (before: Record<string, number>, after: Record<string, number>, s
 test("#828: a layout saved before 0.36.1 comes back with no cut cell at the owner's window widths", async ({ page }) => {
   try {
     for (const size of issueSizes) {
-      await openDevices(page, owner828, size);
+      await openDevices(page, noEnv(owner828), size);
       for (const name of ["Name", "Status", "Wi-Fi", "Firmware", "Chip", "Address", "Uptime"]) {
         const c = await cutCells(page, name);
         expect(c.rows).toBeGreaterThan(0);
@@ -711,7 +717,7 @@ test("#828: the row menu column fits its button at every window width: no handle
 
 test("#828: the last data column can be narrowed to its content; the room becomes spare room, and widening a column scrolls", async ({ page }) => {
   try {
-    await openDevices(page, owner828, [1714, 1366]);
+    await openDevices(page, noEnv(owner828), [1714, 1366]);
     const before = await deviceColumns(page);
     const last = before.order.filter((n) => n !== "(spare)" && n !== "Actions" && n !== "Power").pop()!;
     expect(last).toBe("Uptime");

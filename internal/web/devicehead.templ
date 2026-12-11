@@ -57,6 +57,7 @@ templ deviceHead(t deviceTabs, attrs templ.Attributes) {
 			<div class="devhd-name">
 				<h1>{ t.Name }</h1>
 				@ui.StatusBadge(t.stateBadge())
+				@envTag(t.Env)
 				if b := t.limitedBadge(); b != "" {
 					@ui.Badge(ui.ToneWarn, b)
 				}
