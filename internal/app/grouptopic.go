@@ -148,8 +148,15 @@ func (r *groupTopicReader) tick(ctx context.Context) {
 	}
 }
 
-// read puts the bare GroupTopic to d and stores its four group topics; it reports whether that worked.
+// read puts the bare GroupTopic to d and stores its four group topics under the guard of d's own record; it reports
+// whether that worked.
 func (r *groupTopicReader) read(ctx context.Context, d model.Device) bool {
+	return r.readGuarded(ctx, d, store.ProbeGuard{Address: d.Address, Port: d.Port, MAC: d.MAC, MoreGroupTopicsGen: d.MoreGroupTopicsGen})
+}
+
+// readGuarded is read with the guard given: d is dialled and its Topic is the one the store must still find, g names
+// the record the answer may be stored on (the restore dials the address it resolved, the stored row may hold a name).
+func (r *groupTopicReader) readGuarded(ctx context.Context, d model.Device, g store.ProbeGuard) bool {
 	ctx, cancel := context.WithTimeout(ctx, groupTopicTimeout)
 	defer cancel()
 	if d.Address == "" {
@@ -165,7 +172,6 @@ func (r *groupTopicReader) read(ctx context.Context, d model.Device) bool {
 		r.log.Debug("group topic reader: the GroupTopic answer does not hold all four usable group topics", "device", d.ID)
 		return false
 	}
-	g := store.ProbeGuard{Address: d.Address, Port: d.Port, MAC: d.MAC, MoreGroupTopicsGen: d.MoreGroupTopicsGen}
 	if err := r.store.UpdateGroupTopics(ctx, d.ID, g, d.Topic, first, more); errors.Is(err, store.ErrConflict) {
 		// moved, rebound, re-topiced, or the list was marked unread since the read began: nothing stored, so the read
 		// did not work, and the restore's read must say so (the list stays unread)
@@ -191,7 +197,10 @@ func (a *runtime) forgetGroupTopics(id model.DeviceID) {
 
 // readGroupTopics is restore.Options.ReadGroupTopics: one read of the reader's (the bare GroupTopic through the
 // router, stored only when all four keys came back), right after a restore has made the list unread, so the
-// verifying backup over MQTT is not held back until the reader's next tick (#1005).
+// verifying backup over MQTT is not held back until the reader's next tick (#1005). It dials d, the device as the
+// restore resolved it (its address is the IP it reached, the stored one may be a name, #1700), and stores under the
+// guard of the stored row: its address, port and mark count, plus the MAC and topic of d, so a device rebound or
+// re-topiced since the restore began still stores nothing.
 func (a *runtime) readGroupTopics(ctx context.Context, d model.Device) error {
 	// d is the device as the restore began; the upload has marked its list unread since (ForgetGroupTopics), and the
 	// store keeps a read only with the mark count it began with.
@@ -199,9 +208,9 @@ func (a *runtime) readGroupTopics(ctx context.Context, d model.Device) error {
 	if err != nil {
 		return err
 	}
-	d.MoreGroupTopicsGen = cur.MoreGroupTopicsGen
+	g := store.ProbeGuard{Address: cur.Address, Port: cur.Port, MAC: d.MAC, MoreGroupTopicsGen: cur.MoreGroupTopicsGen}
 	r := groupTopicReader{client: a.svc.Client, store: a.svc.Store, log: a.log}
-	if !r.read(ctx, d) {
+	if !r.readGuarded(ctx, d, g) {
 		return errors.New("the device's group topics could not be read")
 	}
 	return nil

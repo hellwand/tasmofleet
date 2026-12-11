@@ -93,3 +93,117 @@ func TestTheRestoresReadReportsAListTheStoreRefused(t *testing.T) {
 		t.Fatal("a list read before the mark must stay unread")
 	}
 }
+
+// changeDuringRead answers the bare GroupTopic after running change on the store: a write that lands between the
+// device's answer and the store write.
+type changeDuringRead struct {
+	tasmota.Client
+	change func(context.Context) error
+}
+
+func (c changeDuringRead) Command(ctx context.Context, t tasmota.Target, cmd string) (json.RawMessage, error) {
+	if cmd != groupTopicRead {
+		return c.Client.Command(ctx, t, cmd)
+	}
+	if err := c.change(ctx); err != nil {
+		return nil, err
+	}
+	return c.Client.Command(ctx, t, cmd)
+}
+
+// hostnameRestoreRig is a device stored by hostname (as a user adds it) whose group topics a restore has just marked
+// unread; the restore itself holds the device as it resolved it, with the IP it reached.
+func hostnameRestoreRig(t *testing.T) (st *store.SQLite, id model.DeviceID, dev model.Device) {
+	t.Helper()
+	st = newTestStore(t)
+	id, err := st.CreateDevice(t.Context(), model.Device{Name: "lamp", Address: "lamp.home.internal", MAC: "aa:bb:cc:00:00:01", Topic: "lamp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ForgetGroupTopics(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	dev, err = st.GetDevice(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev.Address = "192.0.2.77"
+	return st, id, dev
+}
+
+// Why (#1700, found on a real device): a device stored by hostname never has the restore's IP as its stored address, so
+// guarding the store write with the dialled address always conflicted. The restore then logged "group topics not read"
+// and its verifying backup over MQTT waited for the background reader, although the read had worked. The guard must name
+// the stored row; the restore without an HTTP address (MQTT only, dev.Address "") hits the same case.
+func TestTheRestoresReadStoresTheListOfADeviceStoredByHostname(t *testing.T) {
+	for _, dialled := range []string{"192.0.2.77", ""} {
+		st, id, dev := hostnameRestoreRig(t)
+		dev.Address = dialled
+		a := &runtime{svc: &Services{Client: &gtClient{}, Store: st}, log: slog.New(slog.DiscardHandler)}
+		if err := a.readGroupTopics(t.Context(), dev); err != nil {
+			t.Fatalf("dialled %q: the read of a device stored by hostname was refused: %v", dialled, err)
+		}
+		if d, _ := st.GetDevice(t.Context(), id); groupTopicStale(d) {
+			t.Fatalf("dialled %q: the list was read but is still unread (read at %v)", dialled, d.MoreGroupTopicsReadAt)
+		}
+	}
+}
+
+// Why (#1700): guarding with the stored row must not loosen the guard. A device that moved while the read was in flight
+// answered from where it was, so its answer is not stored. The guard comes from the row as it was before the read: one
+// taken after the command would match the new address and store the old answer.
+func TestTheRestoresReadStoresNothingWhenTheAddressChangedDuringIt(t *testing.T) {
+	st, id, dev := hostnameRestoreRig(t)
+	moved := func(ctx context.Context) error {
+		cur, err := st.GetDevice(ctx, id)
+		if err != nil {
+			return err
+		}
+		cur.Address = "other.home.internal"
+		return st.UpdateDevice(ctx, cur)
+	}
+	a := &runtime{svc: &Services{Client: changeDuringRead{Client: &gtClient{}, change: moved}, Store: st}, log: slog.New(slog.DiscardHandler)}
+	if err := a.readGroupTopics(t.Context(), dev); err == nil {
+		t.Fatal("the read reports success, but the device moved while it was in flight")
+	}
+	if d, _ := st.GetDevice(t.Context(), id); !groupTopicStale(d) {
+		t.Fatal("an answer from a device that moved must stay unread")
+	}
+}
+
+// Why (#1700): the MAC of the guard is the one the restore confirmed on the device (dev), not the stored one. If the
+// stored row has another MAC (the address was rebound to another device), the answer came from a different device and
+// must not be stored on this one, even though the row's address now matches.
+func TestTheRestoresReadStoresNothingWhenTheStoredMACIsAnother(t *testing.T) {
+	st, id, dev := hostnameRestoreRig(t)
+	dev.MAC = "aa:bb:cc:00:00:02"
+	a := &runtime{svc: &Services{Client: &gtClient{}, Store: st}, log: slog.New(slog.DiscardHandler)}
+	if err := a.readGroupTopics(t.Context(), dev); err == nil {
+		t.Fatal("the read reports success, but the stored device has another MAC")
+	}
+	if d, _ := st.GetDevice(t.Context(), id); !groupTopicStale(d) {
+		t.Fatal("an answer from another device must stay unread")
+	}
+}
+
+// Why (#1700): the topic of the guard is the one the restore holds (dev), not the stored one. A re-topiced row may now
+// belong to another device's topic, so a list read from the topic the restore addressed must not be stored under it: it
+// could open the MQTT write gate for a device that never answered.
+func TestTheRestoresReadStoresNothingWhenTheTopicChanged(t *testing.T) {
+	st, id, dev := hostnameRestoreRig(t)
+	cur, err := st.GetDevice(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur.Topic = "lamp2"
+	if err := st.UpdateDevice(t.Context(), cur); err != nil {
+		t.Fatal(err)
+	}
+	a := &runtime{svc: &Services{Client: &gtClient{}, Store: st}, log: slog.New(slog.DiscardHandler)}
+	if err := a.readGroupTopics(t.Context(), dev); err == nil {
+		t.Fatal("the read reports success, but the stored device has another topic")
+	}
+	if d, _ := st.GetDevice(t.Context(), id); !groupTopicStale(d) {
+		t.Fatal("an answer for another topic must stay unread")
+	}
+}
