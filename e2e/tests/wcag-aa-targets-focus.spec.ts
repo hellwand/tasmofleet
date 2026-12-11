@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { frameScroll } from "../support/devicelist";
 import { test, expect } from "../support/fixtures";
 import { openSavedLayoutList, ownerWindow } from "../support/saved-layout";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
@@ -331,11 +332,9 @@ test("the name of a device is shown in full under the text-spacing override (WCA
 test("keyboard focus in a scrolled table is never under a pinned column and does not move the table at a pinned cell (WCAG 2.4.11, #1275)", async ({ page }) => {
   test.setTimeout(180_000);
   await openSavedLayoutList(page, app.url, { width: ownerWindow });
-  const frame = page.locator("#devtable .tablescroll");
-  const max = await frame.evaluate((f: HTMLElement) => f.scrollWidth - f.clientWidth);
-  // halfway: columns lie under both the left and the right pinned group
-  await frame.evaluate((f: HTMLElement, m) => (f.scrollLeft = Math.round(m / 2)), max);
-  expect(await frame.evaluate((f: HTMLElement) => f.scrollLeft), "the table is scrolled sideways").toBeGreaterThan(100);
+  // halfway: columns lie under both the left and the right pinned group. Set and read through frameScroll, never a
+  // frame Locator: a list reload between its two calls left it on the detached frame (#1656)
+  expect(await frameScroll(page, "half"), "the table is scrolled sideways").toBeGreaterThan(100);
   // the pinned columns exist at this width, or the walk would judge nothing
   const pinned = await page.evaluate(() => [...document.querySelectorAll("#devtable tbody td")].filter((c) => getComputedStyle(c).position === "sticky").length);
   expect(pinned, "pinned cells in the list").toBeGreaterThan(0);
@@ -344,7 +343,7 @@ test("keyboard focus in a scrolled table is never under a pinned column and does
   await page.locator("#devtable thead").locator("a, button, input, [tabindex]").first().focus();
   // The first Tab must start from here: the frame still scrolled and the focus in the header. A list reload between
   // the focus and the first Tab used to drop the focus to the page (#1522, #1568) and the Tab left the table.
-  expect(await frame.evaluate((f: HTMLElement) => f.scrollLeft), "the table is still scrolled sideways before the first Tab").toBeGreaterThan(100);
+  expect(await frameScroll(page), "the table is still scrolled sideways before the first Tab").toBeGreaterThan(100);
   expect(await page.evaluate(() => !!document.activeElement?.closest("#devtable thead")), "the focus sits in the header before the first Tab").toBe(true);
   const { problems, pinnedStops, scrolledStops } = await walkTable(page, 120);
   expect(scrolledStops, "stops of the walk in a table that is scrolled sideways").toBeGreaterThan(5);
@@ -411,9 +410,7 @@ const deskKinds: { kind: string; guard?: true; locator: string }[] = [
 test("a list reload keeps the keyboard focus on the control it was on, in the header and in the rows (WCAG 2.4.3, #1568)", async ({ page }) => {
   test.setTimeout(180_000);
   await openSavedLayoutList(page, app.url, { width: ownerWindow });
-  const frame = page.locator("#devtable .tablescroll");
-  const max = await frame.evaluate((f: HTMLElement) => f.scrollWidth - f.clientWidth);
-  await frame.evaluate((f: HTMLElement, m) => (f.scrollLeft = Math.round(m / 2)), max);
+  await frameScroll(page, "half");
   const results: { kind: string; before: string; after: string; scrollKept: boolean }[] = [];
   const expected: typeof results = [];
   for (const k of deskKinds) {
@@ -421,9 +418,9 @@ test("a list reload keeps the keyboard focus on the control it was on, in the he
     if ((await el.count()) === 0 || !(await el.isEnabled())) throw new Error(`${k.kind}: no enabled control at ${k.locator}`);
     await el.focus();
     const before = await describeFocus(page);
-    const left = await frame.evaluate((f: HTMLElement) => f.scrollLeft);
+    const left = await frameScroll(page);
     await reloadList(page);
-    results.push({ kind: k.kind, before, after: await describeFocus(page), scrollKept: Math.abs((await frame.evaluate((f: HTMLElement) => f.scrollLeft)) - left) < 1 });
+    results.push({ kind: k.kind, before, after: await describeFocus(page), scrollKept: Math.abs((await frameScroll(page)) - left) < 1 });
     expected.push({ kind: k.kind, before, after: before, scrollKept: true });
   }
   expect(results, "the control that had the focus still has it after the list reloaded, and the table did not move").toEqual(expected);

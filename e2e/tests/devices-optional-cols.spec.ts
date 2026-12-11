@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { frameScroll } from "../support/devicelist";
 import { test, expect } from "../support/fixtures";
 import { expectNoOverflow } from "../support/layout";
 import { App, Devenv, freePort, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
@@ -82,7 +83,7 @@ test("OTA URL and Group topic are optional columns, cut off by the cell and sort
         await expect(page.locator("table[data-table=devices], li.dcard").first()).toBeAttached();
         await expectNoOverflow(page, `devices at ${w}`);
         // the table scrolls sideways inside its frame: show the end, where the new columns are
-        await page.locator(".tablescroll").first().evaluate((e) => (e.scrollLeft = e.scrollWidth));
+        await frameScroll(page, "end", ".tablescroll"); // one page task: a list reload can replace the frame (#1656)
         await page.screenshot({ path: join(shots, `devices-cols-${w}-${scheme}.png`), fullPage: true });
       }
     }

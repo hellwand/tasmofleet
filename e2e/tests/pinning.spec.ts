@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { frameScroll } from "../support/devicelist";
 import { test, expect } from "../support/fixtures";
 import { expectNoOverflow } from "../support/layout";
 import {
@@ -439,10 +440,8 @@ test("pinned columns are never narrower than their content, on either side; row 
   await expect.poll(clipped, { timeout: 5_000 }).toEqual([]);
 
   // scroll half way and open the last row's menu: it lies on top, inside the window, wholly clickable
-  const scroller = page.locator(".tablewrap[data-key=devices] .tablescroll");
-  await scroller.evaluate(
-    (s) => (s.scrollLeft = (s.scrollWidth - s.clientWidth) / 2),
-  );
+  // (in one page task: a list reload can replace the frame between a Locator's two calls, #1656)
+  await frameScroll(page, "half", ".tablewrap[data-key=devices] .tablescroll");
   const last = page.locator("table[data-table=devices] tbody tr").last();
   await last.locator("details.rowmenu > summary").click();
   const item = last

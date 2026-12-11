@@ -1,3 +1,4 @@
+import { frameScroll } from "../support/devicelist";
 import { test, expect } from "../support/fixtures";
 import { insertProposals } from "../support/discovery-seed";
 import { cardStackGaps, expectLayout, expectTableGuards } from "../support/layout";
@@ -194,8 +195,7 @@ test(`devices list with a saved layout at ${ownerWindow}px: the cut Last restart
 test(`devices list with a saved layout at ${ownerWindow}px: a column narrowed by a drag stays narrow (#912)`, async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await openSavedLayoutList(page, app.url, { width: ownerWindow });
-  const frame = page.locator("#devtable .tablescroll");
-  await frame.evaluate((f) => (f.scrollLeft = 600));
+  await frameScroll(page, 600); // one page task: a list reload can replace the frame (#1656)
   const th = page.locator('table[data-table="devices"] thead th', { hasText: "Last restart" });
   const before = (await th.boundingBox())!.width;
   const h = (await th.locator(".colhandle").boundingBox())!;
