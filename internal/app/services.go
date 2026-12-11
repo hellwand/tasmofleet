@@ -215,6 +215,11 @@ func (b *liveBroker) Same(host string, port int) bool {
 	return m.Same(host, port) || m.Configured() && b.aliases.Load().has(host, port)
 }
 
+// SameAsURL reports whether a device's MQTT host is the broker host configured in TasmoFleet (MQTT_URL or the
+// setting): the matcher alone, without aliases (#1330). The Identity card flags a device by it; one device heard under
+// a remote name must not hide the difference for the others, so the aliases of Same stay out.
+func (b *liveBroker) SameAsURL(host string, port int) bool { return b.p.Load().Same(host, port) }
+
 // configuredBroker is the Prober's view of liveBroker: the matcher alone, without aliases (#597).
 // What the Prober decides is stored and the store never turns "ours" back into "other"; devicecmd
 // sends Power over MQTT only when the router's write rule allows it (WritesOverMQTT: last will

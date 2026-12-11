@@ -171,6 +171,17 @@ test("an Identity card swapped in alone says Last reported for an offline device
   await expect(page.locator("#identity").getByRole("button", { name: "Copy the TasmoFleet ID" })).toBeVisible();
 });
 
+// #1330: the Identity card names the broker host the device reports to and flags it when it is not the broker host
+// TasmoFleet is configured with. The simulators report a broker name that is not the devenv broker (127.0.0.1), so
+// every one of them is flagged: a person who set up a second broker, or a device that kept an old host, sees it here.
+test("the Identity card shows the MQTT host and flags a host that is not TasmoFleet's broker (#1330)", async ({ page }) => {
+  await openDevice(page, "plug-4m");
+  await refreshIdentity(page); // Status 6 read: the stored device has its broker host
+  const row = page.locator("#identity .ukv-row", { has: page.locator("dt", { hasText: /^MQTT host$/ }) });
+  await expect(row.locator("dd")).toContainText(/\S+:\d+/);
+  await expect(row.locator(".bdg.t-neutral")).toHaveText("Differs from broker host");
+});
+
 // #145: the credentials of a device never reach the page
 test("no credentials in the overview", async ({ page }) => {
   const href = await openDevice(page, "locked-plug");

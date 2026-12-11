@@ -612,6 +612,19 @@ func TestKVRowActionFollowsTheValue(t *testing.T) {
 	}
 }
 
+// Why (#1330): a flag about a value (the MQTT host that differs from the broker host) belongs in the cell of that
+// value, after it, so it cannot drift away from what it flags when the row wraps on a phone; a row without a badge
+// renders as before (cards are compared by live.js as strings).
+func TestKVRowBadgeFollowsTheValue(t *testing.T) {
+	got := comp(t, KV([]KVRow{{Key: "MQTT host", Value: "h:1883", Mono: true, Badge: &BadgeData{Tone: ToneNeutral, Label: "Differs from broker host"}}, {Key: "Host", Value: "h"}}))
+	if want := `<dd class="mono">h:1883 <span class="bdg t-neutral">Differs from broker host</span></dd>`; !strings.Contains(got, want) {
+		t.Errorf("the row lacks %q:\n%s", want, got)
+	}
+	if want := `<dd class="">h</dd>`; !strings.Contains(got, want) {
+		t.Errorf("a row without a badge changed: %s", got)
+	}
+}
+
 // Why (#1072): a button that cannot act now must still be reachable by Tab and say why as text, so it is
 // aria-disabled (never the disabled attribute, which no key reaches and no touch explains) and names the line that
 // holds the reason; and it must not be able to do anything with JavaScript off, so it carries no address, dialog,

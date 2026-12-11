@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -253,7 +254,11 @@ func (c identCard) probeAttrs() templ.Attributes {
 func identSig(c identCard) string {
 	var b strings.Builder
 	for _, r := range c.Rows {
-		b.WriteString("r|" + r.Key + "|" + r.Value + "\n")
+		b.WriteString("r|" + r.Key + "|" + r.Value)
+		if r.Badge != nil { // the flag of the MQTT host row (#1330): a changed broker host must reach an open page
+			b.WriteString("|" + r.Badge.Label)
+		}
+		b.WriteString("\n")
 	}
 	for _, r := range c.FWR {
 		b.WriteString("f|" + r.Name + "|" + r.Value + "\n")
@@ -382,6 +387,9 @@ func (h *handler) identity(v view, d model.Device, updating, off bool, f snapFac
 	if gs := d.GroupTopics(); len(gs) > 0 { // #1005: every group topic the device listens on, GroupTopic1 first
 		rows = append(rows, ui.KVRow{Key: "Group topics", Value: strings.Join(gs, ", "), Mono: true, Soft: true, Wide: true})
 	}
+	if d.MQTTHost != "" { // #1330: what the device itself reports (Status 6), flagged when it is not the broker host TasmoFleet uses
+		rows = append(rows, h.mqttHostRow(d))
+	}
 	if d.OTAURL != "" { // #127: where the device would update from; the prober stored it without credentials
 		rows = append(rows, ui.KVRow{Key: "OTA URL", Value: d.OTAURL, Mono: true, Soft: true, Wide: true})
 	}
@@ -413,6 +421,22 @@ func (h *handler) identity(v view, d model.Device, updating, off bool, f snapFac
 	c.CRWarn = crWarning(d.Identity.FWR, h.crWarnPercent())
 	c.Sig = identSig(c)
 	return c
+}
+
+// mqttHostRow is the Identity row of the broker host the device reports to (Status 6, kept in the stored device).
+// A neutral badge says when it is not the broker host configured in TasmoFleet: SameAsURL compares with that host
+// alone, so a device heard under another name (a #597 alias) is still flagged. No flag without a broker: with MQTT off
+// or never set up every device would differ. Port 0 is Tasmota's 1883 (the matcher reads it the same way).
+func (h *handler) mqttHostRow(d model.Device) ui.KVRow {
+	port := d.MQTTPort
+	if port == 0 {
+		port = 1883
+	}
+	r := ui.KVRow{Key: "MQTT host", Value: net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(d.MQTTHost, "["), "]"), strconv.Itoa(port)), Mono: true, Soft: true, Wide: true}
+	if h.d.MQTT != nil && h.d.MQTT() != "disabled" && h.d.MQTTBroker != nil && !h.d.MQTTBroker.SameAsURL(d.MQTTHost, d.MQTTPort) {
+		r.Badge = &ui.BadgeData{Tone: ui.ToneNeutral, Label: "Differs from broker host"}
+	}
+	return r
 }
 
 // identityWithHint is the Identity card with the topic collision hint (#1047). The conflicts come from the caller's one

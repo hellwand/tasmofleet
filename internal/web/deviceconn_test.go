@@ -277,9 +277,10 @@ func TestFactsSummaryByKey(t *testing.T) {
 	}
 }
 
-type fakeBroker struct{ same bool }
+type fakeBroker struct{ same, sameURL bool }
 
-func (b fakeBroker) Same(string, int) bool { return b.same }
+func (b fakeBroker) Same(string, int) bool      { return b.same }
+func (b fakeBroker) SameAsURL(string, int) bool { return b.sameURL }
 
 // Why (#441): the device page names a device's broker only when it is not TasmoFleet's: such a
 // device will not report live, which is worth a visible hint. Everywhere else the row stays

@@ -500,6 +500,9 @@ type KVRow struct {
 	// Action is the one button that belongs to this row's value (Keep beside a device name that is on offer): it
 	// follows the value inside the same cell.
 	Action *Btn
+	// Badge is a small label that belongs to the value (the MQTT host that differs from the broker host, #1330): it
+	// follows the value inside the same cell, before Action.
+	Badge  *BadgeData
 	Mono   bool
 	IsName bool
 	Mask   bool   // a value the pixel comparison cannot reproduce (address, MAC, readings): data-visual-mask

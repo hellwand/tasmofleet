@@ -260,6 +260,9 @@ type Deps struct {
 	// tasmofleet has no broker.
 	MQTTBroker interface {
 		Same(host string, port int) bool
+		// SameAsURL is Same without the aliases heard on our broker (#597): the Identity card's "Differs from broker
+		// host" flag (#1330) compares with the configured broker host alone.
+		SameAsURL(host string, port int) bool
 	}
 }
 

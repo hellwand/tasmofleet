@@ -460,6 +460,10 @@ templ KV(rows []KVRow) {
 				<dt>{ r.Key }</dt>
 				<dd class={ templ.KV("mono", r.Mono), templ.KV("ukv-name", r.IsName) } data-visual-mask?={ r.Mask }>
 					@kvValue(r)
+					if r.Badge != nil {
+						{ " " }
+						@BadgeOf(*r.Badge)
+					}
 					if r.Action != nil {
 						{ " " }
 						@Button(*r.Action)

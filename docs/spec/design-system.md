@@ -305,7 +305,7 @@ A badge is `ui.Badge(tone, label)`. One that needs more is `ui.BadgeOf(BadgeData
 `Class` adds the page's own class after the tone's (it renders `bdg t-<tone>` first, so a page selector keeps
 working), `Title` is the hint on hover, `Href` makes it a link, `Large` is the larger size beside a page title
 (`bdg-lg`) `ID` is the id of a badge that is updated live and `Attrs` the attributes a script needs (`data-push-this`, `hidden`; same rules as a button's). The classes come in a fixed order, so a swapped
-fragment is the same string every time. A page never writes `class="bdg` itself: `internal/web/ui_markup_test.go`
+fragment is the same string every time. A key/value row can carry one badge about its value (`ui.KVRow.Badge`, drawn through `ui.BadgeOf` after the value and before the row's action, inside the same cell, so it never leaves the value it flags): the Identity card's MQTT host row says "Differs from broker host" in the neutral tone when the host is not the broker host configured in TasmoFleet (#1330; the aliases heard on the broker do not count, and nothing is flagged while MQTT is off). Known limit: every device is flagged whenever the MQTT_URL host shares no address with the host the devices use (loopback or co-located brokers, container or add-on service names, the devenv itself). A page never writes `class="bdg` itself: `internal/web/ui_markup_test.go`
 fails on it, and its exemption blocks list what is still hand-written (they only shrink).
 
 Badge labels are sentence case ("Update", "Failed"). A device's connection status is a badge with the dot

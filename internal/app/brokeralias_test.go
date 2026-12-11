@@ -179,3 +179,67 @@ func TestBrokerAliasHostIsCaseAndDotInsensitive(t *testing.T) {
 		t.Fatal("host spelling must not matter")
 	}
 }
+
+// tableLookup resolves the names of a table and nothing else, so no test reaches a DNS server.
+func tableLookup(table map[string][]string) mqttbus.LookupFunc {
+	return func(_ context.Context, host string) ([]netip.Addr, error) {
+		var out []netip.Addr
+		for _, a := range table[host] {
+			out = append(out, netip.MustParseAddr(a))
+		}
+		if len(out) == 0 {
+			return nil, errors.New("no such host")
+		}
+		return out, nil
+	}
+}
+
+// Why (#1330): the Identity card flags a device whose MQTT host is not the broker host configured in TasmoFleet, and
+// the host a person typed must not be flagged for spelling: case, a trailing dot, Tasmota's port 0 (= 1883) and the
+// 1883/8883 pair of one broker are the same broker, a name that resolves to the broker's address is the same too.
+func TestSameAsURLIsTheMatcherAlone(t *testing.T) {
+	b := &liveBroker{}
+	b.p.Store(mqttbus.NewBrokerMatcher("tcp://broker.example:1883", tableLookup(map[string][]string{
+		"broker.example": {"192.0.2.10"}, "mqtt.alias.example": {"192.0.2.10"}, "elsewhere.example": {"192.0.2.77"},
+	})))
+	for _, tc := range []struct {
+		name string
+		host string
+		port int
+		want bool
+	}{
+		{"same name", "broker.example", 1883, true},
+		{"case", "Broker.Example", 1883, true},
+		{"trailing dot", "broker.example.", 1883, true},
+		{"port 0 is 1883", "broker.example", 0, true},
+		{"8883 is the TLS port of the same broker", "broker.example", 8883, true},
+		{"another name for the same address", "mqtt.alias.example", 1883, true},
+		{"the address itself", "192.0.2.10", 1883, true},
+		{"a name with another address", "elsewhere.example", 1883, false},
+		{"a name that does not resolve", "gone.example", 1883, false},
+		{"another port", "broker.example", 1884, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := b.SameAsURL(tc.host, tc.port); got != tc.want {
+				t.Fatalf("SameAsURL(%q, %d) = %v, want %v", tc.host, tc.port, got, tc.want)
+			}
+		})
+	}
+}
+
+// Why (#1330): a device heard on our broker under another host makes that host an alias for what the list shows
+// (#597: the HA app, where devices use the host's address and TasmoFleet the add-on's service name). The Identity
+// row is the maintainer's definition of "differs from the broker host configured in TasmoFleet": one device heard
+// under the remote name must not hide the flag for it, or for every other device configured the same way. So
+// SameAsURL must not count aliases, while Same still does. It fails when SameAsURL is implemented as Same.
+func TestSameAsURLIgnoresHeardAliases(t *testing.T) {
+	f := newAliasFixture(haDev(1, "192.168.1.10"))
+	f.heard(1)
+	f.advance(time.Minute)
+	if !f.b.Same("192.168.1.10", 1883) {
+		t.Fatal("precondition: the heard device made 192.168.1.10 an alias")
+	}
+	if f.b.SameAsURL("192.168.1.10", 1883) {
+		t.Fatal("a host that shares no address with the configured broker host counts as the broker because a device was heard under it")
+	}
+}
