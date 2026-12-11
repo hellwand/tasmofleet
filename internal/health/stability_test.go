@@ -190,6 +190,42 @@ func TestInfo3IsStoredAsARestart(t *testing.T) {
 	}
 }
 
+// Why (#1692): on a topic the router holds as taken by another device (#852) the INFO3 can come from that other
+// device. Its BootCount would be a step of the capacity rule and its reason could make a crash look deliberate (#1308),
+// so the restart counts once, as an unvouched Status 1 does (#1671), with BootCount 0 and no reason. The reason is a
+// deliberate-looking one after a healthy run (900 s), the case where a foreign text would clear the restart.
+func TestAForeignInfo3OnATakenTopicCountsOnceWithoutBootCountOrReason(t *testing.T) {
+	h, _, fs := stabilityHarness(t, true, mqttDev(1, "plug"))
+	h.svc.d.TopicTaken = func(id model.DeviceID, topic string) bool { return id == 1 && topic == "plug" }
+	h.listen()
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":900,"Wifi":{"Signal":-60}}`, false)
+	h.bus.emit(mqttbus.KindInfo, "plug", "INFO3", `{"Info3":{"RestartReason":"Software/System restart","BootCount":7}}`, false)
+	for len(h.svc.work) > 0 {
+		(<-h.svc.work)()
+	}
+	got := fs.all()
+	if len(got) != 1 || got[0].BootCount != 0 || got[0].Reason != "" {
+		t.Fatalf("restarts = %+v, want one row with BootCount 0 and no reason", got)
+	}
+}
+
+// Why (#1692): the mark belongs to one topic. A mark kept for another topic of the device (the stored topic was
+// changed since) says nothing about this one, so the check must compare the topic and not only the device.
+func TestAnInfo3OnATopicHeldForAnotherTopicKeepsItsData(t *testing.T) {
+	h, _, fs := stabilityHarness(t, true, mqttDev(1, "plug"))
+	h.svc.d.TopicTaken = func(id model.DeviceID, topic string) bool { return id == 1 && topic == "old-plug" }
+	h.listen()
+	h.bus.emit(mqttbus.KindState, "plug", "STATE", `{"UptimeSec":900,"Wifi":{"Signal":-60}}`, false)
+	h.bus.emit(mqttbus.KindInfo, "plug", "INFO3", `{"Info3":{"RestartReason":"Exception","BootCount":7}}`, false)
+	for len(h.svc.work) > 0 {
+		(<-h.svc.work)()
+	}
+	got := fs.all()
+	if len(got) != 1 || got[0].BootCount != 7 || got[0].Reason != "Exception" {
+		t.Fatalf("restarts = %+v, want BootCount 7 and the reason kept", got)
+	}
+}
+
 // Why: a retained INFO3 is the last boot message the broker kept, not a restart now; counting it at
 // every TasmoFleet start would add one restart per device per start. But every live one is a restart:
 // Tasmota raises BootCount only after 10 s of uptime, so a fast boot loop repeats the BootCount, and

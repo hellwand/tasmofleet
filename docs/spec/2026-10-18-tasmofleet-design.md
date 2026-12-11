@@ -1728,7 +1728,8 @@ Submit.
   none is stored. The reply of that `Status 1` is used only when `Prober.VerifyRead` shows, on each transport that
   answered it, that it came from the stored device (#1671: over MQTT whoever listens on the topic answers, over HTTP
   whoever holds the address); a refused check, or a device stored without a MAC, stores the restart with BootCount 0
-  and no reason, so it counts once and adds no step. The restart instant the UI shows ("Last restart", its sort) is `model.Health.BootAt`, kept by the
+  and no reason, so it counts once and adds no step. An INFO3 on a topic the router holds as taken by another device (#852) is stored the
+  same way (#1692); otherwise INFO3 is taken from the topic, and the broker ACL is the protection (`docs/mqtt-broker-acl.md`). The restart instant the UI shows ("Last restart", its sort) is `model.Health.BootAt`, kept by the
   tracker and never worked out from the last-seen time (#1601): the reading time minus the uptime, taken at the
   first reading and replaced only when the uptime fell by more than 30 s or the new estimate is more than 45 s
   (`bootSameWindow`) away; it is in memory only, and the stored row of an uptime drop carries the same instant.

@@ -383,3 +383,26 @@ func TestTheTrackerSeesTheRoutersHTTPFailures(t *testing.T) {
 		t.Fatalf("failure since %v, want the router's %v", got, want)
 	}
 }
+
+// Why (#1692): an INFO3 on a topic the router holds as taken by another device must not be stored with its BootCount
+// and reason. The tracker the app builds (healthDeps) must see the router's topic marks, or health cannot ask.
+func TestTheTrackerSeesTheRoutersTopicMarks(t *testing.T) {
+	router := transport.NewRouter(transport.Options{HTTP: &restartReads{}})
+	taken := (&runtime{svc: &Services{Router: router}}).healthDeps().TopicTaken
+	if taken == nil {
+		t.Fatal("the tracker is built without the router's topic marks")
+	}
+	if taken(1, "plug") {
+		t.Fatal("a topic reported as taken that nobody marked")
+	}
+	router.TopicTaken().Mark(1, "plug")
+	if !taken(1, "plug") {
+		t.Fatal("a topic the router holds as taken is not reported")
+	}
+	if taken(1, "other") || taken(2, "plug") {
+		t.Fatal("the mark of one device on one topic must not hold for another topic or device")
+	}
+	if (&runtime{svc: &Services{}}).healthDeps().TopicTaken(1, "plug") {
+		t.Fatal("without a router nothing is taken")
+	}
+}

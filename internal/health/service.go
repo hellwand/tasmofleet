@@ -102,6 +102,11 @@ type Deps struct {
 	// what the pages and the routing read), zero while it remembers none. ProbeHTTP counts an answer from before that
 	// failure as stale: it says nothing about HTTP now, and only a probe can show that HTTP works again.
 	HTTPFailedSince func(model.DeviceID) time.Time
+
+	// TopicTaken reports whether the router holds the device's stored topic as taken by another device (#852, app:
+	// the router's topic marks). An INFO3 on such a topic may come from that other device, so it is stored without
+	// BootCount and reason (#1692). Nil: no topic is taken. It is called under the tracker's lock and must do no I/O.
+	TopicTaken func(id model.DeviceID, topic string) bool
 }
 
 var _ Tracker = (*Service)(nil)

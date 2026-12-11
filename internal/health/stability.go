@@ -123,6 +123,11 @@ func (s *Service) noteInfo3(ds *devState, payload []byte, now time.Time) *model.
 	// one never gets here). Its BootCount is no key: Tasmota raises it only after 10 s of uptime, so a
 	// loop of faster boots repeats it.
 	b := &model.DeviceBoot{DeviceID: ds.id, At: now, BootCount: doc.Info3.BootCount, Reason: reasonText(doc.Info3.RestartReason)}
+	if s.d.TopicTaken != nil && s.d.TopicTaken(ds.id, ds.topic) {
+		// Another device answers on this topic (#852): the INFO3 may be its own. It still counts as one restart,
+		// but its BootCount and reason are not used, as for a Status 1 nobody vouches for (#1671, #1692).
+		b.BootCount, b.Reason = 0, ""
+	}
 	ds.lastBootAt = now
 	if ds.uptimeKnown { // after an earlier restart without a reading since, the old uptime belongs to the run before that
 		b.UptimeBefore = time.Duration(ds.lastUptime) * time.Second

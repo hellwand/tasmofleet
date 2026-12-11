@@ -378,6 +378,10 @@ func (a *runtime) healthDeps() health.Deps {
 			_, since, _ := svc.Router.Memory().HTTPFailure(id)
 			return since
 		},
+		// An INFO3 on a topic the router holds as taken by another device is not used for its BootCount and reason (#1692).
+		TopicTaken: func(id model.DeviceID, topic string) bool {
+			return svc.Router != nil && !svc.Router.TopicTaken().Since(id, topic).IsZero()
+		},
 		// The restart check's Status 1 reply is used only when the device vouches for it on the transports that answered (#1671).
 		VerifyRead: svc.Prober.VerifyRead,
 	}
