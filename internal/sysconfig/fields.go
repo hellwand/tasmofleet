@@ -90,6 +90,9 @@ type Field struct {
 	Verbatim bool
 	// Bool marks true/false settings (shown as a select).
 	Bool bool
+	// Noun is the name the audit summaries use instead of Label, set only where the Label is a sentence start that
+	// ends in "every", "for", "when" or "to" and reads broken in a list ("Keep audit entries for and 2 more", #1698).
+	Noun string
 }
 
 var fields = []Field{
@@ -106,7 +109,7 @@ var fields = []Field{
 		Help: "Where firmware is fetched from. Two sources let TasmoFleet check a file against the other."},
 	{Key: "FIRMWARE_ALLOW_SINGLE_SOURCE", Bool: true, Group: GroupFirmware, Label: "Accept single-source files", Apply: Restart,
 		Help: "Off (recommended): a file must be offered by two sources (cross-check)."},
-	{Key: "FIRMWARE_REFRESH_INTERVAL", Group: GroupFirmware, Label: "Check for new firmware every", Apply: Restart,
+	{Key: "FIRMWARE_REFRESH_INTERVAL", Group: GroupFirmware, Label: "Check for new firmware every", Noun: "Firmware check interval", Apply: Restart,
 		Help: "How often the sources are asked for new versions in the background, e.g. 6h. 0 = only when TasmoFleet starts."},
 	{Key: "FIRMWARE_KEEP_RELEASES", Group: GroupFirmware, Label: "Keep the newest firmware versions", Apply: Live,
 		Help: "After each check for new versions and once a day, cached firmware older than the newest this many versions is deleted. Files a queued or running update needs and uploads stay. 0 = keep all."},
@@ -121,7 +124,7 @@ var fields = []Field{
 
 	{Key: "BACKUP_KEEP", Group: GroupBackup, Label: "Backups kept per device", Apply: Live,
 		Help: "Lowering this can delete the oldest backups."},
-	{Key: "BACKUP_MAX_AGE", Group: GroupBackup, Label: "Keep every backup at least", Apply: Live,
+	{Key: "BACKUP_MAX_AGE", Group: GroupBackup, Label: "Keep every backup at least", Noun: "Minimum backup age", Apply: Live,
 		Help: "Younger backups are never deleted, even above the count per device. Whole days, e.g. 30."},
 	{Key: "BACKUP_DAYS", Group: GroupBackup, Label: "Scheduled backup days", Apply: Live, Choices: schedule.DayNames(),
 		Help: "The weekdays all devices are backed up. None = manual only."},
@@ -135,12 +138,12 @@ var fields = []Field{
 	{Key: "SNAPSHOT_KEEP", Group: GroupSnapshot, Label: "Snapshots kept", Apply: Live,
 		Help: "How many scheduled snapshots stay; the oldest are deleted first."},
 
-	{Key: "CR_WARN_PERCENT", Group: GroupHealth, Label: "Warn when device settings are", Apply: Live,
+	{Key: "CR_WARN_PERCENT", Group: GroupHealth, Label: "Warn when device settings are", Noun: "Settings memory warning level", Apply: Live,
 		Help: "A device's Identity card warns when the memory for its settings text is fuller than this percentage, 50 to 100."},
-	{Key: "POLL_INTERVAL", Group: GroupHealth, Label: "Check devices over HTTP every", Apply: Live, Help: "Only for devices without MQTT, at least 1s."},
-	{Key: "POLICY_LIVE_INTERVAL", Group: GroupHealth, Label: "Reread device settings every", Apply: Live,
+	{Key: "POLL_INTERVAL", Group: GroupHealth, Label: "Check devices over HTTP every", Noun: "HTTP check interval", Apply: Live, Help: "Only for devices without MQTT, at least 1s."},
+	{Key: "POLICY_LIVE_INTERVAL", Group: GroupHealth, Label: "Reread device settings every", Noun: "Device settings reread interval", Apply: Live,
 		Help: "How often each device is read in the background for the policy view (spread out, nothing is changed), e.g. 1h. 0 = never; MQTT updates and the manual check stay."},
-	{Key: "TELEPERIOD", Group: GroupHealth, Label: "Devices report every", Apply: Live, Help: "A device counts as offline after twice this time plus a minute without a report."},
+	{Key: "TELEPERIOD", Group: GroupHealth, Label: "Devices report every", Noun: "Device report interval", Apply: Live, Help: "A device counts as offline after twice this time plus a minute without a report."},
 
 	{Key: "MQTT_URL", Group: GroupMQTT, Label: "Broker URL", Apply: Live,
 		Help: "tcp://host:1883 or ssl://host:8883 (TLS). Empty turns MQTT off; changes apply at once. Put the user name and password in the fields below, not in the URL."},
@@ -179,14 +182,14 @@ var fields = []Field{
 	{Key: "METRICS_TOKEN", Group: GroupMetrics, Label: "Prometheus access token", Apply: Live, Secret: true,
 		Help: "Stored, never shown. The bearer token a Prometheus on another machine sends (Authorization: Bearer ...). Empty: only a Prometheus on this host, not behind a proxy, is served. Applies at once; a value set by the environment locks this field."},
 	{Key: "METRICS_DEVICE_LABELS", Group: GroupMetrics, Label: "Device names in the metrics", Bool: true, Apply: Live, Help: "Off by default: the metrics then carry counts only."},
-	{Key: "AUDIT_RETENTION", Group: GroupAudit, Label: "Keep audit entries for", Apply: Live,
+	{Key: "AUDIT_RETENTION", Group: GroupAudit, Label: "Keep audit entries for", Noun: "Audit entry age limit", Apply: Live,
 		Help: "How long audit events and finished jobs (with their logs) are kept, at least 1 day (24h); a running job is never removed. The page takes whole days; the environment takes hours, e.g. 8760h is 365 days."},
 	{Key: "LOG_LEVEL", Group: GroupLogging, Label: "Log level", Apply: Live, Enum: config.LogLevels(),
 		Help: "How much the server logs. debug is verbose; changes apply at once."},
 
 	{Key: "NOTIFY_UPDATE", Bool: true, Group: GroupNotify, Label: "Update finished", Apply: Live,
 		Help: "One message per update, not per device."},
-	{Key: "NOTIFY_UPDATE_WHEN", Group: GroupNotify, Label: "Send when", Apply: Live, Enum: config.NotifyChoices("NOTIFY_UPDATE_WHEN"),
+	{Key: "NOTIFY_UPDATE_WHEN", Group: GroupNotify, Label: "Send when", Noun: "Update notice filter", Apply: Live, Enum: config.NotifyChoices("NOTIFY_UPDATE_WHEN"),
 		Help: "any: every finished update. problems: only failed or partial ones, and a scheduled update that was not started."},
 	{Key: "NOTIFY_BACKUP", Bool: true, Group: GroupNotify, Label: "Scheduled device backup failed", Apply: Live,
 		Help: "One message per scheduled run, listing the devices that failed."},
@@ -211,7 +214,7 @@ var fields = []Field{
 	{Key: "NOTIFY_SMTP_USER", Group: GroupNotify, Label: "User", Apply: Live, Help: "Empty if the server needs no login."},
 	{Key: "NOTIFY_SMTP_PASSWORD", Group: GroupNotify, Label: "Password", Apply: Live, Secret: true, Help: "Write-only. Empty keeps the stored password."},
 	{Key: "NOTIFY_SMTP_FROM", Group: GroupNotify, Label: "Sender", Apply: Live, Help: "Sender address, e.g. TasmoFleet <tasmofleet@example.com>."},
-	{Key: "NOTIFY_SMTP_TO", Group: GroupNotify, Label: "Send to", Apply: Live, Help: "One or more addresses, comma separated."},
+	{Key: "NOTIFY_SMTP_TO", Group: GroupNotify, Label: "Send to", Noun: "E-mail recipients", Apply: Live, Help: "One or more addresses, comma separated."},
 }
 
 // Fields returns the editable fields in page order.

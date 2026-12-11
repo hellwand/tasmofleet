@@ -633,7 +633,8 @@ func changedSentence(d map[string]any, max int) string {
 }
 
 // settingLabels names the settings of a sysconfig audit record ({"changes":[{"key":..}]} or {"keys":[..]}) as
-// the settings page names them (sysconfig.Lookup, the same source). A key the code no longer knows stays as
+// the summary names them: the field's Noun where it has one (its Label is a sentence start such as "Keep audit
+// entries for", #1698), else the label the settings page shows (sysconfig.Lookup, the same source). A key the code no longer knows stays as
 // stored. Only the keys are read: the old and new values of the record are never shown here.
 func settingLabels(d map[string]any, field string) []string {
 	list, _ := d[field].([]any)
@@ -649,7 +650,9 @@ func settingLabels(d map[string]any, field string) []string {
 		if key == "" {
 			continue
 		}
-		if f, ok := sysconfig.Lookup(key); ok && f.Label != "" {
+		if f, ok := sysconfig.Lookup(key); ok && f.Noun != "" {
+			key = f.Noun
+		} else if ok && f.Label != "" {
 			key = f.Label
 		}
 		names = append(names, key)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/auth"
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/sysconfig"
 )
 
 // Tests of #1118: the audit log and the user page's Recent activity say what happened in words.
@@ -81,7 +82,7 @@ func TestAuditSummaryColumnHasNoKeyValue(t *testing.T) {
 }
 
 // Why: the log's wording is the product here. Each sentence is built from the stored detail, names no
-// internal key, and a setting is named as the settings page names it (sysconfig.Lookup, one source), never
+// internal key, and a setting is named as the settings page names it (sysconfig.Lookup, one source; except where a Field has a Noun for the summaries, #1698), never
 // with its value: a secret setting shows its label only (safety rule 4: nothing the page hides today).
 func TestAuditSentencesAreBuiltFromTheDetails(t *testing.T) {
 	ev := func(action, result, detail string) model.AuditEvent {
@@ -136,6 +137,58 @@ func TestAuditSentencesAreBuiltFromTheDetails(t *testing.T) {
 	for _, leak := range []string{"secret-name.csv", `"***"`} {
 		if got := auditSummary(ev("import.tasmoadmin.plan", "ok", `{"rows":8,"create":4,"merge":2,"skip":2,"files":{"devices":"secret-name.csv"}}`)); strings.Contains(got, leak) {
 			t.Errorf("a sentence shows %q: %q", leak, got)
+		}
+	}
+}
+
+// Why (#1698): a summary names settings as a noun phrase. A form label that starts a sentence ("Keep audit entries
+// for", "Send when") reads as a broken sentence when it is listed alone or in front of "and N more": "Changed
+// settings: Keep audit entries for and 2 more". The summary names such a setting by its noun instead; the list rule
+// stays the one in listSentence.
+func TestAuditSettingsSummaryNamesNounsNotSentenceStarts(t *testing.T) {
+	ev := func(detail string) model.AuditEvent {
+		return model.AuditEvent{Action: "sysconfig.update", Target: "settings:system", Result: "ok", Detail: detail}
+	}
+	three := ev(`{"changes":[{"key":"AUDIT_RETENTION"},{"key":"FIRMWARE_REFRESH_INTERVAL"},{"key":"POLICY_LIVE_INTERVAL"}]}`)
+	if got, want := auditShort(three), "Changed settings: Audit entry age limit and 2 more"; got != want {
+		t.Errorf("short summary = %q, want %q", got, want)
+	}
+	if got, want := auditSummary(three), "Changed settings: Audit entry age limit, Firmware check interval, Device settings reread interval"; got != want {
+		t.Errorf("whole summary = %q, want %q", got, want)
+	}
+	if got, want := auditSummary(ev(`{"changes":[{"key":"AUDIT_RETENTION"}]}`)), "Changed setting: Audit entry age limit"; got != want {
+		t.Errorf("single summary = %q, want %q", got, want)
+	}
+	for key, want := range map[string]string{
+		"CR_WARN_PERCENT": "Changed setting: Settings memory warning level",
+		"BACKUP_MAX_AGE":  "Changed setting: Minimum backup age",
+	} {
+		if got := auditSummary(ev(`{"changes":[{"key":"` + key + `"}]}`)); got != want {
+			t.Errorf("%s summary = %q, want %q", key, got, want)
+		}
+	}
+	if got, want := auditSummary(ev(`{"changes":[{"key":"NOTIFY_UPDATE_WHEN"},{"key":"NOTIFY_SMTP_TO"}]}`)), "Changed settings: Update notice filter, E-mail recipients"; got != want {
+		t.Errorf("notification summary = %q, want %q", got, want)
+	}
+}
+
+// Why (#1698): every setting a summary can name must end in a word, not in a preposition or "when". The check goes
+// through settingLabels (the one place that names a setting), so a new label that starts a sentence without a noun
+// for the summary fails here instead of reading badly in the audit log. The list holds prepositions, "when" and the
+// verbs/adverbs that ended the labels of CR_WARN_PERCENT ("are") and BACKUP_MAX_AGE ("at least").
+func TestAuditSettingNamesDoNotEndInAPreposition(t *testing.T) {
+	dangling := map[string]bool{}
+	for _, w := range strings.Fields("every for to when at in on of by from with after before are is least") {
+		dangling[w] = true
+	}
+	for _, f := range sysconfig.Fields() {
+		names := settingLabels(map[string]any{"keys": []any{f.Key}}, "keys")
+		if len(names) != 1 {
+			t.Fatalf("%s: settingLabels returned %v", f.Key, names)
+		}
+		words := strings.Fields(strings.ToLower(names[0]))
+		if len(words) > 0 && dangling[words[len(words)-1]] {
+			t.Errorf("%s: a summary would name it %q, which ends in %q; give the field a Noun", f.Key, names[0], words[len(words)-1])
 		}
 	}
 }

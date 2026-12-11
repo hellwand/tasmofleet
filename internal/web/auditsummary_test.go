@@ -75,7 +75,7 @@ func TestAuditSummaryPerActionType(t *testing.T) {
 		{"fix device failed", ev("policy.fix", "device:1", "the device is unreachable", `{"transaction":5,"commands":["SaveData 0"]}`), "Make compliant (device)", "failed", "The device is unreachable"},
 		{"rules save", ev("policy.rules.save", "policy:rules", "ok", `{"version":7,"revert_of":0,"rules":12,"changes":[{"kind":"added"},{"kind":"removed"}]}`), "Save policy rules", "ok", "v7 · 12 rules · 2 changes"},
 		{"rules revert", ev("policy.rules.revert", "policy:rules", "ok", `{"version":8,"revert_of":3,"rules":10,"changes":[]}`), "Revert policy rules", "ok", "v8 from v3 · 10 rules · 0 changes"},
-		{"sysconfig", ev("sysconfig.update", "settings:system", "ok", `{"changes":[{"key":"BACKUP_KEEP","old":"5","new":"7"},{"key":"POLL_INTERVAL"}]}`), "System settings", "ok", "Changed settings: Backups kept per device, Check devices over HTTP every"},
+		{"sysconfig", ev("sysconfig.update", "settings:system", "ok", `{"changes":[{"key":"BACKUP_KEEP","old":"5","new":"7"},{"key":"POLL_INTERVAL"}]}`), "System settings", "ok", "Changed settings: Backups kept per device, HTTP check interval"},
 		{"sysconfig reset", ev("sysconfig.reset", "settings:system", "ok", `{"changes":[{"key":"BACKUP_KEEP","old":"4","new":"10"}]}`), "Settings reset", "ok", "Changed setting: Backups kept per device"},
 		{"sysconfig denied", ev("sysconfig.update", "settings:system", "denied: step-up required", `{"changes":[]}`), "System settings", "refused", "Step-up required"},
 		{"snapshot download with key", ev("snapshot.download", "database", "ok", `{"with_key":true,"file":"tasmofleet-20261031-0300.tar","bytes":10}`), "Database snapshot download", "ok", "tasmofleet-20261031-0300.tar · with secret.key"},

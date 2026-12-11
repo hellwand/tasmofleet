@@ -50,8 +50,8 @@ func TestEverySettingHasHelpOrInfoAndNeverTheSameTextTwice(t *testing.T) {
 
 // Why (#1114, A6-032, A6-033, A6-034): a setting has one name. The settings page took the card's own label from
 // sysCopies, the audit log took the base label from sysconfig and the Backups page kept a third copy, so one setting
-// could read three ways. For the settings #1114 words, the page shows the sysconfig label (what the audit log and a
-// refused save say too), and no label speaks Tasmota's or the code's words: poll, telemetry, the settings text area,
+// could read three ways. For the settings #1114 words, the page shows the sysconfig label (what a refused save says too; the audit log says
+// the Noun instead where a Field has one for the summaries, #1698), and no label speaks Tasmota's or the code's words: poll, telemetry, the settings text area,
 // OtaUrl, index, releases.
 func TestWordedSettingsHaveOneNameWithoutInternals(t *testing.T) {
 	internals := regexp.MustCompile(`(?i)\b(poll|telemetry|text area|otaurl|index|releases|policy check|upstream|prune|scrape|serve|retention)\b`)
@@ -87,7 +87,8 @@ func TestWordedSettingsHaveOneNameWithoutInternals(t *testing.T) {
 // Why (#1114, A6-034): "Never prune younger than" read as if the setting expired backups. It protects young ones: a
 // backup younger than this is never deleted, even above the count per device. "Keep backups for 30 days" would say
 // the opposite of what the setting does, so the label says "at least", on the form, on the read-only schedule an
-// operator sees and in the audit sentence, all from one label.
+// operator sees; the audit sentence says "Minimum backup age" (a Noun, #1698: "at least" would dangle at the end of a
+// list), which keeps the meaning that young backups are protected.
 func TestBackupMaxAgeSaysAtLeastEverywhere(t *testing.T) {
 	e, _, _, _ := sysEnvFull(t, true, func(d *Deps) { d.BackupFleet = &fakeFleet{} })
 	const label = "Keep every backup at least"
@@ -111,7 +112,7 @@ func TestBackupMaxAgeSaysAtLeastEverywhere(t *testing.T) {
 		}
 	}
 	names := settingLabels(map[string]any{"changes": []any{map[string]any{"key": "BACKUP_MAX_AGE"}}}, "changes")
-	if len(names) != 1 || !strings.Contains(names[0], "at least") {
+	if len(names) != 1 || !strings.Contains(names[0], "Minimum") {
 		t.Errorf("the audit log names it %v", names)
 	}
 	if h := sysFieldCopy("BACKUP_MAX_AGE").Help; h != "Younger backups are never deleted, even above the count per device." {
