@@ -76,7 +76,9 @@ test("the login page offers the IdP first and the local form in a fold", async (
   await expect(page.locator('input[name="password"]')).toBeVisible();
   await page.locator('input[name="password"]').fill("e2e-fake-password-1");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  // Signed in. The installation is new (no setup marker, no device), whatever sets its device networks, so an admin
+  // lands in the setup (#1693); the setup is left unfinished so the other tests of this app keep their mode.
+  await expect(page.getByRole("heading", { name: "Basic settings" })).toBeVisible();
 });
 
 // #283: an SSO user chooses how their name shows. The identity provider keeps sending its own name at

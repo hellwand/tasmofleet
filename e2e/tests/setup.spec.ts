@@ -140,3 +140,37 @@ test("zero configuration: setup link, first admin, setup, live networks, scan, d
   await page.goto(app.url + "/");
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
 });
+
+// Why (#1693): a container that sets TASMOFLEET_DEVICE_NETWORKS has them from its first start, so the networks cannot
+// tell a new installation from an old one. Its first admin, signed in by the proxy's headers, used to open the empty
+// dashboard and never saw the setup, so the install never got the fresh-install default (Simple mode). No setup marker
+// and no device is new: the admin lands in the setup, and finishing it starts Simple. Real app, bare stack plus the
+// container's environment.
+test("device networks from the environment: the first admin is led to the setup, which starts Simple", { tag: "@core" }, async ({ browser }) => {
+  const own = await startApp({
+    bare: true,
+    env: {
+      TASMOFLEET_ALLOW_INSECURE_HTTP: "true",
+      TASMOFLEET_AUTH_MODE: "header",
+      TASMOFLEET_TRUSTED_PROXIES: "127.0.0.1/32",
+      TASMOFLEET_ADMIN_GROUPS: "adm",
+      TASMOFLEET_DEVICE_NETWORKS: "127.0.0.0/8",
+    },
+  });
+  const ctx = await browser.newContext({ extraHTTPHeaders: { "X-authentik-username": "adam", "X-authentik-groups": "adm" } });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(own.url + "/");
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.getByRole("heading", { name: "Basic settings" })).toBeVisible();
+    await page.getByRole("button", { name: "Finish setup" }).click();
+    await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+    await page.goto(own.url + "/");
+    await expect(page, "the finished setup does not lead there again").not.toHaveURL(/\/setup/);
+    await page.goto(own.url + "/settings/system?tab=general");
+    await expect(page.locator("#card-uimode").getByRole("button", { name: "Switch to Full mode" })).toBeVisible();
+  } finally {
+    await ctx.close();
+    await own.stop();
+  }
+});

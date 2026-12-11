@@ -77,6 +77,10 @@ for (const tlsMode of ["plain", "self-signed"] as const) {
       await page.locator('input[name="username"]').fill("admin");
       await page.locator('input[name="password"]').fill(newPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
+      // No setup marker and no device: the installation is new, whatever sets its device networks, so the first admin
+      // is led to the setup (#1693); finishing it opens the dashboard.
+      await expect(page).toHaveURL(/\/setup$/);
+      await page.getByRole("button", { name: "Finish setup" }).click();
       await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
     });
 

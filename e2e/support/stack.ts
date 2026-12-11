@@ -124,6 +124,15 @@ export async function startApp(opts: AppOptions = {}): Promise<App> {
   const base = `${scheme}://127.0.0.1:${port}`;
   const basePath = env.TASMOFLEET_BASE_PATH ?? "";
   await waitHealthy(`${base}${basePath}/healthz`, proc, tail);
+  if (!opts.bare && !opts.dataDir) {
+    try {
+      await finishFirstSetup(base, basePath, env);
+    } catch (e) {
+      await stopProcess(proc);
+      if (!opts.dataDir) rmSync(dataDir, { recursive: true, force: true });
+      throw e;
+    }
+  }
   return {
     url: base + basePath,
     dataDir,
@@ -135,6 +144,63 @@ export async function startApp(opts: AppOptions = {}): Promise<App> {
       if (!opts.dataDir && !keepData) rmSync(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * finishFirstSetup runs the setup of a stack that is not bare through the product's own form, as its first admin would
+ * (#1693). The container of such a stack sets the device networks and holds no device, which is a new installation:
+ * its first admin is sent to /setup, so without this every spec that opens the dashboard would land there. The setup
+ * stores Simple mode; the stack then switches back to Full through the Mode card (unless UI_MODE is fixed by the
+ * environment), because the specs are written for Full. There is no test-only variable, flag or route.
+ *
+ * It acts as the first admin the stack can sign in: the trusted-header admin (ADMIN_GROUPS, sent from the trusted
+ * proxy's address) or, with an ingress listener, the Home Assistant administrator (sent from INGRESS_PEER). A stack
+ * without one (local or OIDC sign-in) is left to its specs.
+ */
+async function finishFirstSetup(base: string, basePath: string, env: Record<string, string>): Promise<void> {
+  let url = base + basePath;
+  let from = "";
+  let headers: Record<string, string>;
+  const group = (env.TASMOFLEET_ADMIN_GROUPS ?? "").split(",")[0].trim();
+  if (env.TASMOFLEET_INGRESS_LISTEN) {
+    // the Supervisor's ingress proxy: the listener answers it only, from INGRESS_PEER
+    url = `http://${env.TASMOFLEET_INGRESS_LISTEN}`;
+    from = env.TASMOFLEET_INGRESS_PEER ?? "";
+    headers = { "X-Remote-User-Id": "e2e-first-admin", "X-Remote-User-Name": "e2e-first-admin", "X-Remote-User-Groups": "system-users,system-admin" };
+  } else if (env.TASMOFLEET_AUTH_MODE === "header" && group && env.TASMOFLEET_TRUSTED_PROXIES) {
+    from = env.TASMOFLEET_TRUSTED_PROXIES.split(",")[0].trim().split("/")[0];
+    headers = { "X-authentik-username": "adam", "X-authentik-groups": group };
+  } else {
+    return;
+  }
+  const send = (method: string, path: string, form?: Record<string, string>) =>
+    new Promise<{ status: number; body: string }>((ok, fail) => {
+      const u = new URL(url + path);
+      const body = form ? new URLSearchParams(form).toString() : undefined;
+      const get = u.protocol === "https:" ? httpsRequest : httpRequest;
+      const req = get(
+        {
+          host: u.hostname, port: u.port, path: u.pathname + u.search, method, rejectUnauthorized: false, ...(from ? { localAddress: from } : {}),
+          headers: { ...headers, ...(body ? { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body), "Sec-Fetch-Site": "same-origin" } : {}) },
+        },
+        (res) => {
+          let text = "";
+          res.setEncoding("utf8");
+          res.on("data", (c) => (text += c));
+          res.on("end", () => ok({ status: res.statusCode ?? 0, body: text }));
+        },
+      );
+      req.on("error", fail);
+      req.end(body);
+    });
+  const page = await send("GET", "/setup");
+  const csrf = /name="csrf" value="([0-9a-f]{64})"/.exec(page.body)?.[1];
+  if (page.status !== 200 || !csrf) throw new Error(`first setup: GET /setup answered ${page.status} without a CSRF token`);
+  const done = await send("POST", "/setup/finish", { csrf });
+  if (done.status !== 303) throw new Error(`first setup: POST /setup/finish answered ${done.status}: ${done.body.slice(0, 300)}`);
+  if (env.TASMOFLEET_UI_MODE) return; // fixed by the environment: the setup stored nothing
+  const mode = await send("POST", "/settings/system/mode", { csrf, "v.UI_MODE": "full" });
+  if (mode.status !== 303) throw new Error(`first setup: switching back to Full answered ${mode.status}: ${mode.body.slice(0, 300)}`);
 }
 
 /** captureTail records the last lines of stdout and stderr (echoed live when E2E_LOGS is set). */

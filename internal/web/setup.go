@@ -53,6 +53,7 @@ type setupPage struct {
 	Networks        string // DEVICE_NETWORKS as typed or stored, else the suggestion
 	NetworksHelp    string // the help text of the field in System settings, so both pages say the same
 	Suggested       string // comma separated suggestions, shown as a proposal only
+	NetworksStored  bool   // the field holds the stored value (the container's, or an earlier save), not a suggestion
 	MQTT            sysMQTT
 	MQTTUser        string
 	MQTTHasPassword bool
@@ -109,6 +110,7 @@ func (h *handler) setupData(r *http.Request, posted, errs map[string]string) set
 		switch st.Key {
 		case "DEVICE_NETWORKS":
 			p.Networks = st.Value
+			p.NetworksStored = st.Value != ""
 		case "MQTT_URL":
 			url = st.Value
 		case "MQTT_USER":
@@ -119,6 +121,7 @@ func (h *handler) setupData(r *http.Request, posted, errs map[string]string) set
 	}
 	if v, ok := posted["DEVICE_NETWORKS"]; ok {
 		p.Networks = v
+		p.NetworksStored = false
 	}
 	if v, ok := posted["MQTT_URL"]; ok {
 		url = v
@@ -133,7 +136,7 @@ func (h *handler) setupData(r *http.Request, posted, errs map[string]string) set
 	if posted != nil {
 		_, p.Scan = posted["scan"] // a refused form keeps the box as it was posted
 	} else {
-		p.Scan = p.Networks != "" // nothing to scan: no promise of a scan
+		p.Scan = scanFitsOnce(p.Networks) // nothing to scan, or a range one scan cannot cover: no promise of a scan
 	}
 	return p
 }
@@ -223,8 +226,11 @@ func (h *handler) setupFinish(w http.ResponseWriter, r *http.Request) {
 	if err == nil && extra["scan"] == "1" && h.d.Discovery != nil {
 		err = h.setupScanCheck(values) // before anything is saved: a scan that cannot run ends nothing
 	}
-	if err == nil && h.setupStartsSimple() {
-		values["UI_MODE"] = config.UIModeSimple
+	if err == nil {
+		var simple bool
+		if simple, err = h.setupStartsSimple(r.Context()); simple {
+			values["UI_MODE"] = config.UIModeSimple
+		}
 	}
 	if err == nil && len(values) > 0 {
 		_, err = h.d.SysConfig.Apply(r.Context(), sysconfig.Request{Actor: actor(r), Values: values, StepUp: h.sysStepUp(r), Audit: h.d.Recorder})
@@ -277,6 +283,27 @@ func (h *handler) setupScanCheck(values map[string]string) error {
 	return nil
 }
 
+// scanFitsOnce reports whether the field holds a network and every IPv4 range in it fits one scan, the same test
+// setupScanRanges applies. The field may hold the container's value, which can be far wider than a scan (#1693).
+func scanFitsOnce(networks string) bool {
+	any := false
+	for _, c := range strings.Split(networks, ",") {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		pf, err := netip.ParsePrefix(c)
+		if err != nil {
+			return false
+		}
+		if pf.Addr().Is4() && !discovery.FitsOneScan(pf) {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
 // setupScanRanges are the stored device networks a scan may cover: IPv4, at most /22 each.
 func setupScanRanges(state []sysconfig.FieldState) []netip.Prefix {
 	var out []netip.Prefix
@@ -319,18 +346,29 @@ func setupSecretHint(stored bool) string {
 	return "not set"
 }
 
+// installIsNew is the one rule for a new installation (#1693): the setup never ran and there is no device. The device
+// networks do not decide it (the container may set them from the first start), and an upgraded installation, which
+// already holds devices, is not new (S17). The dashboard sends an admin to the setup by it and the setup stores Simple
+// by it.
+func installIsNew(done bool, devices int) bool { return !done && devices == 0 }
+
 // setupStartsSimple says whether finishing the setup stores Simple mode (#1051): a new installation starts in Simple.
 // Not when the container configuration fixes the mode (the setting's own lock, the one Apply checks: Apply refuses a
-// whole request that names a locked setting, and the configured mode wins), and not when the setup ran before (an
-// upgraded installation keeps its mode, and the setup opened again by its address does not undo a choice).
-func (h *handler) setupStartsSimple() bool {
+// whole request that names a locked setting, and the configured mode wins), and not when the installation is not new
+// (installIsNew): an upgraded installation keeps its mode, and the setup opened again by its address does not undo a
+// choice. The inventory is read from the stored records; a failed read ends the setup instead of guessing a mode.
+func (h *handler) setupStartsSimple(ctx context.Context) (bool, error) {
 	if h.d.Setup.Done() {
-		return false
+		return false, nil
+	}
+	devs, err := h.d.Inventory.List(ctx)
+	if err != nil || !installIsNew(false, len(devs)) {
+		return false, err
 	}
 	for _, st := range h.d.SysConfig.State() {
 		if st.Key == "UI_MODE" {
-			return !st.Locked
+			return !st.Locked, nil
 		}
 	}
-	return false
+	return false, nil
 }

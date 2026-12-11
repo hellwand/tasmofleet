@@ -2,14 +2,18 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hellwand/tasmofleet/internal/auth"
+	"github.com/hellwand/tasmofleet/internal/inventory"
+	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
 )
 
@@ -50,6 +54,7 @@ func setupHandlerEnvWith(t *testing.T, mutate func(*Deps, *fakeSetup)) (*env, *s
 	})
 	svc = svc2
 	fs.svc = svc
+	clear(e.inv.devs) // a fresh install holds no device; the base env seeds two
 	if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Clear: []string{"DEVICE_NETWORKS"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +256,28 @@ func TestSetupPreticksTheScanOnlyWithASuggestion(t *testing.T) {
 	}
 }
 
+// Why (#1693): a container that sets wide device networks now leads its first admin to the setup. The field holds
+// that stored value, so the scan must not be promised for a range one scan cannot cover (the first click on Finish
+// would be refused), and the page must not call the stored value a suggestion of this machine.
+func TestSetupDoesNotPretickAScanForAStoredWideNetwork(t *testing.T) {
+	e, svc, _ := setupHandlerEnvWith(t, func(d *Deps, _ *fakeSetup) { d.Discovery = &fakeDiscovery{} })
+	for _, tc := range []struct {
+		nets string
+		scan bool
+	}{{"10.0.0.0/16", false}, {"192.168.1.0/24,10.0.0.0/16", false}, {"192.168.1.0/24", true}, {"fd00::/48", true}} {
+		if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Values: map[string]string{"DEVICE_NETWORKS": tc.nets}}); err != nil {
+			t.Fatal(err)
+		}
+		_, body := e.do(t, "GET", "/setup", "admin", nil)
+		if got := scanBoxTicked(t, body); got != tc.scan {
+			t.Errorf("stored %s: scan ticked = %v, want %v", tc.nets, got, tc.scan)
+		}
+		if strings.Contains(body, "Suggested from this machine") || !strings.Contains(body, "Already set for this installation.") {
+			t.Errorf("stored %s is not a suggestion and must be labelled as set:\n%s", tc.nets, body)
+		}
+	}
+}
+
 func setupAccountBody(t *testing.T, d auth.SetupAccountData) string {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -312,6 +339,7 @@ func setupLockedEnv(t *testing.T, extraEnv ...string) (*env, *sysconfig.Service,
 	fs := &fakeSetup{}
 	e, svc, _, _ := sysEnvFull(t, true, func(d *Deps) { d.Setup = fs; modeFromSettings(d) }, extraEnv...)
 	fs.svc = svc
+	clear(e.inv.devs)
 	if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Clear: []string{"DEVICE_NETWORKS"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -350,23 +378,82 @@ func TestSetupStartsSimpleUnlessFixedOrDoneBefore(t *testing.T) {
 	}
 }
 
-// Why (#1378): an installation whose container already sets the device networks has nothing to be guided through,
-// so the admin is not sent to the setup (the dashboard asks NetworksConfigured). That is all the networks decide: the
-// setup is not done, so it is a new installation, and finishing it by its address starts Simple (#1051). Before, the
-// app's Done answered true for it and the first setup of such an installation ended in Full.
-func TestEnvironmentNetworksSkipTheRedirectButNotTheSimpleStart(t *testing.T) {
+// Why (#1693, follow-up of #1378): an installation whose container sets the device networks has them from the first
+// start, so the networks cannot tell a new installation from an old one. Before, the dashboard asked only for the
+// networks: such an admin was never sent to the setup, and the install never got the Simple default of a new
+// installation. What decides is the setup marker and the devices: no marker and no device is new, so the admin is sent
+// to the setup and finishing it stores Simple. An installation with devices and no marker is an upgrade (S17): it is not
+// sent into the setup, and finishing the setup by its address keeps its mode, as the settings of the upgrade are its own.
+func TestNewInstallIsTheMarkerAndTheDevicesNotTheNetworks(t *testing.T) {
+	networks := map[string]string{"DEVICE_NETWORKS": "192.168.7.0/24"}
+	finish := url.Values{"csrf": {"tok"}, "v.DEVICE_NETWORKS": {"192.168.7.0/24"}}
+
 	e, svc, fs := setupHandlerEnv(t)
-	if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Values: map[string]string{"DEVICE_NETWORKS": "192.168.7.0/24"}}); err != nil {
+	if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Values: networks}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.do(t, "GET", "/", "admin", nil); r.StatusCode != 303 || !strings.HasSuffix(r.Header.Get("Location"), "/setup") {
+		t.Fatalf("networks without a device: an admin is sent to the setup: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r, _ := e.do(t, "GET", "/", "operator", nil); r.StatusCode != 200 {
+		t.Fatalf("operators are never sent to the setup: %d", r.StatusCode)
+	}
+	if r, body := e.do(t, "POST", "/setup/finish", "admin", finish); r.StatusCode != 303 || !fs.done || svc.Snapshot().UIMode != "simple" {
+		t.Fatalf("networks without a device: setup %d, done %v, mode %q, want simple: %s", r.StatusCode, fs.done, svc.Snapshot().UIMode, body)
+	}
+	if r, _ := e.do(t, "GET", "/", "admin", nil); r.StatusCode != 200 {
+		t.Fatalf("after the setup the dashboard opens: %d", r.StatusCode)
+	}
+
+	e, svc, fs = setupHandlerEnv(t)
+	e.inv.devs[1] = model.Device{ID: 1, Name: "kitchen", Address: "10.0.0.1"}
+	if _, err := svc.Apply(context.Background(), sysconfig.Request{Actor: "t", Values: networks}); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := e.do(t, "GET", "/", "admin", nil); r.StatusCode != 200 {
-		t.Fatalf("an admin of an installation with device networks is not sent to the setup: %d %s", r.StatusCode, r.Header.Get("Location"))
+		t.Fatalf("networks and devices, no marker: an upgraded installation is not sent to the setup: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
-	if fs.done {
-		t.Fatal("the setup was never finished")
+	if r, body := e.do(t, "POST", "/setup/finish", "admin", finish); r.StatusCode != 303 || !fs.done || svc.Snapshot().UIMode != "full" {
+		t.Fatalf("networks and devices, no marker: setup %d, done %v, mode %q, want full: %s", r.StatusCode, fs.done, svc.Snapshot().UIMode, body)
 	}
-	if r, body := e.do(t, "POST", "/setup/finish", "admin", url.Values{"csrf": {"tok"}, "v.DEVICE_NETWORKS": {"192.168.7.0/24"}}); r.StatusCode != 303 || svc.Snapshot().UIMode != "simple" {
-		t.Fatalf("setup: %d, mode %q, want simple: %s", r.StatusCode, svc.Snapshot().UIMode, body)
+
+	// Without networks the setup is still needed, devices or not (the rule before #1693).
+	e, _, _ = setupHandlerEnv(t)
+	e.inv.devs[1] = model.Device{ID: 1, Name: "kitchen", Address: "10.0.0.1"}
+	if r, _ := e.do(t, "GET", "/", "admin", nil); r.StatusCode != 303 {
+		t.Fatalf("no networks: an admin is sent to the setup: %d", r.StatusCode)
+	}
+}
+
+// unreadableInv makes the stored inventory unreadable on demand.
+type unreadableInv struct {
+	inventory.Service
+	fail atomic.Bool
+}
+
+func (l *unreadableInv) List(ctx context.Context) ([]model.Device, error) {
+	if l.fail.Load() {
+		return nil, errors.New("inventory unreadable")
+	}
+	return l.Service.List(ctx)
+}
+
+// Why (#1693): whether an installation is new is read from the stored devices. A failed read must not be answered by a
+// guess: the dashboard shows the error instead of the page or the setup, and finishing the setup stores nothing (no
+// mode, no marker), so a retry decides on the real inventory.
+func TestSetupDoesNotGuessWhenTheInventoryCannotBeRead(t *testing.T) {
+	var inv *unreadableInv
+	e, svc, fs := setupHandlerEnvWith(t, func(d *Deps, _ *fakeSetup) {
+		inv = &unreadableInv{Service: d.Inventory}
+		d.Inventory = inv
+	})
+	inv.fail.Store(true)
+	if r, _ := e.do(t, "GET", "/", "admin", nil); r.StatusCode != 500 {
+		t.Fatalf("dashboard with an unreadable inventory: %d, want the error page", r.StatusCode)
+	}
+	finish := url.Values{"csrf": {"tok"}, "v.DEVICE_NETWORKS": {"192.168.7.0/24"}}
+	if r, _ := e.do(t, "POST", "/setup/finish", "admin", finish); r.StatusCode != 500 || fs.done || svc.Snapshot().UIMode != "full" || len(svc.Snapshot().DeviceNetworks) != 0 {
+		t.Fatalf("finish with an unreadable inventory: %d, done %v, mode %q, networks %v: it must store nothing", r.StatusCode, fs.done, svc.Snapshot().UIMode, svc.Snapshot().DeviceNetworks)
 	}
 }
 

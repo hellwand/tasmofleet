@@ -190,7 +190,9 @@ test("users: the list puts you first, then everybody by name", async ({ page }) 
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.goto(local.url + "/users");
   const users = async () => (await page.locator(".urow .urow-name > span:first-child").allTextContents()).map((s) => s.trim());
-  await expect.poll(users).toEqual(["breakglass", "amy", "bob"]);
+  // adam is the trusted-header admin the stack signed in to finish its setup (startApp, #1693): a header account is
+  // listed once it has been seen
+  await expect.poll(users).toEqual(["breakglass", "adam", "amy", "bob"]);
   await expect(page.locator("table")).toHaveCount(0);
 });
 

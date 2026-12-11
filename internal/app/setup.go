@@ -21,8 +21,9 @@ func newSetupService(sys *sysconfig.Service) *setupService {
 }
 
 // Done: the setup was finished or skipped (the stored marker), nothing else. Device networks that the environment
-// sets do not make a new installation old: whether networks are configured is NetworksConfigured, which the
-// dashboard asks so that an installation configured by environment is not pushed into the setup (#1378).
+// sets do not make a new installation old: NetworksConfigured keeps an upgraded installation that holds devices
+// out of the setup. Whether an installation is new is installIsNew in internal/web/setup.go (no marker and no
+// device); the networks alone do not decide it (#1693).
 func (s *setupService) Done() bool { return s.sys.SetupDone() }
 
 func (s *setupService) Finish(ctx context.Context, actor string) error {

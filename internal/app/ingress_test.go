@@ -113,10 +113,24 @@ func TestIngressListenerNextToTheDirectOne(t *testing.T) {
 
 	in, dir := "http://"+ingress, "http://"+direct
 	// The Home Assistant admin is a TasmoFleet admin on ingress, under the ingress path.
-	r := call(t, supervisor, http.MethodGet, in+"/", nil, map[string]string{
+	// The container sets the device networks and holds no device: that is a new installation (#1693), so the first
+	// admin is sent to the setup, and the page opens after it is finished through its own form.
+	haAdmin := map[string]string{
 		"X-Remote-User-Id": haHeaders["X-Remote-User-Id"], "X-Remote-User-Display-Name": "Anna Admin",
 		"X-Remote-User-Groups": haHeaders["X-Remote-User-Groups"], "X-Ingress-Path": "/api/hassio_ingress/tok",
-	})
+	}
+	if r := call(t, supervisor, http.MethodGet, in+"/", nil, haAdmin); r.code != http.StatusSeeOther || !strings.HasSuffix(r.loc, "/setup") {
+		t.Fatalf("ingress, HA admin of a new installation: %d %q, want the setup", r.code, r.loc)
+	}
+	setup := call(t, supervisor, http.MethodGet, in+"/setup", nil, haAdmin)
+	sm := csrfField.FindStringSubmatch(setup.body)
+	if setup.code != http.StatusOK || sm == nil {
+		t.Fatalf("ingress /setup: %d, no CSRF token in the page", setup.code)
+	}
+	if r := call(t, supervisor, http.MethodPost, in+"/setup/finish", url.Values{"csrf": {sm[1]}}, haAdmin); r.code != http.StatusSeeOther {
+		t.Fatalf("ingress, finishing the setup: %d %s", r.code, r.body)
+	}
+	r := call(t, supervisor, http.MethodGet, in+"/", nil, haAdmin)
 	if r.code != http.StatusOK || !strings.Contains(r.body, "Anna Admin") || !strings.Contains(r.body, `href="/api/hassio_ingress/tok/`) {
 		t.Fatalf("ingress, HA admin: %d (ingress path links: %v)", r.code, strings.Contains(r.body, "/api/hassio_ingress/tok/"))
 	}

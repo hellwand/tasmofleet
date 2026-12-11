@@ -109,7 +109,9 @@ templ setupView(p setupPage) {
 				} else {
 					<span class="ufield-help">
 						TasmoFleet only talks to devices inside these networks.
-						if p.Suggested != "" {
+						if p.NetworksStored {
+							Already set for this installation.
+						} else if p.Suggested != "" && p.Networks == p.Suggested {
 							Suggested from this machine’s network interfaces: nothing is configured until you finish.
 						}
 					</span>
