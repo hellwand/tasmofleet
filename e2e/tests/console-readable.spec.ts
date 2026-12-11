@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { lowContrast, ratio, textRuns } from "../support/contrast";
+import { flatColours, lowContrast, ratio, textRuns } from "../support/contrast";
 import { smallTargets } from "../support/layout";
 import { test, expect } from "../support/fixtures";
 import { App, Devenv, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
@@ -43,27 +43,6 @@ async function openConsole(page: Page, width: number, scheme: "light" | "dark", 
   }
   await page.goto(app.url + consolePath + query);
   await expect(page.locator(".console")).toBeVisible();
-}
-
-type RGB = [number, number, number];
-
-/**
- * flatColours paints the colours of the elements, in order, on one white canvas pixel and returns what is left: the
- * colour a person sees when the later ones are translucent layers on the earlier ones. A colour with alpha (the prompt's
- * fill, the placeholder) is read by the browser, not computed here.
- */
-async function flatColours(page: Page, layers: string[]): Promise<RGB> {
-  return page.evaluate((cols) => {
-    const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
-    c.fillStyle = "#fff";
-    c.fillRect(0, 0, 1, 1);
-    for (const col of cols) {
-      c.fillStyle = "#000";
-      c.fillStyle = col;
-      c.fillRect(0, 0, 1, 1);
-    }
-    return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3) as [number, number, number];
-  }, layers);
 }
 
 /** styleOf reads computed colours of the first element matching sel (pseudo as in getComputedStyle). */

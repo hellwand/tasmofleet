@@ -157,9 +157,12 @@
   --color-console-rule: rgba(255, 255, 255, 0.08);
   --color-console-line: rgba(255, 255, 255, 0.14);
 
-  /* focus: one ring; inside a clipping container the offset is calc(-1 * var(--focus-offset)) */
+  /* focus: one ring; inside a clipping container it is 3 px wide and its offset is minus its width, so it lies fully in
+     the box and is as large as a 2 px perimeter (WCAG 2.4.13, #1269); a rule sets outline-width after the outline */
   --focus-ring: 2px solid var(--color-accent);
   --focus-offset: 2px;
+  --focus-inside-width: 3px;
+  --focus-inside-offset: calc(-1 * var(--focus-inside-width));
 
   /* motion: transitions and the live dot; keyframe durations of spinners, busy pulses and shimmer stay with their component */
   --dur-fast: 0.12s; /* hover, press, chevrons */
@@ -188,33 +191,33 @@
   --color-border-strong: #c2c9d0;
   --color-control-border: #808a94;
   --color-text: #13171c;
-  --color-text-2: #48535e;
-  --color-text-3: #5c6772;
-  --color-accent: oklch(0.5 0.13 250);
-  --color-accent-hover: oklch(0.44 0.13 250);
+  --color-text-2: #47525d;
+  --color-text-3: #47525d;
+  --color-accent: oklch(0.44 0.13 250);
+  --color-accent-hover: oklch(0.38 0.13 250);
   --color-accent-bg: oklch(0.95 0.025 250);
-  --color-accent-fg: oklch(0.45 0.13 250);
+  --color-accent-fg: oklch(0.425 0.13 250);
   --color-on-accent: #fff;
   --color-ok: oklch(0.63 0.14 155);
-  --color-ok-fg: oklch(0.44 0.1 155);
+  --color-ok-fg: oklch(0.42 0.1 155);
   --color-ok-bg: oklch(0.95 0.035 155);
   --color-warn: oklch(0.76 0.14 75);
-  --color-warn-fg: oklch(0.47 0.1 65);
+  --color-warn-fg: oklch(0.44 0.1 65);
   --color-warn-bg: oklch(0.96 0.045 85);
   --color-danger: oklch(0.58 0.19 27);
-  --color-danger-fg: oklch(0.49 0.17 27);
+  --color-danger-fg: oklch(0.45 0.17 27);
   --color-danger-bg: oklch(0.96 0.025 27);
-  --color-danger-solid: oklch(0.52 0.19 27);
+  --color-danger-solid: oklch(0.485 0.19 27);
   --color-danger-solid-hover: oklch(
-    0.47 0.19 27
-  ); /* #1266: the hovered and pressed fill, 7.57:1 under the white label */
+    0.435 0.19 27
+  ); /* #1266: the hovered and pressed fill, a step of 0.05 darker than the base, above 7:1 under the white label */
   --color-knob: #fff; /* switch knobs (#1267: dark in the dark theme, 3:1 on every track) */
   --color-neutral: #98a1ab;
-  --color-neutral-fg: #4f5964;
+  --color-neutral-fg: #464f5a;
   --color-neutral-bg: #eceff2;
   --color-term-bg: #12161b;
   --color-term-fg: #d3d9df;
-  --color-term-dim: #8b95a1;
+  --color-term-dim: #99a3af;
   --color-term-cmd: #93c3ff;
   --color-term-err: #ff9d8f;
   --color-grip-hover: color-mix(in oklab, var(--color-accent) 30%, transparent);
@@ -238,9 +241,9 @@
     --color-control-border: #68737f;
     --color-text: #e4e7ea;
     --color-text-2: #a9b2bb;
-    --color-text-3: #939da7;
-    --color-accent: oklch(0.7 0.12 250);
-    --color-accent-hover: oklch(0.77 0.11 250);
+    --color-text-3: #a1abb5;
+    --color-accent: oklch(0.715 0.12 250);
+    --color-accent-hover: oklch(0.785 0.11 250);
     --color-accent-bg: oklch(0.27 0.05 250);
     --color-accent-fg: oklch(0.8 0.1 250);
     --color-on-accent: #0b1015;
@@ -253,8 +256,8 @@
     --color-danger: oklch(0.68 0.18 25);
     --color-danger-fg: oklch(0.8 0.13 25);
     --color-danger-bg: oklch(0.29 0.07 25);
-    --color-danger-solid: oklch(0.55 0.17 25);
-    --color-danger-solid-hover: oklch(0.47 0.17 25);
+    --color-danger-solid: oklch(0.485 0.17 25);
+    --color-danger-solid-hover: oklch(0.435 0.17 25);
     --color-knob: #0b1015;
     --color-neutral: #6b7581;
     --color-neutral-fg: #b0b8c1;
@@ -281,9 +284,9 @@
   --color-control-border: #68737f;
   --color-text: #e4e7ea;
   --color-text-2: #a9b2bb;
-  --color-text-3: #939da7;
-  --color-accent: oklch(0.7 0.12 250);
-  --color-accent-hover: oklch(0.77 0.11 250);
+  --color-text-3: #a1abb5;
+  --color-accent: oklch(0.715 0.12 250);
+  --color-accent-hover: oklch(0.785 0.11 250);
   --color-accent-bg: oklch(0.27 0.05 250);
   --color-accent-fg: oklch(0.8 0.1 250);
   --color-on-accent: #0b1015;
@@ -296,8 +299,8 @@
   --color-danger: oklch(0.68 0.18 25);
   --color-danger-fg: oklch(0.8 0.13 25);
   --color-danger-bg: oklch(0.29 0.07 25);
-  --color-danger-solid: oklch(0.55 0.17 25);
-  --color-danger-solid-hover: oklch(0.47 0.17 25);
+  --color-danger-solid: oklch(0.485 0.17 25);
+  --color-danger-solid-hover: oklch(0.435 0.17 25);
   --color-knob: #0b1015;
   --color-neutral: #6b7581;
   --color-neutral-fg: #b0b8c1;
@@ -625,7 +628,8 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-offset));
+  outline-offset: var(--focus-inside-offset);
+  outline-width: var(--focus-inside-width);
   border-color: var(--color-accent);
 }
 input[disabled],
@@ -1067,7 +1071,8 @@ th .sortlink:hover {
 .menu button:focus-visible,
 .rowmenu-body a:focus-visible,
 .rowmenu-body button:focus-visible {
-  outline-offset: calc(-1 * var(--focus-offset));
+  outline-offset: var(--focus-inside-offset);
+  outline-width: var(--focus-inside-width);
 }
 .menu a[aria-current="page"],
 .rowmenu-body [aria-current="true"] {
@@ -2337,7 +2342,8 @@ button.chip-x {
   }
   .colhandle:focus-visible {
     outline: var(--focus-ring);
-    outline-offset: calc(-1 * var(--focus-offset));
+    outline-offset: var(--focus-inside-offset);
+    outline-width: var(--focus-inside-width);
     border-radius: var(--r-mark);
   }
   body.is-resizing {
@@ -3191,7 +3197,8 @@ a.sb-i:hover {
 }
 /* a focused link inside a clipping item keeps its ring inside the item */
 .sb-wide .sb-link:focus-visible {
-  outline-offset: calc(-1 * var(--focus-offset));
+  outline-offset: var(--focus-inside-offset);
+  outline-width: var(--focus-inside-width);
 }
 
 /* the Live label: one of three, by the stream's state */
@@ -4504,7 +4511,8 @@ button.btn[aria-disabled="true"]:focus-visible {
 }
 .useg input:focus-visible + span {
   outline: var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-offset));
+  outline-offset: var(--focus-inside-offset);
+  outline-width: var(--focus-inside-width);
 }
 /* phones: a short choice ("On") is as wide as it is tall, a touch target in both directions */
 @media (max-width: 44.99rem) {
@@ -8211,7 +8219,7 @@ tr.is-saved > td {
 /* the terminal keeps its own colours in both themes: the global placeholder grey (text-2) is
    nearly invisible on it in light mode */
 .console-form input::placeholder {
-  color: color-mix(in srgb, var(--color-term-fg) 62%, transparent);
+  color: color-mix(in srgb, var(--color-term-fg) 75%, transparent);
   opacity: 1;
 }
 .console-form .console-send {
@@ -9094,7 +9102,8 @@ nav.crumbs a {
   inset: 0;
 }
 .upd-row-pick:focus-visible {
-  outline-offset: calc(-1 * var(--focus-offset));
+  outline-offset: var(--focus-inside-offset);
+  outline-width: var(--focus-inside-width);
 }
 .upd-row > :not(.upd-row-pick) {
   position: relative;

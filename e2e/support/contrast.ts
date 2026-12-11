@@ -35,6 +35,25 @@ export async function contrast(page: Page, fg: string, bg: string): Promise<numb
   return ratio(a as RGB, b as RGB);
 }
 
+/**
+ * flatColours paints the colours of the elements, in order, on one white canvas pixel and returns what is left: the
+ * colour a person sees when the later ones are translucent layers on the earlier ones. A colour with alpha (the prompt's
+ * fill, the placeholder) is read by the browser, not computed here.
+ */
+export async function flatColours(page: Page, layers: string[]): Promise<RGB> {
+  return page.evaluate((cols) => {
+    const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, 1, 1);
+    for (const col of cols) {
+      c.fillStyle = "#000";
+      c.fillStyle = col;
+      c.fillRect(0, 0, 1, 1);
+    }
+    return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3) as [number, number, number];
+  }, layers);
+}
+
 /** One run of text as the page paints it: its colour and the ground behind it with every ancestor's opacity in. */
 export interface TextRun {
   text: string;

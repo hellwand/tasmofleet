@@ -148,9 +148,18 @@ func TestTokensEqualThePrototype(t *testing.T) {
 	// (design-system.md "Deviations from the prototype" 13: --color-control-border, WCAG 1.4.11, #829; 14:
 	// --color-knob and --color-danger-solid-hover, WCAG 1.4.3 and 1.4.11, #1266 and #1267)
 	extra := map[string]bool{"--color-grip-hover": true, "--color-control-border": true, "--color-knob": true, "--color-danger-solid-hover": true}
+	// the tokens raised to 7:1 (WCAG 1.4.6, #1269, design-system.md deviation 15), by theme: their values are pinned by
+	// TestDesignSystemTokenTableEqualsStylesheet and e2e/tests/wcag-aaa.spec.ts, not copied here a third time
+	wcagAAA := map[string]map[string]bool{
+		"light": {"--color-text-2": true, "--color-text-3": true, "--color-accent": true, "--color-accent-hover": true, "--color-accent-fg": true, "--color-ok-fg": true, "--color-warn-fg": true, "--color-danger-fg": true, "--color-danger-solid": true, "--color-neutral-fg": true, "--color-term-dim": true},
+		"dark":  {"--color-text-3": true, "--color-accent": true, "--color-accent-hover": true, "--color-danger-solid": true},
+	}
 
 	for name, want := range pl {
 		if name == "color-scheme" {
+			continue
+		}
+		if wcagAAA["light"][ourName(name)] {
 			continue
 		}
 		if got := light[ourName(name)]; got != want {
@@ -162,6 +171,9 @@ func TestTokensEqualThePrototype(t *testing.T) {
 			if dark[name] != want {
 				t.Errorf("dark color-scheme: %q, want %q", dark[name], want)
 			}
+			continue
+		}
+		if wcagAAA["dark"][ourName(name)] {
 			continue
 		}
 		if got := dark[ourName(name)]; got != want {
@@ -396,6 +408,23 @@ func outsideTokens(t *testing.T, fn func(r cssRule, d cssDecl)) {
 	}
 }
 
+// widthAfter reports whether rule r sets outline-width to want after (the outline-offset of an
+// inside ring) and after any outline shorthand, so the shorthand cannot reset it.
+func widthAfter(r cssRule, want string) bool {
+	last := -1
+	for i, x := range r.decls {
+		if x.prop == "outline" {
+			last = i
+		}
+	}
+	for i, x := range r.decls {
+		if x.prop == "outline-width" && stripImportant(x.val) == want && i > last {
+			return true
+		}
+	}
+	return false
+}
+
 func stripImportant(v string) string { return strings.TrimSpace(strings.TrimSuffix(v, "!important")) }
 
 // splitTop splits v at the commas that are not inside parentheses.
@@ -426,7 +455,7 @@ var (
 	zLiteralRe      = regexp.MustCompile(`^-?\d+$`)
 	shadowTokenRe   = regexp.MustCompile(`^var\(--shadow-[\w-]+\)$`)
 	ringTokenRe     = regexp.MustCompile(`^var\(--focus-ring\)$`)
-	offsetTokenRe   = regexp.MustCompile(`^(?:var\(--focus-offset\)|calc\(-1 \* var\(--focus-offset\)\))$`)
+	offsetTokenRe   = regexp.MustCompile(`^(?:var\(--focus-offset\)|var\(--focus-inside-offset\))$`)
 	radiusTokenRe   = regexp.MustCompile(`var\(--r-[\w-]+\)`)
 	focusSelectorRe = regexp.MustCompile(`:focus(?:-visible|-within)?\b`)
 )
@@ -592,6 +621,10 @@ func TestStylesheetWritesTokens(t *testing.T) {
 		})
 	})
 
+	// Why: a ring inside a clipping container (the offset is negative) is smaller than a 2 px perimeter of the box, so
+	// WCAG 2.4.13 (#1269) wants it 3 px wide. One token pair draws it: the offset is minus the width, so a rule cannot
+	// take the wide offset and keep the 2 px width, or the other way round. The width comes after the `outline`
+	// shorthand of the same rule, which would reset it. Outside rings stay on --focus-ring and --focus-offset.
 	t.Run("one focus ring", func(t *testing.T) {
 		outsideTokens(t, func(r cssRule, d cssDecl) {
 			if !focusSelectorRe.MatchString(r.header) {
@@ -605,10 +638,25 @@ func TestStylesheetWritesTokens(t *testing.T) {
 				}
 			case "outline-offset":
 				if !offsetTokenRe.MatchString(v) {
-					report(t, r, d, "a focus offset that is not var(--focus-offset) or its negative (inside a clipping container)")
+					report(t, r, d, "a focus offset that is not var(--focus-offset) or var(--focus-inside-offset) (inside a clipping container)")
+				}
+				if v == "var(--focus-inside-offset)" && !widthAfter(r, "var(--focus-inside-width)") {
+					report(t, r, d, "an inside ring without outline-width: var(--focus-inside-width) after the outline (WCAG 2.4.13: 3 px inside)")
+				}
+			case "outline-width":
+				if v != "var(--focus-inside-width)" {
+					report(t, r, d, "an outline width other than var(--focus-inside-width) in a focus rule")
 				}
 			}
 		})
+		css := readRepoFile(t, "static/app.css")
+		base := cssDecls(t, css, baseHeader)
+		if base["--focus-inside-width"] != "3px" {
+			t.Errorf("--focus-inside-width = %q, want 3px (WCAG 2.4.13, #1269)", base["--focus-inside-width"])
+		}
+		if base["--focus-inside-offset"] != "calc(-1 * var(--focus-inside-width))" {
+			t.Errorf("--focus-inside-offset = %q, want minus the inside width", base["--focus-inside-offset"])
+		}
 	})
 
 	// Why: a font size written as a literal is how the stylesheet got six heading sizes and eleven rem

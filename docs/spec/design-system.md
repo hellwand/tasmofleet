@@ -56,30 +56,30 @@ fails on any difference.
 | `--color-border-strong` | `#c2c9d0` | `#3a424b` |
 | `--color-control-border` | `#808a94` | `#68737f` |
 | `--color-text` | `#13171c` | `#e4e7ea` |
-| `--color-text-2` | `#48535e` | `#a9b2bb` |
-| `--color-text-3` | `#5c6772` | `#939da7` |
-| `--color-accent` | `oklch(0.5 0.13 250)` | `oklch(0.7 0.12 250)` |
-| `--color-accent-hover` | `oklch(0.44 0.13 250)` | `oklch(0.77 0.11 250)` |
+| `--color-text-2` | `#47525d` | `#a9b2bb` |
+| `--color-text-3` | `#47525d` | `#a1abb5` |
+| `--color-accent` | `oklch(0.44 0.13 250)` | `oklch(0.715 0.12 250)` |
+| `--color-accent-hover` | `oklch(0.38 0.13 250)` | `oklch(0.785 0.11 250)` |
 | `--color-accent-bg` | `oklch(0.95 0.025 250)` | `oklch(0.27 0.05 250)` |
-| `--color-accent-fg` | `oklch(0.45 0.13 250)` | `oklch(0.8 0.1 250)` |
+| `--color-accent-fg` | `oklch(0.425 0.13 250)` | `oklch(0.8 0.1 250)` |
 | `--color-on-accent` | `#fff` | `#0b1015` |
 | `--color-ok` | `oklch(0.63 0.14 155)` | `oklch(0.72 0.15 155)` |
-| `--color-ok-fg` | `oklch(0.44 0.1 155)` | `oklch(0.8 0.13 155)` |
+| `--color-ok-fg` | `oklch(0.42 0.1 155)` | `oklch(0.8 0.13 155)` |
 | `--color-ok-bg` | `oklch(0.95 0.035 155)` | `oklch(0.27 0.05 155)` |
 | `--color-warn` | `oklch(0.76 0.14 75)` | `oklch(0.8 0.14 80)` |
-| `--color-warn-fg` | `oklch(0.47 0.1 65)` | `oklch(0.85 0.12 85)` |
+| `--color-warn-fg` | `oklch(0.44 0.1 65)` | `oklch(0.85 0.12 85)` |
 | `--color-warn-bg` | `oklch(0.96 0.045 85)` | `oklch(0.29 0.05 75)` |
 | `--color-danger` | `oklch(0.58 0.19 27)` | `oklch(0.68 0.18 25)` |
-| `--color-danger-fg` | `oklch(0.49 0.17 27)` | `oklch(0.8 0.13 25)` |
+| `--color-danger-fg` | `oklch(0.45 0.17 27)` | `oklch(0.8 0.13 25)` |
 | `--color-danger-bg` | `oklch(0.96 0.025 27)` | `oklch(0.29 0.07 25)` |
-| `--color-danger-solid` | `oklch(0.52 0.19 27)` | `oklch(0.55 0.17 25)` |
-| `--color-danger-solid-hover` | `oklch(0.47 0.19 27)` | `oklch(0.47 0.17 25)` |
+| `--color-danger-solid` | `oklch(0.485 0.19 27)` | `oklch(0.485 0.17 25)` |
+| `--color-danger-solid-hover` | `oklch(0.435 0.19 27)` | `oklch(0.435 0.17 25)` |
 | `--color-neutral` | `#98a1ab` | `#6b7581` |
-| `--color-neutral-fg` | `#4f5964` | `#b0b8c1` |
+| `--color-neutral-fg` | `#464f5a` | `#b0b8c1` |
 | `--color-neutral-bg` | `#eceff2` | `#242a31` |
 | `--color-term-bg` | `#12161b` | `#090c0f` |
 | `--color-term-fg` | `#d3d9df` | same |
-| `--color-term-dim` | `#8b95a1` | same |
+| `--color-term-dim` | `#99a3af` | same |
 | `--color-term-cmd` | `#93c3ff` | same |
 | `--color-term-err` | `#ff9d8f` | same |
 | `--color-grip-hover` | `color-mix(in oklab, var(--color-accent) 30%, transparent)` | `color-mix(in oklab, var(--color-accent) 30%, transparent)` |
@@ -118,12 +118,12 @@ shadow, layer above 4, transition duration, radius or focus ring written as a li
 | Bars | `--sb-line` 32px (status bar row; 44px on phones), `--sb-h` (row + safe area), `--header-h` (sticky header with sub-navigation) |
 | Overlay | `--color-scrim: rgb(10 14 18)`, `--backdrop: color-mix(in srgb, var(--color-scrim) 50%, transparent)` for every `::backdrop` (drawer and dialogs alike); the scrollbar gutter behind a modal paints `color-mix(in srgb, var(--color-bg) 50%, var(--color-scrim))`, which is what the backdrop would make of the page colour |
 | On colours | `--color-on-danger: #fff` (text on `--color-danger-solid` and `--color-danger-solid-hover`), both themes. `--color-knob` (switch knobs) is not here: it is `#fff` in light and `#0b1015` in dark, so it is a row of the Tokens table (Deviation 14) |
-| Focus | `--focus-ring: 2px solid var(--color-accent)`, `--focus-offset: 2px`: every `:focus-visible` and `:focus-within` rule writes `outline: var(--focus-ring)`. Inside a clipping container and on text fields the ring sits inside, `outline-offset: calc(-1 * var(--focus-offset))`. The outlines that mark a state, not focus (an invalid label or checkbox in `--color-danger`, a locked checkbox in `--color-text-3`), are not the ring |
+| Focus | `--focus-ring: 2px solid var(--color-accent)`, `--focus-offset: 2px`, `--focus-inside-width: 3px`, `--focus-inside-offset: calc(-1 * var(--focus-inside-width))`: every `:focus-visible` and `:focus-within` rule writes `outline: var(--focus-ring)`. Inside a clipping container and on text fields the ring sits inside and is 3 px wide, `outline-offset: var(--focus-inside-offset)` and `outline-width: var(--focus-inside-width)` after the `outline` (WCAG 2.4.13: a 2 px ring inside the box is smaller than a 2 px perimeter around it; #1269); outside rings stay 2 px. The outlines that mark a state, not focus (an invalid label or checkbox in `--color-danger`, a locked checkbox in `--color-text-3`), are not the ring |
 | Motion | `--dur-fast: 0.12s` (hover, press, chevrons), `--dur-base: 0.15s` (switch knob, status bar chevron), `--dur-slow: 0.6s` (progress width), `--pulse: 1.6s` (live dot). The three durations are `0s` under `prefers-reduced-motion`, so every transition that reads them stops; `--pulse` is not, the live dot's animation is turned off by its own rule. Component-local keyframe durations stay literal: `0.8s` spinners, `0.9s` and `2.4s` busy pulses, `1.4s` shimmer, `1s` indeterminate bar, `0.01s` the busy indicator's delayed show |
 | Marks | `--r-mark: 2px` |
 | Other | `--lh-tight` 1.15, `--grid-cols` 12, `--busy-ring` (the busy indicator's ring), `--stick-h` (the compact sticky head line, see Sticky page heads) |
 
-The focus ring is held to HIG and WCAG in [design-references.md](design-references.md), rows 55 to 58: inputs and a ring inside a clipping container (rows 55 and 56) are weaker than the reference; focus hidden by the fixed bars and by pinned table columns is done (rows 57 and 58, #1274, #1275). Focus is kept clear of the sticky header and the fixed status bar by the root's `scroll-padding-block: var(--header-h) calc(var(--sb-h) + var(--sp-8))` (row 57, #1274); a target's own `scroll-margin` adds to it, so none writes a bar's height again. A strip that scrolls sideways (the tab rows, the filter chips) keeps a tab or chip that takes keyboard focus whole and clear of its fade the same way: `scroll-padding-inline: var(--sp-32)`, the fade's width, and a `focusin` handler in `tabs.js` that scrolls it into view (#1274); the browser alone leaves a half-visible one where it is.
+The focus ring is held to HIG and WCAG in [design-references.md](design-references.md), rows 55 to 58: inputs and the ring inside a clipping container (rows 55 and 56) are 3 px inside since 0.59.0 (#1269); focus hidden by the fixed bars and by pinned table columns is done (rows 57 and 58, #1274, #1275). Focus is kept clear of the sticky header and the fixed status bar by the root's `scroll-padding-block: var(--header-h) calc(var(--sb-h) + var(--sp-8))` (row 57, #1274); a target's own `scroll-margin` adds to it, so none writes a bar's height again. A strip that scrolls sideways (the tab rows, the filter chips) keeps a tab or chip that takes keyboard focus whole and clear of its fade the same way: `scroll-padding-inline: var(--sp-32)`, the fade's width, and a `focusin` handler in `tabs.js` that scrolls it into view (#1274); the browser alone leaves a half-visible one where it is.
 
 No element is a size container (F3 as built): `cqw` in `--page-pad` resolves against the viewport
 width including the scrollbar, which is what the prototype's root measures, and fixed elements
@@ -1032,3 +1032,4 @@ The structure deviations S1-S7 (numbered in the design port plan, which is not i
     (#829, #860). The radio cards `.rcard` keep `--color-border` (1.29:1) outside the update flow; inside it the release
     choice, the When card and the build choice use the control border (#1135). Open: the other `.rcard` (sign-in method) is below 3:1 still.
 14. `--color-knob` and `--color-danger-solid-hover` are not in the prototype, and `--color-knob` is a theme token. The prototype's white knob is 2.66:1 on the dark accent track and 1.89:1 on the dark warn track, below the 3:1 of WCAG 1.4.11 (#1267): the dark knob is `#0b1015` (7.18:1 on the accent, 3.96:1 on the off track, 12.06:1 on the warn track), the light knob stays `#fff`. The prototype fills a hovered or pressed danger-solid button with `--color-danger`, which gives its white label 3.13:1 in dark, below the 4.5:1 of WCAG 1.4.3 (#1266): the fill is the darker `--color-danger-solid-hover` (7.57:1 light, 7.47:1 dark). `TestTokensEqualThePrototype` lists both in its `extra` map; `TestDesignSystemTokenTableEqualsStylesheet` checks both theme values against the Tokens table, which is what covers `--color-knob` now that it is not on the base `:root` block.
+15. The text, link and fill pairs of design-references.md rows 29 to 43 are raised from AA to the 7:1 of WCAG 1.4.6 (#1269), so these tokens differ from the prototype: light `--color-text-2`, `--color-text-3`, `--color-accent`, `--color-accent-hover`, `--color-accent-fg`, `--color-ok-fg`, `--color-warn-fg`, `--color-danger-fg`, `--color-danger-solid`, `--color-neutral-fg`, `--color-term-dim`; dark `--color-text-3`, `--color-accent`, `--color-accent-hover`, `--color-danger-solid`; `--color-danger-solid-hover` (deviation 14) moves with its base, and the console placeholder is a 75 % mix of `--color-term-fg` (was 62 %). The hover fills keep today's step from their base (accent 0.06 light and 0.07 dark, danger-solid 0.05) and the label on them stays above 7:1. `TestTokensEqualThePrototype` lists the token names per theme in its `wcagAAA` maps and compares nothing else of them; their values are pinned by `TestDesignSystemTokenTableEqualsStylesheet` (the Tokens table above) and the pairs by `e2e/tests/wcag-aaa.spec.ts`. The ring inside a clipping container is 3 px wide, `--focus-inside-width` and `--focus-inside-offset` (row 56), for the same criterion family (2.4.13); `design/v2` is not edited.
