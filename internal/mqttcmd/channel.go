@@ -281,9 +281,11 @@ func (c *Channel) doAll(ctx context.Context, d model.Device, cmd string, loose b
 	if err == nil && window > 0 {
 		more, err = c.moreReplies(ctx, w, req, loose, published, window) // the topic stays ours meanwhile
 	}
-	if len(owed) > 0 {
+	if len(owed) > 0 || hasPowerPart(req) {
 		// The Backlog ended on its quiet timer (or at BacklogMax) while parts still owe their reply: the part behind a
 		// Delay N answers N x 100 ms later. Keep the topic until it has come, or the next command takes it (#1362).
+		// A Backlog whose parts have all answered is held BacklogQuiet when it has a Power part: the stat/<t>/POWERn
+		// echo of its last Power part follows the RESULT and would answer the next Power command (#1696).
 		c.holdBacklogTail(d.Topic, w, req, owed, release)
 	} else {
 		c.setWaiter(d.Topic, nil)
@@ -403,9 +405,10 @@ func (c *Channel) holdUntilLate(topic string, w *waiter, req *request, release f
 }
 
 // holdBacklogTail is holdUntilLate for a Backlog that ended while owed parts had not answered (owedParts): on a failed
-// part, or on the quiet timer or at BacklogMax with a part behind a Delay still to run (#1362). The parts still run and
-// answer, each 200 ms apart by default and a Delay N later, so it drops every message that matches a part and starts the
-// window again: BacklogQuiet plus the Delay sum of the Backlog (backlogDelay) while an owed part has not answered, then
+// part, or on the quiet timer or at BacklogMax with a part behind a Delay still to run (#1362); and, with owed empty,
+// for a fully answered Backlog with a Power part, whose last echo may still come (hasPowerPart, #1696). The parts still
+// run and answer, each 200 ms apart by default and a Delay N later, so it drops every message that matches a part and
+// starts the window again: BacklogQuiet plus the Delay sum of the Backlog (backlogDelay) while an owed part has not answered, then
 // BacklogQuiet alone. It does not end on the last owed reply: a default Tasmota publishes stat/<t>/POWERn right after
 // the RESULT of a Power part (MqttPublishPowerState, SetOption90 0), and that echo would answer the next Power command.
 // BacklogMax from the start of the hold at the latest, or when the device goes offline or the channel closes. The topic
@@ -443,6 +446,18 @@ func (c *Channel) holdBacklogTail(topic string, w *waiter, req *request, owed []
 			}
 		}
 	}()
+}
+
+// hasPowerPart reports whether req is a Backlog with a Power part. A default Tasmota follows every Power part's reply,
+// a bare Power read included, with a plain stat/<t>/POWERn echo (powerEcho), which may come after the last part has
+// answered (#1696).
+func hasPowerPart(req *request) bool {
+	for _, sub := range req.backlog {
+		if sub.base == "power" {
+			return true
+		}
+	}
+	return false
 }
 
 // answered removes from owed the first part that m answers, matched strictly as collectBacklog's assign does: the loose

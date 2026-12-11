@@ -998,6 +998,56 @@ func TestBacklogSameRelayBeforeAndAfterADelayIsNotAnsweredByTheEcho(t *testing.T
 	}
 }
 
+// Why (#1696): when every part of a Backlog has answered, a default Tasmota (MqttPublishPowerState, SetOption90 0) still
+// follows the RESULT of its last Power part with a plain stat/<t>/POWER2 echo a few ms later. Released the moment the
+// RESULT comes, the topic is free before that echo, and the Power2 OFF sent next takes the stale ON as its answer: the
+// user sees and the audit records the relay on although it was just switched off.
+func TestBacklogFullyAnsweredIsNotFollowedByTheEchoOfItsLastPowerPart(t *testing.T) {
+	t.Parallel()
+	b := &fakeBus{}
+	var stale chan struct{}
+	b.onPub, stale = delayedPower2([]string{`{"TelePeriod":60}`}, 0) // every part answers at once, the echo 30 ms later
+	o := fast()
+	o.BacklogQuiet, o.BacklogMax = 300*time.Millisecond, 10*time.Second
+	o.ReplyWait = 3 * time.Second // Power2 OFF waits long enough to be answered by the stale echo, if it comes first
+	c := New(b, o)
+	if _, err := c.Do(t.Context(), plug(), "Backlog TelePeriod 60; Power2 ON"); err != nil {
+		t.Fatalf("backlog err = %v", err)
+	}
+	got, err := c.Do(t.Context(), plug(), "Power2 OFF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"POWER2":"OFF"}` {
+		t.Fatalf("Power2 OFF was answered by the echo of the Backlog's Power2 ON: %s", got)
+	}
+	<-stale
+}
+
+// Why (#1696): only a Power part is followed by an echo. A fully answered Backlog without one has nothing left to come,
+// so the topic is given back at once: holding it for BacklogQuiet would make every other command for the device wait.
+func TestBacklogWithoutAPowerPartReleasesTheTopicAtOnce(t *testing.T) {
+	t.Parallel()
+	b := &fakeBus{}
+	b.onPub = func(b *fakeBus, p pub) {
+		if p.command == "Backlog" {
+			go func() {
+				b.result(p.topic, `{"TelePeriod":60}`)
+				b.result(p.topic, `{"Hostname":"x"}`)
+			}()
+		}
+	}
+	o := fast()
+	o.BacklogQuiet, o.BacklogMax = 2*time.Second, 10*time.Second // a hold would keep the topic far beyond this test
+	c := New(b, o)
+	if _, err := c.Do(t.Context(), plug(), "Backlog TelePeriod 60; Hostname x"); err != nil {
+		t.Fatalf("backlog err = %v", err)
+	}
+	if len(c.sem("plug")) != 0 {
+		t.Fatal("the topic is still held after a fully answered Backlog without a Power part")
+	}
+}
+
 // Why (#274): WebPassword and MqttPassword echo the new secret in their RESULT, which travels on
 // stat/<topic>/RESULT. Nothing the channel returns may contain it.
 func TestSecretSettingRepliesAreScrubbed(t *testing.T) {
