@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,10 @@ type Device struct {
 
 	// OTAExcluded keeps the device out of every OTA batch (TasmoAdmin "isUpdatable" = 0).
 	OTAExcluded bool
+
+	// Environment is what the device is for (#1335): production, development or lab. TasmoFleet's own
+	// mark, never sent to the device; set only by an admin on the Edit page, production when not set.
+	Environment Environment
 
 	// MQTT is the detected MQTT capability. MQTT is an optional accelerator:
 	// every feature works over HTTP alone.
@@ -171,6 +176,23 @@ func (d Device) HasCredentials() bool { return d.HTTPPassword != "" }
 // question of every MQTT read and write (transport.Router) and of the identity reads over MQTT. Whether MQTT is usable
 // for it is transport.Choose's question, on the facts.
 func (d Device) OnOurBroker() bool { return d.MQTT == MQTTOurs && d.Topic != "" }
+
+// Environment is what a device is for (#1335). The store refuses any other value than the three below.
+type Environment string
+
+// Environments, in display order.
+const (
+	EnvProduction  Environment = "production"
+	EnvDevelopment Environment = "development"
+	EnvLab         Environment = "lab"
+)
+
+// Environments returns the environments in display order: the one list the inventory checks against
+// and the pages draw their options from.
+func Environments() []Environment { return []Environment{EnvProduction, EnvDevelopment, EnvLab} }
+
+// Valid reports whether e is one of Environments.
+func (e Environment) Valid() bool { return slices.Contains(Environments(), e) }
 
 // MQTTPasswordMode says where the MqttPassword for FileDownload/FileUpload comes from.
 type MQTTPasswordMode string

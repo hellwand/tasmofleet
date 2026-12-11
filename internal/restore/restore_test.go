@@ -386,6 +386,7 @@ func newFlowSpec(t *testing.T, version string, dec backup.Decoder, spec simulato
 		t.Fatalf("simulator Status 5: %v %s", err, raw5)
 	}
 	dev.MAC = strings.ToLower(s5.StatusNET.Mac)
+	dev.Environment = model.EnvProduction // dev stands for the stored record, which the tests write back with UpdateDevice
 	id, err := st.CreateDevice(t.Context(), dev)
 	if err != nil {
 		t.Fatal(err)
