@@ -290,6 +290,105 @@ func TestPhoneControlTokensAreTouchTargets(t *testing.T) {
 	}
 }
 
+// Why: a phone is read at arm's length, and Apple's Body is 17 pt, so 13 to 14 px text is the one size a person with
+// weak eyes cannot use there (#1271, row 16 of docs/spec/design-references.md). The scale is carried by the tokens, so
+// the phone :root rescales every rule at once; a size written into a component would drift. Desktop keeps its density,
+// the titles stay above the body, and WCAG 1.4.8 asks 1.5 for the body line and a heading is not set tighter than 1.3.
+func TestPhoneTypeTokens(t *testing.T) {
+	css := readRepoFile(t, "static/app.css")
+	desktop := cssDecls(t, css, baseHeader)
+	phone := cssDecls(t, css, "@media (max-width: 44.99rem) {\n  :root {")
+	var sizes string
+	for _, line := range strings.Split(readRepoFile(t, "../../docs/spec/design-system.md"), "\n") {
+		if strings.HasPrefix(line, "| Type sizes |") {
+			sizes = line
+		}
+	}
+	if sizes == "" {
+		t.Fatal("design-system.md has no Type sizes row")
+	}
+	wantDesktop := map[string]string{"--fs-base": "14px", "--fs-h2": "14px", "--fs-h2-sm": "13px", "--fs-h2-lg": "15px", "--fs-title-sm": "16px", "--fs-empty": "17px", "--fs-body": "13.5px", "--fs-ui": "13px", "--fs-meta": "12.5px", "--fs-small": "12px", "--fs-badge": "11.5px", "--fs-word": "18px"}
+	wantPhone := map[string]string{"--fs-base": "17px", "--fs-body": "17px", "--fs-ui": "17px", "--fs-h2": "17px", "--fs-h2-sm": "15px", "--fs-meta": "15px", "--fs-small": "13px", "--fs-badge": "12px", "--fs-h2-lg": "20px", "--fs-title-sm": "20px", "--fs-empty": "20px", "--fs-word": "20px"}
+	for name, want := range wantDesktop {
+		if desktop[name] != want {
+			t.Errorf("desktop %s = %q, want %q (a pointer reads at desktop density, it stays)", name, desktop[name], want)
+		}
+	}
+	for name, want := range wantPhone {
+		got, ok := phone[name]
+		if !ok || got != want {
+			t.Errorf("phone %s = %q, want %q (iOS Body 17, #1271)", name, got, want)
+		}
+		row := regexp.MustCompile("`" + regexp.QuoteMeta(name) + "` (\\d+(?:\\.\\d+)?px)(?: \\((\\d+px) on phones\\))?")
+		m := row.FindStringSubmatch(sizes)
+		if m == nil || m[1] != wantDesktop[name] || m[2] != want {
+			t.Errorf("design-system.md Type sizes row does not say %s %s (%s on phones)", name, wantDesktop[name], want)
+		}
+	}
+	// the titles that stay as they are on a phone are not in the phone block
+	for _, name := range []string{"--fs-h1", "--fs-auth", "--fs-error", "--fs-stat"} {
+		if v, ok := phone[name]; ok {
+			t.Errorf("phone :root sets %s = %q, the decision keeps it as on desktop", name, v)
+		}
+	}
+	for _, name := range []string{"--fs-h1", "--fs-h2-lg", "--fs-title-sm", "--fs-empty", "--fs-word"} {
+		v := phone[name]
+		if v == "" {
+			v = desktop[name]
+		}
+		px, _ := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
+		if px <= 17 {
+			t.Errorf("phone %s = %q is not above the 17px body: a title must stay larger than the text under it", name, v)
+		}
+	}
+	// WCAG 1.4.8: 1.5 for the body line (every rule that reads the token), headings and titles at 1.3
+	if desktop["--lh-body"] != "1.5" {
+		t.Errorf("--lh-body = %q, want 1.5 (WCAG 1.4.8)", desktop["--lh-body"])
+	}
+	if desktop["--lh-tight"] != "1.3" {
+		t.Errorf("--lh-tight = %q, want 1.3 (heading line height, #1271)", desktop["--lh-tight"])
+	}
+	// a title shorthand reads --lh-tight: a literal (/1.2) drifts from the token, and no slash at all resets the
+	// line to the body's. The listed rules are not titles: a glyph (one line in a box), a number or a mono value.
+	notTitle := []string{".ph-title", ".btn.btn-icon", ".dcard-side .umenu > summary", ".wn-v", ".bk-tile-v", ".sys-sum-value"}
+	title := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+	short := regexp.MustCompile(`font: 6\d\d var\(--fs-(?:h1|auth|error|title-sm)\)([^;]*);`)
+	titles := 0
+	for _, m := range title.FindAllStringSubmatch(css, -1) {
+		f := short.FindStringSubmatch(m[2])
+		if f == nil {
+			continue
+		}
+		sel := strings.TrimSpace(m[1])
+		skip := false
+		for _, n := range notTitle {
+			if strings.HasSuffix(sel, n) {
+				skip = true
+			}
+		}
+		if skip {
+			continue
+		}
+		titles++
+		if !strings.HasPrefix(strings.TrimSpace(f[1]), "/var(--lh-tight)") && !strings.HasPrefix(strings.TrimSpace(f[1]), "/ var(--lh-tight)") {
+			t.Errorf("the title rule %q sets %q without /var(--lh-tight): a literal or a missing line height drifts from the token", sel, strings.TrimSpace(f[0]))
+		}
+	}
+	if titles < 8 {
+		t.Errorf("found %d title rules, want at least 8 (page, error, sign-in, dialog titles): the guard no longer sees them", titles)
+	}
+	// the stat tile value (.stat-value and .itile-v) is set at 1.2, not 1 or any other literal
+	stat := regexp.MustCompile(`font: 600 var\(--fs-stat\)\s*/\s*([^\s;]+)`).FindAllStringSubmatch(css, -1)
+	if len(stat) < 2 {
+		t.Errorf("found %d stat value shorthands, want at least 2 (.stat-value, .itile-v)", len(stat))
+	}
+	for _, m := range stat {
+		if m[1] != "1.2" {
+			t.Errorf("a stat tile value is set at line height %s (%q), WCAG 1.4.8 wants 1.2", m[1], m[0])
+		}
+	}
+}
+
 // Why: D2/D3 delete the v1 vocabulary without aliases. A v1 colour name that comes back means a rule is
 // written against the old teal/ramp system again, which the prototype does not have.
 func TestNoV1ColourVocabulary(t *testing.T) {

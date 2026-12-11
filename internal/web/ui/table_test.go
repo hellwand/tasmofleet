@@ -79,6 +79,16 @@ func TestDeviceCardEscapesAndWiresLiveParts(t *testing.T) {
 	}
 }
 
+// Why (#1271): the phone cards set the name at 17 px, so a host-name title ("livingroom-readinglamp.example.internal")
+// is wider than the card's text column. A browser has no break point at a dot between letters, so without <wbr> the
+// name is cut inside a label ("inte / rnal"); with it the name breaks between the labels. The text stays the name.
+func TestDeviceCardNameBreaksBetweenHostLabels(t *testing.T) {
+	out := renderC(t, DeviceCard(DeviceCardData{ID: "1", Name: "livingroom-readinglamp.example.internal", Href: "/d/1"}), context.Background())
+	if !strings.Contains(out, "readinglamp.<wbr>") || !strings.Contains(out, "example.<wbr>") {
+		t.Errorf("the name has no break point after its dots: %s", out)
+	}
+}
+
 // Why (#1094): a table without a Key is no registry table. Writing data-table="" would put it under
 // the table[data-table] hooks of live.js and tables.js (resizing, pinned columns, the Columns chooser) that
 // have no entry for it. The policy rule list is such a table.

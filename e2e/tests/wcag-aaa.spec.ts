@@ -130,6 +130,44 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
+// #1271: type sizes and line heights. A phone is read at arm's length, so below 45rem the body text, a table cell and
+// the controls measure 17 px (Apple HIG Body 17/22), a hint 13 px and a badge 12 px. WCAG 1.4.8 asks 1.5 for the
+// line height of a text block, so the body line is 1.5 at every width, a heading is set at 1.3 and the stat tile
+// value at 1.2. The sizes are read from the computed style of real components on /styleguide: a rule that writes its
+// own size instead of the token fails here whichever rule it is.
+test.describe("type sizes and line heights (#1271)", () => {
+  const sample = (page: Page) =>
+    page.evaluate(() => {
+      const cs = (sel: string) => {
+        const e = document.querySelector<HTMLElement>(sel);
+        if (!e) throw new Error("the styleguide has no " + sel);
+        const c = getComputedStyle(e);
+        return { size: parseFloat(c.fontSize), lh: c.lineHeight === "normal" ? 0 : parseFloat(c.lineHeight) / parseFloat(c.fontSize) };
+      };
+      return { body: cs("body"), td: cs("td"), hint: cs(".stat-hint"), badge: cs(".bdg"), h1: cs("h1"), stat: cs(".stat-value") };
+    });
+
+  test("body text, a table cell, a hint and a badge are 17, 17, 13 and 12 px at 375 px", async ({ page }) => {
+    await open(page, 375, "light");
+    const s = await sample(page);
+    expect(s.body.size, "body text").toBe(17);
+    expect(s.body.lh, "body line height (WCAG 1.4.8)").toBeCloseTo(1.5, 2);
+    expect(s.td.size, "table cell").toBe(17);
+    expect(s.hint.size, "hint").toBe(13);
+    expect(s.badge.size, "badge").toBe(12);
+    expect(s.h1.size, "the page title stays above the body").toBeGreaterThan(17);
+  });
+
+  test("desktop keeps its sizes and gets the new line heights at 1280 px", async ({ page }) => {
+    await open(page, 1280, "light");
+    const s = await sample(page);
+    expect([s.body.size, s.td.size, s.hint.size, s.badge.size], "desktop density stays").toEqual([14, 13, 12, 11.5]);
+    expect(s.body.lh, "body line height (WCAG 1.4.8)").toBeCloseTo(1.5, 2);
+    expect(s.h1.lh, "title line height").toBeCloseTo(1.3, 2);
+    expect(s.stat.lh, "stat tile value line height").toBeCloseTo(1.2, 2);
+  });
+});
+
 // #1270: targets and the space between buttons (Apple HIG: 28 pt with a pointer, 44 pt on a phone, about 12 pt around a
 // bezeled control; WCAG 2.5.5: 44 px). A person with a tremor or a finger misses a 16 px info button or a 20 px Copy
 // button and hits the one beside it. Every compact control the issue lists answers elementFromPoint in a box of the

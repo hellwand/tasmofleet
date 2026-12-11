@@ -75,10 +75,10 @@
   --fs-meta: 12.5px; /* secondary lines, crumbs */
   --fs-small: 12px; /* hints, field help, table headers */
   --fs-badge: 11.5px; /* badges, counters, pills */
-  --fs-stat: 28px; /* stat tile number: 600 28px/1, tabular (measured in WP F4) */
+  --fs-stat: 28px; /* stat tile number: 600 28px/1.2, tabular (measured in WP F4) */
   --fs-word: 18px; /* info tile value that is a word ("MQTT · HTTP"): 600 18px (#1097) */
-  --lh-tight: 1.15; /* @kind other */
-  --lh-body: 1.45; /* @kind other */
+  --lh-tight: 1.3; /* @kind other */ /* headings and titles (WCAG 1.4.8, #1271) */
+  --lh-body: 1.5; /* @kind other */ /* WCAG 1.4.8, #1271 */
   --grid-cols: 12; /* @kind other */
 
   /* space: the prototype is not on a 4px grid; one token per pixel value its markup uses */
@@ -1248,6 +1248,19 @@ details.fold[open] > summary {
     --ctl-sm: 44px;
     --ctl-lg: 44px;
     --ctl-xs: 44px;
+    /* type: iOS Body is 17 pt, a phone is read at arm's length (#1271). The titles stay above the body; h1, auth, error and stat keep their size */
+    --fs-base: 17px;
+    --fs-body: 17px;
+    --fs-ui: 17px;
+    --fs-h2: 17px;
+    --fs-h2-lg: 20px;
+    --fs-h2-sm: 15px;
+    --fs-title-sm: 20px;
+    --fs-empty: 20px;
+    --fs-word: 20px;
+    --fs-meta: 15px;
+    --fs-small: 13px;
+    --fs-badge: 12px;
   }
   .menu a,
   .menu button,
@@ -3354,6 +3367,7 @@ html[data-live="offline"] .sb-stale {
     border-left: 0;
     padding: var(--sp-12) var(--sp-16);
     font-size: var(--fs-ui);
+    line-height: var(--lh-tight); /* the bar sets line height 1; a sheet item wraps at 17 px, and its lines overlapped (#1271) */
     white-space: normal;
     flex-wrap: wrap;
     row-gap: var(--sp-4);
@@ -4038,7 +4052,7 @@ html[data-live="offline"] .pghead-stale {
 .pghead .h1-sample {
   margin: 0;
   overflow-wrap: anywhere; /* a long device name in the title must not widen the page (#1002) */
-  font: 600 var(--fs-h1)/1.2 var(--font-sans);
+  font: 600 var(--fs-h1)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.015em;
 }
 .pghead-sub {
@@ -4755,7 +4769,7 @@ button.btn[aria-disabled="true"]:focus-visible {
   color: var(--color-text-2);
 }
 .stat-value {
-  font: 600 var(--fs-stat) / 1 var(--font-sans);
+  font: 600 var(--fs-stat) / 1.2 var(--font-sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
@@ -5151,7 +5165,7 @@ dialog.stepup {
 .udlg-in h2,
 .stepup h2 {
   margin: 0;
-  font: 600 var(--fs-title-sm)/1.3 var(--font-sans);
+  font: 600 var(--fs-title-sm)/var(--lh-tight) var(--font-sans);
   letter-spacing: normal;
 }
 .udlg-body {
@@ -5232,7 +5246,7 @@ dialog.stepup {
   gap: var(--sp-14);
 }
 .confirm-card > h2 {
-  font: 600 var(--fs-title-sm)/1.3 var(--font-sans);
+  font: 600 var(--fs-title-sm)/var(--lh-tight) var(--font-sans);
 }
 
 /* empty state, "no match" row, loading skeleton */
@@ -5386,7 +5400,7 @@ dialog.stepup {
 .errpage h1,
 .errpage .h1-sample {
   margin: 0;
-  font: 600 var(--fs-error)/1.2 var(--font-sans);
+  font: 600 var(--fs-error)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.02em;
   text-wrap: balance;
 }
@@ -5429,7 +5443,7 @@ dialog.stepup {
 .auth-card h1,
 .auth-card .h1-sample {
   margin: 0;
-  font: 600 var(--fs-auth)/1.2 var(--font-sans);
+  font: 600 var(--fs-auth)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.015em;
 }
 .auth-card > .banner {
@@ -7037,6 +7051,7 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
     grid-column: 1;
     margin: 0;
     font-size: var(--fs-body);
+    white-space: normal; /* at 17 px "N devices selected" is wider than the column the two links leave: it wraps instead of running under them (#1271) */
   }
   .bulkbar:has(> .bulk-acts) .bulk-all,
   .bulkbar:has(> .bulk-acts) .bulk-clear {
@@ -7692,7 +7707,7 @@ body:has(.dv-list .bulkbar:not([hidden])) {
 .devhd-name h1 {
   margin: 0;
   min-width: 0;
-  font: 600 var(--fs-h1)/1.25 var(--font-sans);
+  font: 600 var(--fs-h1)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
@@ -7853,7 +7868,10 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   }
   /* the actions are gone, so the name and its badge get most of the line: the name is what answers "which device" */
   .devhd-stick[data-stuck] .devhd-name {
-    max-width: 60%;
+    max-width: 55%; /* the strip keeps room for its longest tab ("Replace device", 17 px) next to the name (#1271) */
+  }
+  .devhd-stick[data-stuck] .devhd-name h1 {
+    font-size: var(--fs-h2); /* the compact label is the body size, not the 20 px of the tile word */
   }
 }
 /* a focused control scrolls clear of the compact line too, not only of the top bar */
@@ -8013,7 +8031,7 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   margin-right: auto;
 }
 .itile-v {
-  font: 600 var(--fs-stat) / 1 var(--font-sans);
+  font: 600 var(--fs-stat) / 1.2 var(--font-sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   /* the text variant of the tone, not the fill: the fill misses WCAG AA on the surface (#513) */
@@ -8768,7 +8786,7 @@ nav.crumbs a {
 }
 .dd-head h1 {
   margin: 0;
-  font: 600 var(--fs-h1)/1.2 var(--font-sans);
+  font: 600 var(--fs-h1)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
@@ -10418,7 +10436,7 @@ html:has(dialog#dlg-txn:modal) body {
 }
 .add-head h1 {
   margin: 0;
-  font: 600 var(--fs-h1)/1.2 var(--font-sans);
+  font: 600 var(--fs-h1)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.015em;
 }
 .add-gap {
@@ -12110,6 +12128,10 @@ a.bk-namelink:hover {
   overflow-wrap: anywhere;
 }
 @media (max-width: 44.99rem) {
+  /* the longest key (TASMOFLEET_NOTIFY_WEBHOOK_SECRET) never breaks and must fit the cell: at 17 px its code ran 2 px past it, so it keeps the 13 px of before (#1271) */
+  .envtable td.p1 code {
+    font-size: var(--fs-small);
+  }
   /* phone: a section picker replaces the strip; cards lose their frame and become sections */
   .sys-picker:not([hidden]) {
     display: flex;
@@ -14309,7 +14331,7 @@ details.pol-scope > summary.pol-sec-head::after {
   flex-wrap: wrap;
   gap: var(--sp-8);
   margin: 0;
-  font: 600 var(--fs-h1)/1.2 var(--font-sans);
+  font: 600 var(--fs-h1)/var(--lh-tight) var(--font-sans);
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }

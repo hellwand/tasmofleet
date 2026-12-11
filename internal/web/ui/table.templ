@@ -215,7 +215,7 @@ templ DeviceCard(c DeviceCardData) {
 			<label class="dcard-sel"><input type="checkbox" name="id" value={ c.ID } aria-label={ "Select " + c.Name }/></label>
 		}
 		<div class="dcard-main">
-			<span class="dcard-name"><span class="dcard-dot" aria-hidden="true"></span><a class="dcard-title" href={ templ.URL(c.Href) }>{ c.Name }</a></span>
+			<span class="dcard-name"><span class="dcard-dot" aria-hidden="true"></span><a class="dcard-title" href={ templ.URL(c.Href) }>@Soft(c.Name)</a></span>
 			<span class="dcard-meta" data-visual-mask>
 				for i, m := range c.Meta {
 					if i > 0 {
