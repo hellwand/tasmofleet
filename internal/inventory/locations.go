@@ -12,11 +12,13 @@ import (
 )
 
 // Location errors (#1341). ErrUnknownLocation wraps ErrInvalid: a device edit that names a location that does not
-// exist is a field error of the edit. The other two say why a delete was refused.
+// exist is a field error of the edit. ErrLocationNameTaken wraps ErrInvalid too: another location has the name (ignoring
+// case), which the Locations page words on its own. The other two say why a delete was refused.
 var (
-	ErrUnknownLocation = fmt.Errorf("%w: unknown location", ErrInvalid)
-	ErrHomeLocation    = errors.New("inventory: the home base cannot be deleted")
-	ErrLocationInUse   = errors.New("inventory: devices are still in the location")
+	ErrUnknownLocation   = fmt.Errorf("%w: unknown location", ErrInvalid)
+	ErrLocationNameTaken = fmt.Errorf("%w: location name taken", ErrInvalid)
+	ErrHomeLocation      = errors.New("inventory: the home base cannot be deleted")
+	ErrLocationInUse     = errors.New("inventory: devices are still in the location")
 )
 
 // maxLocationNameLen is the longest location name, in runes.
@@ -79,7 +81,7 @@ func (m *Manager) nameTaken(ctx context.Context, name string, self model.Locatio
 	}
 	for _, l := range all {
 		if l.ID != self && strings.EqualFold(l.Name, name) {
-			return fmt.Errorf("%w: a location named %q exists", ErrInvalid, l.Name)
+			return fmt.Errorf("%w: a location named %q exists", ErrLocationNameTaken, l.Name)
 		}
 	}
 	return nil

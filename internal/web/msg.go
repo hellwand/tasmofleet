@@ -89,3 +89,50 @@ func msgPolicyFinished(total, changed int) string {
 	}
 	return fmt.Sprintf("Finished · %d of %d devices changed", changed, total)
 }
+
+// The Locations page (#1341): the device count of a location, the page's subtitle and the refusal of a delete,
+// each one whole phrase per count form.
+func msgLocationDevices(n int) string {
+	switch n {
+	case 0:
+		return "No devices"
+	case 1:
+		return "1 device"
+	}
+	return fmt.Sprintf("%d devices", n)
+}
+
+func msgLocationsSubtitle(locations, devices int) string {
+	l, d := fmt.Sprintf("%d locations", locations), fmt.Sprintf("%d devices", devices)
+	if locations == 1 {
+		l = "1 location"
+	}
+	if devices == 1 {
+		d = "1 device"
+	}
+	return "Every device is in exactly one location. " + l + ", " + d + "."
+}
+
+func msgLocationInUse(devices int) string {
+	if devices == 1 {
+		return "1 device is in it now. Move it to another location first, then delete the location."
+	}
+	return fmt.Sprintf("%d devices are in it now. Move them to another location first, then delete the location.", devices)
+}
+
+func msgShowLocationDevices(devices int) string {
+	if devices == 1 {
+		return "Show its device"
+	}
+	return fmt.Sprintf("Show its %d devices", devices)
+}
+
+func msgRenameLocation(devices int) string {
+	switch devices {
+	case 0:
+		return "Lists, filters and the audit log show the new name."
+	case 1:
+		return "Lists, filters and the audit log show the new name. Its device stays in it."
+	}
+	return fmt.Sprintf("Lists, filters and the audit log show the new name. Its %d devices stay in it.", devices)
+}

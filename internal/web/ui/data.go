@@ -45,7 +45,7 @@ type ShellData struct {
 	Status StatusBar
 
 	// Features switch menu entries on; a missing service has no page.
-	Transactions, Firmware, Policy, Templates, Discovery, SysConfig, Snapshots, Backups bool
+	Transactions, Firmware, Policy, Templates, Locations, Discovery, SysConfig, Snapshots, Backups bool
 
 	// Builder is the firmware builder (#895): its page exists and is switched on. The menu lists it only outside Simple mode.
 	Builder bool

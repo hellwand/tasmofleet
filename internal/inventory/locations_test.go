@@ -99,14 +99,19 @@ func TestLocationNameUniqueIgnoringUnicodeCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateLocation(ctx, "admin", "KÜCHE"); !errors.Is(err, inventory.ErrInvalid) {
-		t.Fatalf("create 'KÜCHE' next to 'Küche': %v, want ErrInvalid", err)
+	// ErrLocationNameTaken is what the page words as "A location with this name already exists" (#1341): it must
+	// be told apart from a bad name by type, not by the error text, and it is still an ErrInvalid.
+	if _, err := m.CreateLocation(ctx, "admin", "KÜCHE"); !errors.Is(err, inventory.ErrInvalid) || !errors.Is(err, inventory.ErrLocationNameTaken) {
+		t.Fatalf("create 'KÜCHE' next to 'Küche': %v, want ErrLocationNameTaken (an ErrInvalid)", err)
+	}
+	if _, err := m.CreateLocation(ctx, "admin", ""); errors.Is(err, inventory.ErrLocationNameTaken) {
+		t.Fatalf("an empty name is not a taken name: %v", err)
 	}
 	if e, ok := rec.last("location.create"); !ok || e.Result == "ok" {
 		t.Fatalf("the refused create is not audited as refused: %+v", e)
 	}
-	if err := m.RenameLocation(ctx, "admin", model.HomeLocation, "küche"); !errors.Is(err, inventory.ErrInvalid) {
-		t.Fatalf("rename the home base to 'küche': %v, want ErrInvalid", err)
+	if err := m.RenameLocation(ctx, "admin", model.HomeLocation, "küche"); !errors.Is(err, inventory.ErrLocationNameTaken) {
+		t.Fatalf("rename the home base to 'küche': %v, want ErrLocationNameTaken", err)
 	}
 	if err := m.RenameLocation(ctx, "admin", id, "KÜCHE"); err != nil {
 		t.Fatalf("a location renamed to another spelling of its own name: %v", err)
@@ -140,8 +145,8 @@ func TestLocationChangesAreAudited(t *testing.T) {
 	if _, err := m.CreateLocation(ctx, "anna", "Garage"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.RenameLocation(ctx, "anna", id, "garage"); !errors.Is(err, inventory.ErrInvalid) {
-		t.Fatalf("rename to a taken name: %v, want ErrInvalid", err)
+	if err := m.RenameLocation(ctx, "anna", id, "garage"); !errors.Is(err, inventory.ErrLocationNameTaken) {
+		t.Fatalf("rename to a taken name: %v, want ErrLocationNameTaken", err)
 	}
 	e, _ = rec.last("location.rename")
 	if d := detailOf(t, e); e.Result == "ok" || d["name"] != "Garden shed" || d["to"] != "garage" {

@@ -962,8 +962,11 @@ same ring until the page arrives.
   has no page and no entry. Each page has one entry: Add devices is the Devices list's primary button
   (with the waiting devices in words, "Add devices · 5 new"), not an entry; the style guide is linked
   from About. Pages are named by their object: Device backups, TasmoFleet backup.
-  Devices holds List, Policy, Device backups and Templates, in that order (#1457): the GPIO templates are hardware
-  setup that is used now and then, so they are the last tab and no Policy tab. Their page (`/devices/templates`) has
+  Devices holds List, Policy, Device backups, Templates and Locations, in that order (#1457, #1341): the GPIO templates are hardware
+  setup that is used now and then, so they are a late tab and no Policy tab. Locations (`/devices/locations`, admins only, off in
+  Simple mode, present only when the service is) is the last: where devices are is setup too. Its page is the Users page's parts,
+  no rule of its own: the list as `.ulist` rows, an Add card and a "Good to know" card; Rename is a dialog with a field and Delete the
+  destructive dialog, the blocked button with its reason while devices are in the location, and no Delete on the default one. Their page (`/devices/templates`) has
   its own h1 "GPIO templates" and no Policy header; the entry is named Templates, and the h1 keeps "GPIO templates"
   because Policy's New rule page already uses "templates" for rule templates. The old `/policy/templates` addresses
   answer 308 to the same path below `/devices/templates` (a removable shim, see [principles.md](../dev/principles.md)).
