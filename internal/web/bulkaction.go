@@ -36,6 +36,7 @@ func (h *handler) registerBulkAction(route func(string, func(http.Handler) http.
 		route("POST /devices/bulk/restart", adm, h.bulkRestartPage)
 		route("POST /devices/bulk/restart/run", adm, h.bulkCommandRun) // same token, same transaction as Send command
 	}
+	route("POST "+bulkEditPath, adm, h.bulkEditPost) // store only: no device is asked, so none of the device features applies
 	if h.d.OTA != nil && (h.d.BackupBatch != nil || h.d.CommandBatch != nil) {
 		route("GET /devices/bulk/result/{batch}", adm, h.bulkResult)
 	}

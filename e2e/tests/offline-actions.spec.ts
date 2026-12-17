@@ -72,12 +72,14 @@ for (const width of [375, 1280]) {
         await expect(b).toHaveAttribute("aria-describedby", "bulk-note");
         await expect(b).not.toHaveAttribute("title", /.+/);
       }
+      // Edit… changes only what TasmoFleet stores, so no device has to answer for it (#1621)
+      await expect(bar.getByRole("button", { name: "Edit…" })).toBeEnabled();
       await expectNoOverflow(page, "bar, none online");
       await shot(page, `offline-bar-none-${width}-${scheme}`);
 
       // one online and the dead one: the actions work and the note says who is left out
       await deviceBox(page, online).check();
-      await expect(bar.locator("[data-bar-note]")).toHaveText(/1 of them is not reachable now and will be skipped$/);
+      await expect(bar.locator("[data-bar-note]")).toHaveText(/1 offline: device actions skip it$/);
       for (const b of await acts.all()) await expect(b).toBeEnabled();
       await expectNoOverflow(page, "bar, one skipped");
       await shot(page, `offline-bar-some-${width}-${scheme}`);

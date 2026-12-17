@@ -857,6 +857,11 @@ same ring until the page arrives.
   (`e2e/tests/design-port.spec.ts`, `deviceconfirm_test.go`).
 - **Fixed bars stay inside the viewport.** The bulk bar never clips its last button at 375 px;
   layout guard (a) checks every fixed or sticky element.
+  The bar's seventh action, Edit…, is alone in the third phone row and spans it (`grid-column: 1 / -1`, #1621); the
+  clear space above the bar does not change, because the device list's bar is sticky in the flow and the page grows by its
+  height (`mobile-density.spec.ts` keeps the last card above the bar at 375x812). Its dialog (`dialog.udlg.bedit`, 760 px)
+  has three steps in one element: the form (`.bedit-fields`), the preview table (a changed value is "before → after", the
+  reason a device is refused is `.bedit-why` under its name) and the result in `.udlg-changes`, problems first.
 - **Breakpoints** are rem, never px: phone up to `44.99rem` (720 px, the prototype's `S.w < 720`; the
   Columns chooser and `tables.js` use the same 45rem), tablet `45rem`-`74.99rem` (two balanced card
   columns), desktop from `75rem` (card stacks side by side). Component breakpoints, each with its reason:

@@ -26,8 +26,8 @@
       "Push upload is for ESP32 devices only. {n} selected devices are ESP8266 or of unknown type and download their files instead.",
     notOnlineOne: "it is not online",
     notOnlineAll: "none of them is online",
-    unreachableOne: "1 of them is not reachable now and will be skipped",
-    unreachableMany: "{n} of them are not reachable now and will be skipped",
+    unreachableOne: "1 offline: device actions skip it",
+    unreachableMany: "{n} offline: device actions skip them",
     imageChip:
       "Custom firmware that does not fit the chip of every selected device cannot be chosen. A device whose chip is unknown fits none.",
   };

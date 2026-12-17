@@ -7140,6 +7140,11 @@ body:has(.bulkbar:not([hidden]) > .bulk-acts) {
     background: var(--color-accent);
     color: var(--color-on-accent);
   }
+  /* A seventh action (Edit…, #1621) alone in the third row spans it: a lone button at the left of the grid reads as a
+     missing pair. The sticky bar of the device list grows the page by its height, so no clear space changes. */
+  .bulkbar:has(> .bulk-acts) .bulk-acts > button:last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
   .bulkbar:has(> .bulk-acts) .bulk-sep,
   .bulkbar:has(> .bulk-acts) .bulk-lg {
     display: none;
@@ -16204,6 +16209,26 @@ a[aria-busy="true"]::after {
 }
 dialog.udlg.udlg-wide {
   width: min(560px, calc(100% - 32px));
+}
+/* The bulk Edit dialog (#1621) is wider than a confirmation: its preview is a table of devices. */
+dialog.udlg.bedit {
+  width: min(760px, calc(100% - 32px));
+}
+.bedit .bedit-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--sp-14) var(--sp-18);
+}
+/* the reason a device is refused or changed meanwhile: a line under its name, not a title */
+.bedit-why {
+  display: block;
+  flex-basis: 100%;
+  font-weight: 400;
+  font-size: var(--fs-meta);
+  color: var(--color-text-2);
+}
+.bedit td .bedit-arrow {
+  color: var(--color-text-2);
 }
 .pw-pick-tools {
   display: flex;

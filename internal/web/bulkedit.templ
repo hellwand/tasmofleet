@@ -1,0 +1,178 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/web/ui"
+)
+
+// bulkEditDialog is the answer to the bar's Edit… (#1621) and to each step inside it: the same dialog, drawn again
+// by the server, that dialog.js opens as a modal (data-autoopen). Its form posts with htmx into its own dialog
+// (hx-target="closest dialog", so the bar's button stays the one the focus returns to); without JavaScript the same
+// form posts as a page (bulkEditPage). The steps are the form, the preview and the result.
+templ bulkEditDialog(v bulkEditView) {
+	<dialog id="dlg-bulk" class="udlg bedit" data-autoopen aria-labelledby="dlg-bulk-h">
+		<form method="post" action={ templ.SafeURL(v.Action()) } class="udlg-in" hx-post={ v.Action() } hx-target="closest dialog" hx-swap="outerHTML">
+			<h2 id="dlg-bulk-h" tabindex="-1">{ v.Title() }</h2>
+			@bulkEditStep(v)
+		</form>
+	</dialog>
+}
+
+// bulkEditPage is the same steps as a page, for a post without JavaScript.
+templ bulkEditPage(v bulkEditView) {
+	@ui.PageHeader(v.Title(), "")
+	<form method="post" action={ templ.SafeURL(v.Action()) } class="bedit bedit-page">
+		@bulkEditStep(v)
+	</form>
+}
+
+templ bulkEditStep(v bulkEditView) {
+	switch v.Step {
+		case "preview":
+			@bulkEditPreview(v)
+		case "result":
+			@bulkEditResult(v)
+		default:
+			@bulkEditForm(v)
+	}
+}
+
+// bulkEditHidden is what every step that posts again carries: the token and the picked devices. The preview adds
+// the input; the save reads it again and trusts none of it.
+templ bulkEditHidden(v bulkEditView) {
+	<input type="hidden" name="csrf" value={ v.CSRF }/>
+	for _, id := range v.IDs {
+		<input type="hidden" name="id" value={ strconv.FormatInt(int64(id), 10) }/>
+	}
+}
+
+// bulkEditForm is the first step. One more field (Move to location, #1622) is one more label in the grid.
+templ bulkEditForm(v bulkEditView) {
+	@bulkEditHidden(v)
+	<p class="udlg-body">{ v.Intro() }</p>
+	if v.Problem != nil && v.Problem.Field != "add_tags" && v.Problem.Field != "remove_tags" {
+		@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: v.Problem.Msg, Alert: true})
+	}
+	<div class="bedit-fields">
+		@ui.Field(ui.FieldData{Label: "Add tags", Name: "add_tags", Value: v.Input.Add, Help: "Comma separated. Tags a device has already stay once.", Error: v.fieldError("add_tags"), NoAutocapitalize: true, NoSpellcheck: true, Autocomplete: "off", Autofocus: true})
+		@ui.Field(ui.FieldData{Label: "Remove tags", Name: "remove_tags", Value: v.Input.Remove, Help: "Comma separated, exactly as stored.", Error: v.fieldError("remove_tags"), NoAutocapitalize: true, NoSpellcheck: true, Autocomplete: "off"})
+		@ui.SelectField("Environment", "environment", v.EnvOptions())
+	</div>
+	<div class="udlg-foot">
+		if v.Dialog {
+			@ui.Button(ui.Btn{Label: "Cancel", Attrs: templ.Attributes{"data-close": true}})
+		} else {
+			@ui.Button(ui.Btn{Label: "Cancel", Href: v.Base + "/devices"})
+		}
+		@ui.Button(ui.Btn{Label: "Preview", Kind: "primary", Type: "submit", Name: "step", Value: "preview", Disabled: v.N == 0})
+	</div>
+}
+
+// bulkEditPreview is the second step: every picked device, what it has now and what it would have. A changed value
+// reads "before → after"; the arrow is decoration and "becomes" is for a screen reader. Nothing is written yet.
+templ bulkEditPreview(v bulkEditView) {
+	@bulkEditHidden(v)
+	<input type="hidden" name="add_tags" value={ v.Input.Add }/>
+	<input type="hidden" name="remove_tags" value={ v.Input.Remove }/>
+	<input type="hidden" name="environment" value={ v.Input.Env }/>
+	<p class="udlg-body"><b>{ v.PreviewHead() }</b> { v.PreviewTail() }</p>
+	<div class="table-scroll">
+		<table>
+			<caption class="sr-only">Each selected device before and after</caption>
+			<thead>
+				<tr>
+					<th scope="col">Device</th>
+					<th scope="col">Tags</th>
+					<th scope="col">Environment</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, r := range v.Rows {
+					<tr>
+						<th scope="row">
+							{ r.Dev.Name }
+							@bulkEditMarks(r)
+						</th>
+						<td data-label="Tags">@bulkEditCell(r, r.Outcome == outcomeChange || r.Outcome == outcomeSame, r.TagsChange, r.Tags)</td>
+						<td data-label="Environment" class="nowrap">@bulkEditCell(r, r.Outcome == outcomeChange || r.Outcome == outcomeSame, r.EnvChange, r.Env)</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+	<div class="udlg-foot">
+		@ui.Button(ui.Btn{Label: "Back", Type: "submit", Name: "step", Value: "form"})
+		@ui.Button(ui.Btn{Label: v.SaveLabel(), Kind: "primary", Type: "submit", Name: "step", Value: "save", Disabled: v.Count(outcomeChange) == 0})
+	</div>
+}
+
+// bulkEditMarks is what follows a device's name in the preview: Offline, and why the device does not change.
+templ bulkEditMarks(r bulkEditRow) {
+	if r.Offline {
+		{ " " }
+		@ui.StatusBadge(statusBadgeOf(model.HealthOffline, ""))
+	}
+	switch r.Outcome {
+		case outcomeSame:
+			{ " " }
+			@ui.Badge(ui.ToneNeutral, "No change")
+		case outcomeRefused:
+			{ " " }
+			@ui.Badge(ui.ToneWarn, "Refused")
+			<span class="bedit-why">{ r.Why }</span>
+		case outcomeDeleted:
+			{ " " }
+			@ui.Badge(ui.ToneWarn, "Deleted")
+			<span class="bedit-why">{ r.Why }</span>
+	}
+}
+
+// bulkEditCell is one value of a row: before → after when it changes, the current value when it does not, and
+// "Not changed" for a device the edit does not reach.
+templ bulkEditCell(r bulkEditRow, reached, changed bool, v [2]string) {
+	if !reached {
+		<span class="cell muted">Not changed</span>
+	} else if changed {
+		<span class="cell"><span class="muted">{ v[0] }</span>{ " " }<span class="bedit-arrow" aria-hidden="true">→</span><span class="sr-only">{ " becomes " }</span>{ " " }<span>{ v[1] }</span></span>
+	} else {
+		<span class="cell muted">{ v[0] }</span>
+	}
+}
+
+// bulkEditResult is the third step: what became of each device, the ones that need a look first.
+templ bulkEditResult(v bulkEditView) {
+	<p class="udlg-body">{ v.ResultText() }</p>
+	<div class="udlg-changes">
+		for _, r := range v.Rows {
+			<div>
+				<span>{ r.Dev.Name }</span>
+				switch r.Outcome {
+					case outcomeChange:
+						@ui.Badge(ui.ToneOK, "Saved")
+					case outcomeSame:
+						@ui.Badge(ui.ToneNeutral, "No change")
+					case outcomeRefused:
+						@ui.Badge(ui.ToneWarn, "Refused")
+					case outcomeChanged:
+						@ui.Badge(ui.ToneWarn, "Changed meanwhile")
+					case outcomeDeleted:
+						@ui.Badge(ui.ToneWarn, "Deleted meanwhile")
+					case outcomeFailed:
+						@ui.Badge(ui.ToneDanger, "Not saved")
+				}
+				if r.Why != "" {
+					<span class="bedit-why">{ r.Why }</span>
+				}
+			</div>
+		}
+	</div>
+	<div class="udlg-foot">
+		if v.Dialog {
+			@ui.Button(ui.Btn{Label: "Close", Kind: "primary", Attrs: templ.Attributes{"data-close": true, "autofocus": true}})
+		} else {
+			@ui.Button(ui.Btn{Label: "Back to devices", Kind: "primary", Href: v.Base + "/devices"})
+		}
+	</div>
+}
