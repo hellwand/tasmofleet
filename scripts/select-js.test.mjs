@@ -40,11 +40,12 @@ test("push hint: one sentence per count form, nothing when no device is affected
 });
 
 // Why: the actions that need a live device skip the ones that do not answer; the bar says how many, and "none"
-// only when every selected device is down.
-test("bar note: how many selected devices will be skipped", () => {
+// only when every selected device is down. The note stands beside Edit…, which includes offline devices (#1621),
+// so it names the device actions and does not claim that "they" are skipped.
+test("bar note: how many selected devices the device actions skip", () => {
   assert.equal(msg.barNote(0, 3), "");
   assert.equal(msg.barNote(1, 1), "it is not online");
   assert.equal(msg.barNote(3, 3), "none of them is online");
-  assert.equal(msg.barNote(1, 3), "1 of them is not reachable now and will be skipped");
-  assert.equal(msg.barNote(2, 3), "2 of them are not reachable now and will be skipped");
+  assert.equal(msg.barNote(1, 3), "1 offline: device actions skip it");
+  assert.equal(msg.barNote(2, 3), "2 offline: device actions skip them");
 });

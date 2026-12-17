@@ -248,6 +248,11 @@ templ bulkBar(v view, n int) {
 			}
 			<button type="submit" data-needs-device hx-post={ v.Base + "/devices/bulk/power" } hx-vals={ bulkDialogVals } hx-target="#dlg-bulk" hx-swap="outerHTML" name="action" value="ON">Power on</button>
 			<button type="submit" data-needs-device hx-post={ v.Base + "/devices/bulk/power" } hx-vals={ bulkDialogVals } hx-target="#dlg-bulk" hx-swap="outerHTML" name="action" value="OFF">Power off</button>
+			// Edit… changes what TasmoFleet stores (tags, environment) and sends nothing, so it works on offline devices: it needs a
+			// selection and never a live device (#1621). The last place keeps the six others where they were.
+			if v.IsAdmin {
+				<button type="submit" data-needs-selection formaction={ templ.SafeURL(v.Base + "/devices/bulk/edit") } hx-post={ v.Base + "/devices/bulk/edit" } hx-vals={ bulkDialogVals } hx-target="#dlg-bulk" hx-swap="outerHTML">Edit…</button>
+			}
 		</div>
 		<span class="bulk-sep" aria-hidden="true"></span>
 		<button type="button" class="bulk-all" data-pick="all" data-picker="picker">Select all <span data-select-total>{ strconv.Itoa(n) }</span></button>

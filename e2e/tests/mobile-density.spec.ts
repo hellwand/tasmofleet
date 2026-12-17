@@ -532,6 +532,30 @@ test("devices: the bulk bar appears on selection and Clear hides it", async ({ p
   expect(box!.x + box!.width).toBeLessThanOrEqual(375);
 });
 
+// #1621: Edit… is a seventh action, so the phone bar gets a third row (Edit… spans it). On the device list the bar is
+// sticky in the flow and the page grows by its height, so the last card must still end above the bar at the end of
+// the page. This is a guard (it held before Edit… too): a taller bar must never cover the last device.
+test("devices: the last device card stays reachable above the taller phone bar", async ({ page }) => {
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 375, height: SCREEN });
+  await page.goto(app.url + "/devices");
+  await page.locator("label.dcard-sel", { has: deviceBox(page, "esp32-dimmer") }).click();
+  const bar = page.locator("[data-bulkbar]");
+  await expect(bar).toBeVisible();
+  const edit = bar.getByRole("button", { name: "Edit…" });
+  await expect(edit).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const last = page.locator("li.dcard").last();
+  await last.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const [cardBox, barBox, editBox] = await Promise.all([last.boundingBox(), bar.boundingBox(), edit.boundingBox()]);
+  expect(cardBox!.y + cardBox!.height, "the last card ends above the bar").toBeLessThanOrEqual(barBox!.y);
+  expect(barBox!.y + barBox!.height, "the bar is on screen").toBeLessThanOrEqual(SCREEN);
+  expect(editBox!.x).toBeGreaterThanOrEqual(0);
+  expect(editBox!.x + editBox!.width, "Edit… is not cut at the right").toBeLessThanOrEqual(375);
+  expect(editBox!.width, "Edit… spans the third row").toBeGreaterThan(300);
+});
+
 // UX review #27 (reworked in #197): New rule is a page of its own; its templates are on screen and the Any command
 // field is reachable in the fold "Other ways to start" (#1141), also where the columns stack.
 test("policy: New rule shows its templates on screen, with the Any command field reachable in its fold", async ({ page }) => {
