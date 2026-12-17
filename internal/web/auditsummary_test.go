@@ -64,6 +64,10 @@ func TestAuditSummaryPerActionType(t *testing.T) {
 		{"device update nothing (upsert)", ev("device.update", "device:1", "ok", `{"changed":null,"via":"upsert"}`), "Edit device", "ok", "Nothing changed"},
 		{"device update nothing (empty list)", ev("device.update", "device:1", "ok", `{"changed":[]}`), "Edit device", "ok", "Nothing changed"},
 		{"device update address", ev("device.update", "device:1", "ok", `{"changed":["address"],"address_from":"172.31.13.5","address_to":"172.31.13.6"}`), "Edit device", "ok", "172.31.13.5 → 172.31.13.6"},
+		{"device moved to another location (#1341)", ev("device.update", "device:1", "ok", `{"changed":["location"],"location_from":"Home base","location_to":"Shed"}`), "Edit device", "ok", "Changed the location"},
+		{"location create (#1341)", ev("location.create", "location:3", "ok", `{"name":"Shed"}`), "Add location", "ok", ""},
+		{"location rename (#1341)", ev("location.rename", "location:3", "ok", `{"from":"Shed","to":"Garden shed","name":"Garden shed"}`), "Rename location", "ok", "Shed → Garden shed"},
+		{"location delete (#1341)", ev("location.delete", "location:3", "ok", `{"name":"Shed"}`), "Delete location", "ok", ""},
 		{"device delete", ev("device.delete", "device:1", "ok", `{"name":"x","address":"172.31.13.5"}`), "Delete device", "ok", "172.31.13.5"},
 		{"upsert refused", ev("device.upsert", "device:1", "inventory: matching device has a different MAC", `{"refused":"identity"}`), "Device seen", "refused", "address change – review"},
 		{"upsert gone", ev("device.upsert", "device:1", "gone", `{"refused":"gone"}`), "Device seen", "refused", "device was removed meanwhile"},
@@ -247,9 +251,31 @@ func TestAuditTargetNames(t *testing.T) {
 		"": "", "fleet": "All devices", "settings:system": "System settings", "backup:12": "Backup #12",
 		"scan:abc": "Network scan", "proposal:5": "Discovered device #5", "artifact:7": "Firmware file #7",
 		"firmware:16.0.0/tasmota.bin.gz": "tasmota.bin.gz (16.0.0)", "release:16.0.0": "Release 16.0.0", "weird": "weird",
+		"location:3": "Location #3",
 	} {
 		if got := auditTargetName(in); got != want {
 			t.Errorf("auditTargetName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Why (#1341): the audit log names a location by the name it had when the entry was written (a create, rename or
+// delete records it), so a person reads "Shed", not an id; an entry without the name falls back to "Location #3".
+// Other kinds of target are not touched.
+func TestAuditTargetNamesTheLocation(t *testing.T) {
+	for _, c := range []struct {
+		e    model.AuditEvent
+		want string
+	}{
+		{model.AuditEvent{Target: "location:3", Detail: `{"name":"Shed"}`}, "Shed"},
+		{model.AuditEvent{Target: "location:3", Detail: `{"from":"Shed","to":"Garden shed","name":"Garden shed"}`}, "Garden shed"},
+		{model.AuditEvent{Target: "location:3", Detail: `{}`}, "Location #3"},
+		{model.AuditEvent{Target: "location:3", Detail: ``}, "Location #3"},
+		{model.AuditEvent{Target: "backup:3", Detail: `{"name":"Shed"}`}, "Backup #3"},
+	} {
+		text, _ := auditTarget(c.e.Target, nil, "")
+		if got := auditTargetWithName(c.e, text); got != c.want {
+			t.Errorf("target of %+v = %q, want %q", c.e, got, c.want)
 		}
 	}
 }

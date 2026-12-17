@@ -170,9 +170,13 @@ func TestDevicePasswordUnreadableWithOtherKeyFails(t *testing.T) {
 func TestDeviceRoundTrip(t *testing.T) {
 	s, _, _ := newStore(t)
 	at := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	kitchen, err := s.CreateLocation(ctx, "Kitchen") // not the home base: a store that dropped the column would read 1
+	if err != nil {
+		t.Fatal(err)
+	}
 	in := model.Device{
 		Name: "kitchen", Address: "10.0.0.5", Port: 8080, MAC: "AA:BB:CC:00:11:22", Topic: "kitchen", FullTopic: "%prefix%/%topic%/",
-		Tags: []string{"kitchen", "plug"}, Notes: "n", HTTPUser: "admin", HTTPPassword: "pw", OTAExcluded: true, MQTT: model.MQTTOurs, Environment: model.EnvLab,
+		Tags: []string{"kitchen", "plug"}, Notes: "n", HTTPUser: "admin", HTTPPassword: "pw", OTAExcluded: true, MQTT: model.MQTTOurs, Environment: model.EnvLab, LocationID: kitchen,
 		Identity: model.Identity{Family: model.ChipESP32C3, Hardware: "ESP32-C3", SingleCore: true, Version: "16.0.0", Image: "tasmota32c3", Variant: "tasmota", Language: "DE", FlashSizeKB: 4096, ProgramFlashSizeKB: 1856, FreeKB: 900, DetectedAt: at},
 	}
 	id, err := s.CreateDevice(ctx, in)

@@ -313,6 +313,10 @@ func mapErr(err error) error {
 		return err
 	}
 	switch se.Code() {
+	case sqlite3.SQLITE_CONSTRAINT_TRIGGER:
+		if typed := triggerErr(err); typed != nil {
+			return typed // the location triggers of migration 0058 (#1341); any other trigger refusal passes through
+		}
 	case sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	case sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:

@@ -40,6 +40,7 @@ var auditLabels = map[string]string{ //nolint:gosec // G101: words for action ke
 	"command.send": "Console command", "command.rejected": "Console command refused",
 	"device.power": "Power", "device.create": "Add device", "device.update": "Edit device",
 	"device.delete": "Delete device", "device.upsert": "Device seen", "settings.set": "Device setting",
+	"location.create": "Add location", "location.rename": "Rename location", "location.delete": "Delete location",
 	"policy.live": "Policy check", "policy.live.pause": "Pause policy check", "policy.live.resume": "Resume policy check", "policy.fix.start": "Make compliant", "policy.fix": "Make compliant (device)", "policy.rules.save": "Save policy rules", "policy.rules.revert": "Revert policy rules",
 	"sysconfig.update": "System settings", "sysconfig.reset": "Settings reset", "sysconfig.mqtt_test": "MQTT test", "sysconfig.sso_test": "SSO check", "account.sessions.end": "End sessions", "sysconfig.env_import": "Settings from environment",
 	"snapshot.download": "Database snapshot download", "snapshot.scheduled": "Database snapshot", "snapshot.delete": "Database snapshot deleted", "snapshot.create": "Database snapshot created",
@@ -329,6 +330,13 @@ func summaryOK(e model.AuditEvent, d map[string]any, max int) (string, bool) {
 		return changedSentence(d, max), true
 	case "device.delete":
 		return join(dStr(d, "address")), true
+	case "location.rename":
+		if from, to := dStr(d, "from"), dStr(d, "to"); from != "" && to != "" {
+			return from + " → " + to, true
+		}
+		return "", true
+	case "location.create", "location.delete":
+		return "", true // the target cell names the location (auditTargetWithName)
 	case "settings.set", "policy.copy":
 		return dStr(d, "command"), true
 	case "policy.live":
@@ -609,6 +617,7 @@ var deviceFieldWords = map[string]string{
 	"credentials":  "web login",
 	"ota_excluded": "update exclusion",
 	"mqtt":         "MQTT setting",
+	"location":     "location",
 }
 
 // changedSentence words the "changed" list of a device edit ("Changed the name and the tags"). Only the names
@@ -698,15 +707,19 @@ const auditNameMax = 30
 // auditTargetWithName leads the target text of a "proposal:<id>" target with the device name when the
 // entry records one (ignore and restore do, older rows do not): "Kitchen Lamp (#12)". The cell is
 // narrow and cuts its end, so the name comes first. The name is text a device announced on the
-// network; templ escapes it where the cell is drawn.
+// network; templ escapes it where the cell is drawn. A "location:<id>" target is the location's name as the
+// entry records it (create, rename: the new name, delete), #1341; without one it stays "Location #<id>".
 func auditTargetWithName(e model.AuditEvent, text string) string {
 	kind, id, _ := strings.Cut(e.Target, ":")
-	if kind != "proposal" {
+	if kind != "proposal" && kind != "location" {
 		return text
 	}
 	name := clip(dStr(detailOf(e.Detail), "name"), auditNameMax)
 	if name == "" {
 		return text
+	}
+	if kind == "location" {
+		return name
 	}
 	return name + " (#" + id + ")"
 }
@@ -735,6 +748,8 @@ func auditTargetName(target string) string {
 		return "Network scan"
 	case "proposal":
 		return "Discovered device #" + id
+	case "location":
+		return "Location #" + id
 	case "artifact":
 		return "Firmware file #" + id
 	case "release":

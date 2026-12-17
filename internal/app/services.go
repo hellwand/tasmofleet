@@ -173,7 +173,7 @@ func openServices(cfg config.Config, log *slog.Logger, version string, importLeg
 	})
 	client := router.HTTPOnly()
 	inv, err := inventory.New(inventory.Options{
-		Store: st, Audit: rec, Events: hub, NetworkSet: nets,
+		Store: st, Locations: st, Audit: rec, Events: hub, NetworkSet: nets,
 		Verifier: macVerifier{client: client},
 	})
 	if err != nil {

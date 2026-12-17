@@ -377,6 +377,7 @@ type DeviceCookieStore interface {
 // Store bundles every repository; *SQLite implements it.
 type Store interface {
 	DeviceStore
+	LocationStore
 	HealthStore
 	StabilityStore
 	JobStore

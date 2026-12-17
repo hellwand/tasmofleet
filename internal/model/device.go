@@ -63,6 +63,11 @@ type Device struct {
 	// mark, never sent to the device; set only by an admin on the Edit page, production when not set.
 	Environment Environment
 
+	// LocationID is the location the device is in (#1341): TasmoFleet's own mark, never sent to the device. Every
+	// device is in exactly one; a new device starts in HomeLocation. Zero means "not known to this writer": the store
+	// and the inventory keep the stored location then, they never move a device because a field was left out.
+	LocationID LocationID
+
 	// MQTT is the detected MQTT capability. MQTT is an optional accelerator:
 	// every feature works over HTTP alone.
 	MQTT MQTTCapability

@@ -247,6 +247,7 @@ Tables (the files in `internal/store/migrations/` are authoritative; this list n
 | `backup_runs`, `backup_run_items`                    | fleet backup runs and one row per device of a run (§12.5)                               | migration 0043 (#409): `device_id` is NULL once the device is deleted; both follow the audit retention                                                                            |
 | `snapshot_runs`                                      | scheduled database snapshot attempts, missed times and schedule changes (§12.7)         | migration 0046 (#602): the schedule reads it, because pruned or deleted files cannot say what was handled; follows the audit retention                                            |
 | `build_profiles`, `build_profile_files`, `firmware_builds`, `device_build_profile`| firmware builder: profiles, their sealed build files, builds, the profile a device was last built with (§8.7)| migration 0055 (#895, #896, #897): build files are sealed with secretbox; a build keeps a snapshot of its profile name, tag and env                                               |
+| `locations`                                          | where devices are (§11.1); `devices.location_id` names one for every device             | migration 0058 (#1341): AUTOINCREMENT ids (never reused), names unique ignoring case, exactly one home base (row 1). No REFERENCES: triggers `trg_*` refuse an unknown location, deleting the home base and deleting a used location; a rebuild of `devices` must create them again |
 
 Timestamps are INTEGER unix milliseconds, UTC. JSON columns (`tags`, `identity_before`,
 `principal`, `detail`) are plain TEXT, encoded and decoded in `store`.
@@ -1810,6 +1811,25 @@ reader) in the Devices list's Environment column (on by default after Status, so
 order), on the phone card and in the device header, and filter by it with `?environment=` in
 the shared filter bar of the device list and Device backups, combined with the other filters
 (design-system.md, Chips and tags).
+
+Locations (#1341, stage 1 of #1337): a flat list of places; every device is in exactly one
+(`devices.location_id`, `model.Device.LocationID`). TasmoFleet's own mark, never sent to a device.
+The home base (`model.HomeLocation`, id 1, named "Home base") is created by migration 0058, can be
+renamed but never deleted, and holds every existing device after the upgrade and every new device by default
+(Add page, scan, MQTT discovery, import). A location name is trimmed, 1-64 characters without
+control or invisible characters, and unique ignoring case (the inventory compares Unicode-aware, the schema's
+NOCASE index is the ASCII backstop). A location can be deleted only while no device is in it. The
+database is the one authority: its triggers refuse an unknown location on a device row, deleting
+the home base and deleting a used location, atomically with the write; the store maps each to a
+typed error (`ErrUnknownLocation`, `ErrHomeLocation`, `ErrLocationInUse`), and the inventory
+returns the same three (`ErrUnknownLocation` wraps `ErrInvalid`: a field error of the edit). Ids
+are never reused (AUTOINCREMENT, #498). A writer that does not know the location (zero) keeps the
+stored one: `UpdateDevice` and `Update`/`UpdateIf` (in expected and next) never move a device
+because the field was left out, and discovery, MQTT and import keep it like the environment. The
+inventory audits `location.create`, `location.rename` (`from`, `to`; the detail `name` is the new name on success and the old one on a refusal) and `location.delete` on the
+target `location:<id>` with the name, and a move as `device.update` with `changed: ["location"]`
+and `location_from`, `location_to` (the names). The pages (management, column, filter, the Edit
+page and the bulk move) follow in later changes.
 
 ### 11.2 TasmoAdmin import (M1: CLI; M2: web upload)
 

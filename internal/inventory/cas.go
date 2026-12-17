@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/hellwand/tasmofleet/internal/model"
 )
@@ -30,6 +31,11 @@ func (m *Manager) UpdateIf(ctx context.Context, actor string, expected, next mod
 	}
 	m.mu.Lock()
 	old, err := m.st.GetDevice(ctx, next.ID)
+	if err == nil {
+		// A caller that does not know the location holds zero in both: neither a conflict nor a move (#1341).
+		keepLocation(&expected, old)
+		keepLocation(&next, old)
+	}
 	if err == nil && !sameRecord(old, expected) {
 		err = fmt.Errorf("%w: device %d", ErrConflict, next.ID)
 	}
@@ -40,13 +46,16 @@ func (m *Manager) UpdateIf(ctx context.Context, actor string, expected, next mod
 		m.mu.Unlock()
 		return nil // nothing to change: no write, no audit row (#988)
 	}
+	var moved map[string]any
 	if err == nil {
-		err = m.st.UpdateDevice(ctx, next)
+		moved = m.moveNames(ctx, old, next)
+		err = locationErr(m.st.UpdateDevice(ctx, next), next.LocationID)
 	}
 	m.mu.Unlock()
 	detail := map[string]any{}
 	if err == nil {
 		detail = updateDetail(old, next)
+		maps.Copy(detail, moved)
 		if unverified {
 			detail["mac_unverified"] = true
 		}

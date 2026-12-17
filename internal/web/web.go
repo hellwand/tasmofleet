@@ -103,6 +103,16 @@ type ArtifactLister interface {
 	ListArtifacts(ctx context.Context) ([]model.Artifact, error)
 }
 
+// Locations manages the locations devices are in (#1341); *inventory.Manager implements it. The writes take the
+// acting principal for the audit; a device's location itself is written through Inventory (Device.LocationID).
+type Locations interface {
+	ListLocations(ctx context.Context) ([]model.Location, error)
+	GetLocation(ctx context.Context, id model.LocationID) (model.Location, error)
+	CreateLocation(ctx context.Context, actor, name string) (model.LocationID, error)
+	RenameLocation(ctx context.Context, actor string, id model.LocationID, name string) error
+	DeleteLocation(ctx context.Context, actor string, id model.LocationID) error
+}
+
 // Guard protects routes; *auth.Service implements both methods.
 type Guard interface {
 	Require(min model.Role) func(http.Handler) http.Handler
@@ -113,6 +123,8 @@ type Guard interface {
 type Deps struct {
 	Guard     Guard
 	Inventory inventory.Service
+	// Locations is the list of locations (#1341). No page uses it yet; package app always sets it.
+	Locations Locations
 	Health    health.Tracker
 	// ProbeHTTP, if set, asks for one HTTP check of a device when its page is opened (health.Service.ProbeHTTP);
 	// it is rate-limited there and never blocks.

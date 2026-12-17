@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/hellwand/tasmofleet/internal/netaddr"
+	"maps"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -100,7 +101,10 @@ type Publisher interface {
 // Options configure the service.
 type Options struct {
 	Store store.DeviceStore
-	Audit audit.Recorder // required
+	// Locations is the list of locations (#1341). Optional: without it the location operations return
+	// ErrNotImplemented and a device move is audited without the location names. Package app always sets it.
+	Locations store.LocationStore
+	Audit     audit.Recorder // required
 	// Events is optional. Published payloads never carry the device password.
 	Events Publisher
 	// Networks are DEVICE_NETWORKS. IP addresses outside them are refused;
@@ -117,6 +121,7 @@ type Options struct {
 // Manager implements Service.
 type Manager struct {
 	st    store.DeviceStore
+	loc   store.LocationStore
 	audit audit.Recorder
 	pub   Publisher
 	nets  []netip.Prefix
@@ -151,7 +156,7 @@ func New(o Options) (*Manager, error) {
 	if o.Clock == nil {
 		o.Clock = clock.Real{}
 	}
-	return &Manager{st: o.Store, audit: o.Audit, pub: o.Events, nets: o.Networks, set: o.NetworkSet, clk: o.Clock, ver: o.Verifier, refused: map[model.DeviceID]string{}}, nil
+	return &Manager{st: o.Store, loc: o.Locations, audit: o.Audit, pub: o.Events, nets: o.Networks, set: o.NetworkSet, clk: o.Clock, ver: o.Verifier, refused: map[model.DeviceID]string{}}, nil
 }
 
 const (
@@ -361,17 +366,21 @@ func (m *Manager) create(ctx context.Context, d model.Device) (model.Device, err
 	d.CreatedAt, d.UpdatedAt = now, now
 	id, err := m.st.CreateDevice(ctx, d)
 	if err != nil {
-		return model.Device{}, err
+		return model.Device{}, locationErr(err, d.LocationID)
 	}
 	d.ID = id
 	return d, nil
 }
 
 // newDevice gives a device that is about to be created the defaults no writer of a new device knows: production
-// (#1335). An update never gets them: an empty environment there is refused, not reset to production.
+// (#1335) and the home base (#1341). An update never gets them: an empty environment there is refused, not reset to
+// production, and a zero location keeps the stored one (keepLocation).
 func newDevice(d *model.Device) {
 	if d.Environment == "" {
 		d.Environment = model.EnvProduction
+	}
+	if d.LocationID == 0 {
+		d.LocationID = model.HomeLocation
 	}
 }
 
@@ -396,19 +405,23 @@ func (m *Manager) Update(ctx context.Context, actor string, d model.Device) erro
 	m.mu.Lock()
 	old, err := m.st.GetDevice(ctx, d.ID)
 	if err == nil {
+		keepLocation(&d, old)
 		err = m.validate(&d)
 	}
 	if err == nil && sameRecord(old, d) {
 		m.mu.Unlock()
 		return nil // nothing to change: no write, no audit row (#988)
 	}
+	var moved map[string]any
 	if err == nil {
-		err = m.st.UpdateDevice(ctx, d)
+		moved = m.moveNames(ctx, old, d)
+		err = locationErr(m.st.UpdateDevice(ctx, d), d.LocationID)
 	}
 	m.mu.Unlock()
 	detail := map[string]any{}
 	if err == nil {
 		detail = updateDetail(old, d)
+		maps.Copy(detail, moved)
 		if unverified {
 			detail["mac_unverified"] = true
 		}
@@ -754,10 +767,16 @@ func sameIdentity(a, b model.Identity) bool {
 }
 
 func (m *Manager) record(ctx context.Context, actor, action string, id model.DeviceID, detail map[string]any, err error) {
-	e := model.AuditEvent{Actor: actor, Action: action, Result: "ok"}
+	target := ""
 	if id != 0 {
-		e.Target = fmt.Sprintf("device:%d", id)
+		target = fmt.Sprintf("device:%d", id)
 	}
+	m.recordTarget(ctx, actor, action, target, detail, err)
+}
+
+// recordTarget writes one audit row for target ("" for none).
+func (m *Manager) recordTarget(ctx context.Context, actor, action, target string, detail map[string]any, err error) {
+	e := model.AuditEvent{Actor: actor, Action: action, Result: "ok", Target: target}
 	if b, merr := json.Marshal(detail); merr == nil {
 		e.Detail = string(b)
 	}
@@ -808,6 +827,7 @@ func updateDetail(old, nu model.Device) map[string]any {
 	add("ota_excluded", old.OTAExcluded != nu.OTAExcluded)
 	add("mqtt", old.MQTT != nu.MQTT)
 	add("environment", old.Environment != nu.Environment)
+	add("location", old.LocationID != nu.LocationID)
 	sort.Strings(changed)
 	detail := map[string]any{"changed": changed}
 	if old.Address != nu.Address || portOf(old) != portOf(nu) {
