@@ -59,7 +59,7 @@ for (const width of [1280, 375]) {
     const dialog = page.locator("dialog#dlg-bulk");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Edit 1 device" })).toBeVisible();
-    await expect(dialog).toContainText("so the 1 offline one is included");
+    await expect(dialog).toContainText("so the 1 that is not online is included");
     await dialog.getByLabel("Add tags").fill(`${tag}, outdoor`);
     await dialog.getByLabel("Environment").selectOption("lab");
     await expectNoOverflow(page, "bulk edit form");
@@ -84,5 +84,24 @@ for (const width of [1280, 375]) {
     await page.goto(app.url + `/devices?tag=${tag}`);
     await expect(deviceEntry(page, dead).first()).toBeVisible();
     await expect(deviceEntry(page, online)).toHaveCount(0);
+  });
+}
+
+// Why: a save the server refuses or fails must never end in silence. The dialog draws only a successful answer, so any
+// other makes the pressed button post natively and the person gets the server's page with the reason.
+for (const status of [403, 500]) {
+  test(`a save answered with ${status} shows the error page`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page, 1280);
+    await deviceBox(page, dead).check();
+    await page.locator("[data-bulkbar]").getByRole("button", { name: "Edit…" }).click();
+    const dialog = page.locator("dialog#dlg-bulk");
+    await dialog.getByLabel("Add tags").fill("refused");
+    await dialog.getByRole("button", { name: "Preview" }).click();
+    const save = dialog.getByRole("button", { name: "Save 1 device" });
+    await expect(save).toBeVisible();
+    await page.route("**/devices/bulk/edit", (route) => route.fulfill({ status, contentType: "text/html", body: `<h1>Refused with ${status}</h1>` }));
+    await save.click();
+    await expect(page.getByRole("heading", { name: `Refused with ${status}` })).toBeVisible();
   });
 }

@@ -171,7 +171,7 @@ func TestBulkEditPreviewListsEveryDeviceBeforeAndAfterAndWritesNothing(t *testin
 	if code != 200 || !strings.HasPrefix(strings.TrimSpace(body), "<dialog") || strings.Contains(body, "<main") {
 		t.Fatalf("the answer is the dialog alone: %d %s", code, body)
 	}
-	for _, want := range []string{"Edit 4 devices: preview", "2 of 4 devices change.", "1 has nothing to change and 1 is refused.", "Save 2 devices"} {
+	for _, want := range []string{"Edit 4 devices: preview", "2 of 4 devices change.", "1 device has nothing to change. 1 device is refused.", "Save 2 devices"} {
 		if !strings.Contains(plain(body), want) {
 			t.Errorf("the preview lacks %q: %s", want, plain(body))
 		}
@@ -341,7 +341,7 @@ func TestBulkEditFormSaysOfflineDevicesAreIncluded(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	text := plain(body)
-	for _, want := range []string{"Edit 4 devices", "Nothing is sent to the devices, so the 1 offline one is included.", "Add tags", "Remove tags", "Environment"} {
+	for _, want := range []string{"Edit 4 devices", "Nothing is sent to the devices, so the 1 that is not online is included.", "Add tags", "Remove tags", "Environment"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the form lacks %q: %s", want, text)
 		}
@@ -532,6 +532,103 @@ func TestBulkEditSaveRechecksTheCarriedInput(t *testing.T) {
 	form.Set("environment", "staging")
 	if code, _ := f.post(t, "admin", form); code != 422 || len(f.updates()) != 0 {
 		t.Fatalf("a forged environment: %d, %v", code, f.updates())
+	}
+}
+
+// Why: "not online" is three states. The list calls a device that never answered Unknown and one that refuses the
+// sign-in Auth failed; a preview that called both Offline would contradict the list, and an Auth failed device answers.
+func TestBulkEditPreviewNamesTheStateTheListNames(t *testing.T) {
+	f := newBulkEditFleet(t, nil)
+	f.e.health[f.garage] = model.Health{DeviceID: f.garage, State: model.HealthUnknown}
+	f.e.health[f.pond] = model.Health{DeviceID: f.pond, State: model.HealthAuthFailed, LastSeen: time.Now()}
+	_, body := f.dialogPost(t, f.form("preview", f.all(), "x", "", ""))
+	for name, state := range map[string]model.HealthState{"Garage Door": model.HealthUnknown, "Pond Pump": model.HealthAuthFailed, "Attic Fan": model.HealthOffline} {
+		row := plain(editRow(t, body, name))
+		if !strings.Contains(row, label(state)) || state != model.HealthOffline && strings.Contains(row, "Offline") {
+			t.Errorf("%s is %s: %s", name, state, row)
+		}
+	}
+	_, form := f.dialogPost(t, f.form("", f.all(), "", "", "", "dialog", "1"))
+	if !strings.Contains(plain(form), "so the 3 that are not online are included.") {
+		t.Errorf("the form counts all three: %s", plain(form))
+	}
+}
+
+// oneUnreadableInv fails to read one device, the way a broken row or a busy store would.
+type oneUnreadableInv struct {
+	*inventory.Manager
+	id model.DeviceID
+}
+
+func (u *oneUnreadableInv) Get(ctx context.Context, id model.DeviceID) (model.Device, error) {
+	if id == u.id {
+		return model.Device{}, fmt.Errorf("disk error: secret-detail")
+	}
+	return u.Manager.Get(ctx, id)
+}
+
+// Why: one device the store cannot read must not cost the others their save (a 500 for the whole batch would). It is
+// reported by its number, because its name could not be read either, and the store's text stays in the log.
+func TestBulkEditSaveGoesOnWhenOneDeviceCannotBeRead(t *testing.T) {
+	var u *oneUnreadableInv
+	f := newBulkEditFleet(t, func(m *inventory.Manager) inventory.Service {
+		u = &oneUnreadableInv{Manager: m}
+		return u
+	})
+	u.id = f.garage
+	code, body := f.dialogPost(t, f.form("save", []model.DeviceID{f.garage, f.attic}, "new", "", ""))
+	text := plain(body)
+	if code != 200 || !strings.Contains(text, "Saved 1 device") || !strings.Contains(text, "Device #"+strconv.FormatInt(int64(f.garage), 10)+" Not saved") {
+		t.Fatalf("%d %s", code, text)
+	}
+	if strings.Contains(body, "secret-detail") {
+		t.Error("the store's error text reached the page")
+	}
+	if got := f.stored(t, f.attic); !slices.Equal(got.Tags, []string{"new"}) {
+		t.Errorf("attic: %v", got.Tags)
+	}
+}
+
+// Why: when every picked device was deleted meanwhile, the person learns it from the preview's Deleted rows. A Preview
+// that is off without a reason would be a dead end.
+func TestBulkEditOfDeletedDevicesStillPreviews(t *testing.T) {
+	f := newBulkEditFleet(t, nil)
+	if err := f.inv.Delete(t.Context(), "admin", f.attic); err != nil {
+		t.Fatal(err)
+	}
+	ids := []model.DeviceID{f.attic}
+	_, form := f.dialogPost(t, f.form("", ids, "", "", "", "dialog", "1"))
+	btn := regexp.MustCompile(`<button[^>]*value="preview"[^>]*>`).FindString(form)
+	if btn == "" || strings.Contains(btn, "disabled") {
+		t.Errorf("Preview is off: %q", btn)
+	}
+	if _, body := f.dialogPost(t, f.form("preview", ids, "x", "", "")); !strings.Contains(plain(body), "This device was deleted.") {
+		t.Errorf("the preview does not say it: %s", plain(body))
+	}
+}
+
+// Why: the focus belongs on the field with the error, or the person has to look for what was refused.
+func TestBulkEditFocusesTheFieldWithTheError(t *testing.T) {
+	f := newBulkEditFleet(t, nil)
+	focused := func(body string) string {
+		return regexp.MustCompile(`<input[^>]*autofocus[^>]*>`).FindString(body)
+	}
+	_, body := f.dialogPost(t, f.form("preview", f.all(), "x", "x", ""))
+	if in := focused(body); !strings.Contains(in, `name="remove_tags"`) || strings.Count(body, "autofocus") != 1 {
+		t.Errorf("the tag is in both lists, the error is on Remove tags: %q", in)
+	}
+	_, body = f.dialogPost(t, f.form("preview", f.all(), "", "", ""))
+	if in := focused(body); !strings.Contains(in, `name="add_tags"`) {
+		t.Errorf("an empty edit starts at Add tags: %q", in)
+	}
+}
+
+// Why: with nothing saved there is no audit entry, so the result must not speak of one.
+func TestBulkEditResultNamesAuditEntriesOnlyWhenSomethingWasSaved(t *testing.T) {
+	f := newBulkEditFleet(t, nil)
+	_, body := f.dialogPost(t, f.form("save", []model.DeviceID{f.valve}, "one more", "", ""))
+	if text := plain(body); !strings.Contains(text, "Saved 0 devices") || strings.Contains(text, "audit log") {
+		t.Errorf("%s", text)
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/a-h/templ"
+
 	"github.com/hellwand/tasmofleet/internal/inventory"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/store"
@@ -111,7 +113,7 @@ const (
 // bulkEditRow is one device of the preview or the result.
 type bulkEditRow struct {
 	Dev        model.Device // what was read (a deleted device: only the ID)
-	Offline    bool
+	State      model.HealthState
 	Outcome    bulkOutcome
 	Why        string
 	Tags, Env  [2]string // before, after
@@ -142,7 +144,7 @@ func tagsText(tags []string) string {
 // result. It returns the device to write and the row's outcome. A device whose tags and environment come out as
 // they are is "same" and is never written.
 func (h *handler) judge(st bulkEditStore, e bulkEdit, read model.Device) (model.Device, bulkEditRow) {
-	row := bulkEditRow{Dev: read, Offline: !reachableNow(h.d.Health.Get(read.ID).State)}
+	row := bulkEditRow{Dev: read, State: h.d.Health.Get(read.ID).State}
 	row.Tags[0], row.Env[0] = tagsText(read.Tags), environmentLabel(read.Environment)
 	next, n := e.apply(read)
 	checked, err := st.Check(next)
@@ -171,21 +173,27 @@ type bulkEditView struct {
 	Dialog     bool // the answer to the bar's dialog: a dialog; otherwise a page with the same form
 	Step       string
 	IDs        []model.DeviceID
-	N, Offline int // the devices that exist and how many of them are not reachable now
-	Input      bulkEditInput
-	Problem    *bulkEditProblem
-	Rows       []bulkEditRow
+	// N is how many of the devices exist, NotOnline how many of those are offline, unknown or refuse the sign-in.
+	N, NotOnline int
+	Input        bulkEditInput
+	Problem      *bulkEditProblem
+	Rows         []bulkEditRow
 }
 
 const bulkEditPath = "/devices/bulk/edit"
 
 func (v bulkEditView) Action() string { return v.Base + bulkEditPath }
 
-func deviceCount(n int) string {
-	if n == 1 {
-		return "1 device"
+// submit makes b a submit button of a step (its Value). In the dialog the button itself carries the htmx post, not the
+// form: dialog.js answers a refused or failed request (403, 500, no connection) by pressing the element that asked
+// natively, so the person sees the error page, and only a button can be pressed. hx-target="closest dialog" keeps the
+// bar's button the one the focus returns to.
+func (v bulkEditView) submit(b ui.Btn) ui.Btn {
+	b.Type, b.Name = "submit", "step"
+	if v.Dialog {
+		b.Attrs = templ.Attributes{"hx-post": v.Action(), "hx-target": "closest dialog", "hx-swap": "outerHTML"}
 	}
-	return strconv.Itoa(n) + " devices"
+	return b
 }
 
 // Count says how many of the rows came out as outcome o.
@@ -202,91 +210,51 @@ func (v bulkEditView) Count(o bulkOutcome) int {
 func (v bulkEditView) Title() string {
 	switch v.Step {
 	case "preview":
-		return "Edit " + deviceCount(v.N) + ": preview"
+		return msgBulkEditPreviewTitle(v.N)
 	case "result":
-		return "Saved " + deviceCount(v.Count(outcomeChange))
+		return msgBulkEditSaved(v.Count(outcomeChange))
 	}
-	return "Edit " + deviceCount(v.N)
+	return msgBulkEditTitle(v.N)
 }
 
-// Intro is the sentence of the form.
-func (v bulkEditView) Intro() string {
-	s := "Changes what TasmoFleet stores about them. Nothing is sent to the devices"
-	switch v.Offline {
-	case 0:
-	case 1:
-		s += ", so the 1 offline one is included"
-	default:
-		s += ", so the " + strconv.Itoa(v.Offline) + " offline ones are included"
-	}
-	return s + ". You see every change before it is saved."
-}
+// Intro is the text of the form.
+func (v bulkEditView) Intro() string { return msgBulkEditIntro(v.NotOnline) }
 
-// others names the devices that are neither saved nor changed, in a sentence: "1 had nothing to change and 1 was
-// refused". past picks the tense (the preview says "has" and "is", the result "had" and "was").
-func (v bulkEditView) others(past bool) string {
-	be, have := "is", "has"
-	bes := "are"
-	if past {
-		be, have, bes = "was", "had", "were"
-	}
-	verb := func(n int, one, many string) string {
-		if n == 1 {
-			return one
+// others says, one sentence per outcome, what became of the devices that are neither saved nor would change.
+func (v bulkEditView) others() []string {
+	var out []string
+	for _, o := range []struct {
+		outcome bulkOutcome
+		msg     func(int) string
+	}{
+		{outcomeSame, msgBulkEditSame}, {outcomeRefused, msgBulkEditRefused}, {outcomeChanged, msgBulkEditChanged},
+		{outcomeDeleted, msgBulkEditDeleted}, {outcomeFailed, msgBulkEditFailed},
+	} {
+		if n := v.Count(o.outcome); n > 0 {
+			out = append(out, o.msg(n))
 		}
-		return many
 	}
-	var parts []string
-	if n := v.Count(outcomeSame); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s nothing to change", n, verb(n, have, "have")))
-	}
-	if n := v.Count(outcomeRefused); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s refused", n, verb(n, be, bes)))
-	}
-	if n := v.Count(outcomeChanged); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d changed meanwhile", n))
-	}
-	if n := v.Count(outcomeDeleted); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s deleted", n, verb(n, be, bes)))
-	}
-	if n := v.Count(outcomeFailed); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d could not be saved", n))
-	}
-	switch len(parts) {
-	case 0:
-		return ""
-	case 1:
-		return parts[0] + "."
-	}
-	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1] + "."
+	return out
 }
 
-// PreviewSummary is the bold part and the rest of the preview's sentence.
+// PreviewHead is the bold first sentence of the preview, PreviewTail what follows it.
 func (v bulkEditView) PreviewHead() string {
-	n := v.Count(outcomeChange)
-	if n == 1 {
-		return fmt.Sprintf("1 of %d devices changes.", len(v.Rows))
-	}
-	return fmt.Sprintf("%d of %d devices change.", n, len(v.Rows))
+	return msgBulkEditWouldChange(v.Count(outcomeChange), len(v.Rows))
 }
 
 func (v bulkEditView) PreviewTail() string {
-	s := v.others(false)
-	if s != "" {
-		s += " "
-	}
-	return s + "Nothing is saved yet, and nothing is sent to the devices."
+	return strings.Join(append(v.others(), msgBulkEditNothingYet), " ")
 }
 
 func (v bulkEditView) ResultText() string {
-	s := v.others(true)
-	if s != "" {
-		s += " "
+	s := v.others()
+	if v.Count(outcomeChange) > 0 {
+		s = append(s, msgBulkEditAudited)
 	}
-	return s + "Each saved device has one entry in the audit log. Nothing was sent to the devices."
+	return strings.Join(append(s, msgBulkEditNothingSent), " ")
 }
 
-func (v bulkEditView) SaveLabel() string { return "Save " + deviceCount(v.Count(outcomeChange)) }
+func (v bulkEditView) SaveLabel() string { return msgBulkEditSave(v.Count(outcomeChange)) }
 
 // bulkEditPost serves the three steps. The bar's request (dialog=1) only asks for the form, whatever else it
 // carries; a save needs step=save. The answer to an htmx request is the dialog; without JavaScript it is a page.
@@ -315,6 +283,13 @@ func (h *handler) bulkEditPost(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 
+	e, problem := bv.Input.parse()
+	if step == "save" && problem == nil && len(bv.IDs) > 0 {
+		// The save reads each device itself, so one that cannot be read is that device's "Not saved", not the batch's.
+		bv.Step, bv.Rows = "result", h.bulkEditSave(r, st, e, bv.IDs)
+		h.showBulkEdit(w, r, http.StatusOK, bv)
+		return
+	}
 	devs, missing, err := h.bulkEditDevices(r.Context(), bv.IDs)
 	if err != nil {
 		h.fail(w, r, err)
@@ -323,7 +298,7 @@ func (h *handler) bulkEditPost(w http.ResponseWriter, r *http.Request) {
 	bv.N = len(devs)
 	for _, d := range devs {
 		if !reachableNow(h.d.Health.Get(d.ID).State) {
-			bv.Offline++
+			bv.NotOnline++
 		}
 	}
 	if len(bv.IDs) == 0 {
@@ -338,26 +313,19 @@ func (h *handler) bulkEditPost(w http.ResponseWriter, r *http.Request) {
 		h.showBulkEdit(w, r, status, bv)
 		return
 	}
-	e, problem := bv.Input.parse()
 	if problem != nil {
 		bv.Problem = problem
 		h.showBulkEdit(w, r, status, bv)
 		return
 	}
-	if step == "preview" {
-		bv.Step = "preview"
-		for _, d := range devs {
-			_, row := h.judge(st, e, d)
-			bv.Rows = append(bv.Rows, row)
-		}
-		for _, id := range missing {
-			bv.Rows = append(bv.Rows, goneRow(id))
-		}
-		h.showBulkEdit(w, r, http.StatusOK, bv)
-		return
+	bv.Step = "preview"
+	for _, d := range devs {
+		_, row := h.judge(st, e, d)
+		bv.Rows = append(bv.Rows, row)
 	}
-	bv.Step = "result"
-	bv.Rows = h.bulkEditSave(r, st, e, bv.IDs)
+	for _, id := range missing {
+		bv.Rows = append(bv.Rows, goneRow(id))
+	}
 	h.showBulkEdit(w, r, http.StatusOK, bv)
 }
 
@@ -407,7 +375,7 @@ func (h *handler) saveOne(ctx context.Context, st bulkEditStore, who string, e b
 			return goneRow(id)
 		}
 		if err != nil {
-			return h.saveFailed(ctx, id, err, model.Device{ID: id})
+			return h.saveFailed(ctx, id, err, unreadDevice(id))
 		}
 		next, row := h.judge(st, e, read)
 		if row.Outcome != outcomeChange {
@@ -467,7 +435,13 @@ func (v bulkEditView) EnvOptions() []ui.Option {
 	return opts
 }
 
-// goneRow is a device that no longer exists. Its name went with it, so it is named by its number.
+// unreadDevice stands for a device whose record could not be read (it is gone, or the store failed): it is named by
+// its number.
+func unreadDevice(id model.DeviceID) model.Device {
+	return model.Device{ID: id, Name: "Device #" + strconv.FormatInt(int64(id), 10)}
+}
+
+// goneRow is a device that no longer exists.
 func goneRow(id model.DeviceID) bulkEditRow {
-	return bulkEditRow{Dev: model.Device{ID: id, Name: "Device #" + strconv.FormatInt(int64(id), 10)}, Outcome: outcomeDeleted, Why: "This device was deleted."}
+	return bulkEditRow{Dev: unreadDevice(id), Outcome: outcomeDeleted, Why: "This device was deleted."}
 }

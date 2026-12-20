@@ -273,6 +273,22 @@ export function tablePages(ctx: TableContext): TablePage[] {
       note: "below 45rem the list is phone cards (devicelist.go), which have no columns; ui-pages.spec.ts checks them at 375 px",
     },
     {
+      name: "devices: bulk edit preview",
+      stack: "fleet",
+      path: () => "/devices",
+      sites: [site("bulkedit.templ", "bulkEditPreview")],
+      prepare: async (page) => {
+        // the first three devices, as a row's box or (below 45rem) a card's label; nothing is saved
+        const picks = page.locator("table[data-table=devices] tbody input[type=checkbox], label.dcard-sel").filter({ visible: true });
+        for (let i = 0; i < 3; i++) await picks.nth(i).click();
+        await page.locator("[data-bulkbar]").getByRole("button", { name: "Edit…" }).click();
+        const dialog = page.locator("dialog#dlg-bulk");
+        await dialog.getByLabel("Add tags").fill("outdoor, garden");
+        await dialog.getByRole("button", { name: "Preview" }).click();
+        await expect(dialog.getByRole("heading", { name: /: preview$/ })).toBeVisible();
+      },
+    },
+    {
       name: "add devices: discovered",
       stack: "fleet",
       path: () => "/devices/new",

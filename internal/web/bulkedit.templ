@@ -3,17 +3,15 @@ package web
 import (
 	"strconv"
 
-	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
 // bulkEditDialog is the answer to the bar's Edit… (#1621) and to each step inside it: the same dialog, drawn again
-// by the server, that dialog.js opens as a modal (data-autoopen). Its form posts with htmx into its own dialog
-// (hx-target="closest dialog", so the bar's button stays the one the focus returns to); without JavaScript the same
-// form posts as a page (bulkEditPage). The steps are the form, the preview and the result.
+// by the server, that dialog.js opens as a modal (data-autoopen). Its submit buttons post with htmx into their own
+// dialog (bulkEditView.submit); without JavaScript the same form posts as a page (bulkEditPage). The steps are the form, the preview and the result.
 templ bulkEditDialog(v bulkEditView) {
 	<dialog id="dlg-bulk" class="udlg bedit" data-autoopen aria-labelledby="dlg-bulk-h">
-		<form method="post" action={ templ.SafeURL(v.Action()) } class="udlg-in" hx-post={ v.Action() } hx-target="closest dialog" hx-swap="outerHTML">
+		<form method="post" action={ templ.SafeURL(v.Action()) } class="udlg-in">
 			<h2 id="dlg-bulk-h" tabindex="-1">{ v.Title() }</h2>
 			@bulkEditStep(v)
 		</form>
@@ -56,8 +54,8 @@ templ bulkEditForm(v bulkEditView) {
 		@ui.Banner(ui.BannerData{Tone: ui.ToneDanger, Text: v.Problem.Msg, Alert: true})
 	}
 	<div class="bedit-fields">
-		@ui.Field(ui.FieldData{Label: "Add tags", Name: "add_tags", Value: v.Input.Add, Help: "Comma separated. Tags a device has already stay once.", Error: v.fieldError("add_tags"), NoAutocapitalize: true, NoSpellcheck: true, Autocomplete: "off", Autofocus: true})
-		@ui.Field(ui.FieldData{Label: "Remove tags", Name: "remove_tags", Value: v.Input.Remove, Help: "Comma separated, exactly as stored.", Error: v.fieldError("remove_tags"), NoAutocapitalize: true, NoSpellcheck: true, Autocomplete: "off"})
+		@ui.Field(ui.FieldData{Label: "Add tags", Name: "add_tags", Value: v.Input.Add, Help: "Comma separated. Tags a device has already stay once.", Error: v.fieldError("add_tags"), NoAutocapitalize: true, NoSpellcheck: true, Autocomplete: "off", Autofocus: v.fieldError("remove_tags") == ""})
+		@ui.Field(ui.FieldData{Label: "Remove tags", Name: "remove_tags", Value: v.Input.Remove, Help: "Comma separated, exactly as stored.", Error: v.fieldError("remove_tags"), NoAutocapitalize: true, NoSpellcheck: true, Autocomplete: "off", Autofocus: v.fieldError("remove_tags") != ""})
 		@ui.SelectField("Environment", "environment", v.EnvOptions())
 	</div>
 	<div class="udlg-foot">
@@ -66,7 +64,7 @@ templ bulkEditForm(v bulkEditView) {
 		} else {
 			@ui.Button(ui.Btn{Label: "Cancel", Href: v.Base + "/devices"})
 		}
-		@ui.Button(ui.Btn{Label: "Preview", Kind: "primary", Type: "submit", Name: "step", Value: "preview", Disabled: v.N == 0})
+		@ui.Button(v.submit(ui.Btn{Label: "Preview", Kind: "primary", Value: "preview", Disabled: len(v.IDs) == 0}))
 	</div>
 }
 
@@ -103,16 +101,17 @@ templ bulkEditPreview(v bulkEditView) {
 		</table>
 	</div>
 	<div class="udlg-foot">
-		@ui.Button(ui.Btn{Label: "Back", Type: "submit", Name: "step", Value: "form"})
-		@ui.Button(ui.Btn{Label: v.SaveLabel(), Kind: "primary", Type: "submit", Name: "step", Value: "save", Disabled: v.Count(outcomeChange) == 0})
+		@ui.Button(v.submit(ui.Btn{Label: "Back", Value: "form"}))
+		@ui.Button(v.submit(ui.Btn{Label: v.SaveLabel(), Kind: "primary", Value: "save", Disabled: v.Count(outcomeChange) == 0}))
 	</div>
 }
 
-// bulkEditMarks is what follows a device's name in the preview: Offline, and why the device does not change.
+// bulkEditMarks is what follows a device's name in the preview: its state when it is not online, and why the
+// device does not change.
 templ bulkEditMarks(r bulkEditRow) {
-	if r.Offline {
+	if r.Outcome != outcomeDeleted && !reachableNow(r.State) {
 		{ " " }
-		@ui.StatusBadge(statusBadgeOf(model.HealthOffline, ""))
+		@ui.StatusBadge(statusBadgeOf(r.State, ""))
 	}
 	switch r.Outcome {
 		case outcomeSame:

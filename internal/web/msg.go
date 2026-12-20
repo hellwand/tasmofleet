@@ -89,3 +89,94 @@ func msgPolicyFinished(total, changed int) string {
 	}
 	return fmt.Sprintf("Finished · %d of %d devices changed", changed, total)
 }
+
+// The bulk Edit dialog (#1621): its titles, its button and what becomes of the devices, a whole sentence per count form.
+func msgBulkEditTitle(devices int) string {
+	if devices == 1 {
+		return "Edit 1 device"
+	}
+	return fmt.Sprintf("Edit %d devices", devices)
+}
+
+func msgBulkEditPreviewTitle(devices int) string {
+	if devices == 1 {
+		return "Edit 1 device: preview"
+	}
+	return fmt.Sprintf("Edit %d devices: preview", devices)
+}
+
+func msgBulkEditSaved(devices int) string {
+	if devices == 1 {
+		return "Saved 1 device"
+	}
+	return fmt.Sprintf("Saved %d devices", devices)
+}
+
+func msgBulkEditSave(devices int) string {
+	if devices == 1 {
+		return "Save 1 device"
+	}
+	return fmt.Sprintf("Save %d devices", devices)
+}
+
+// msgBulkEditIntro says that devices that are not online (offline, unknown or refusing the sign-in) are edited too.
+func msgBulkEditIntro(notOnline int) string {
+	switch notOnline {
+	case 0:
+		return "Changes what TasmoFleet stores about them. Nothing is sent to the devices. You see every change before it is saved."
+	case 1:
+		return "Changes what TasmoFleet stores about them. Nothing is sent to the devices, so the 1 that is not online is included. You see every change before it is saved."
+	}
+	return fmt.Sprintf("Changes what TasmoFleet stores about them. Nothing is sent to the devices, so the %d that are not online are included. You see every change before it is saved.", notOnline)
+}
+
+func msgBulkEditWouldChange(change, total int) string {
+	switch {
+	case total == 1:
+		return fmt.Sprintf("%d of 1 device changes.", change)
+	case change == 1:
+		return fmt.Sprintf("1 of %d devices changes.", total)
+	}
+	return fmt.Sprintf("%d of %d devices change.", change, total)
+}
+
+func msgBulkEditSame(devices int) string {
+	if devices == 1 {
+		return "1 device has nothing to change."
+	}
+	return fmt.Sprintf("%d devices have nothing to change.", devices)
+}
+
+func msgBulkEditRefused(devices int) string {
+	if devices == 1 {
+		return "1 device is refused."
+	}
+	return fmt.Sprintf("%d devices are refused.", devices)
+}
+
+func msgBulkEditChanged(devices int) string {
+	if devices == 1 {
+		return "1 device changed meanwhile."
+	}
+	return fmt.Sprintf("%d devices changed meanwhile.", devices)
+}
+
+func msgBulkEditDeleted(devices int) string {
+	if devices == 1 {
+		return "1 device was deleted."
+	}
+	return fmt.Sprintf("%d devices were deleted.", devices)
+}
+
+func msgBulkEditFailed(devices int) string {
+	if devices == 1 {
+		return "1 device could not be saved."
+	}
+	return fmt.Sprintf("%d devices could not be saved.", devices)
+}
+
+const (
+	msgBulkEditNothingYet  = "Nothing is saved yet, and nothing is sent to the devices."
+	msgBulkEditAudited     = "Each saved device has one entry in the audit log."
+	msgBulkEditNothingSent = "Nothing was sent to the devices."
+)

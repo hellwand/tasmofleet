@@ -44,7 +44,11 @@ func TestCheckIsAnUnrecordedDryRunOfTheStoreRule(t *testing.T) {
 		t.Fatalf("%d tags: %v", len(many.Tags), err)
 	}
 
-	if after, _ := st.GetDevice(ctx, id); !slices.Equal(after.Tags, stored.Tags) {
+	after, err := st.GetDevice(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(after.Tags, stored.Tags) {
 		t.Fatal("Check wrote a device")
 	}
 	if len(al.events) != rows || len(h.got) != events {

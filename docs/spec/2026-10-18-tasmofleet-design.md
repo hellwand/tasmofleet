@@ -2475,7 +2475,7 @@ does not use `bulkScope`, offline devices are included (the button is tagged `da
 as before to after, "No change", or "Refused" with the reason) and the save. The values are carried in the dialog's own fields
 and parsed again at every step with the same rules: Add follows the store's tag rule (`inventory.NormaliseTags`), Remove is
 trimmed and matches the stored tag exactly, Environment is `model.Environments()` or empty, and a tag in both lists, an unknown
-environment or an edit that changes nothing is a field error (422; a post from the dialog's own form is answered 200 with the
+environment or an empty edit (no tag and no environment) is a field error (422; a post from the dialog's own form is answered 200 with the
 error in the dialog, because the dialog's script draws only successful answers). Preview and save judge a device by the same
 two steps: the edit applied to the record just read, then `Manager.Check` (the store's `validate` on a copy: normalised result
 or refusal, no write, no audit, no network). The save writes each device that changes with `UpdateIf(read, next)`, one

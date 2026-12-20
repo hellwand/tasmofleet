@@ -1207,6 +1207,7 @@ export async function rowCoverProblems(page: Page): Promise<string[]> {
  * hoverRowProblems is guard r with the pointer: on each of the first `rows` rows of every visible table and on
  * every titled element of those rows (up to `perRow`), the bubble of the shared tooltip covers no other
  * row's text. It uses hoverTip, the one routine that puts the pointer somewhere and reads the bubble.
+ * While a modal dialog is open only the tables inside it are measured.
  */
 export async function hoverRowProblems(page: Page, rows = 2, perRow = 8): Promise<string[]> {
   const tables = page.locator("table:visible");
@@ -1221,6 +1222,9 @@ export async function hoverRowProblems(page: Page, rows = 2, perRow = 8): Promis
     const tableSel = await table.evaluate((e) => {
       const body = e.tBodies[0];
       if (!body || body.rows.length < 2 || getComputedStyle(body.rows[0].cells[0] ?? e).display !== "table-cell") return null;
+      // a table behind an open modal dialog is inert: nobody can point at it, only the dialog's own table counts (#1621)
+      const modals = [...document.querySelectorAll("dialog:modal")];
+      if (modals.length && !modals.some((d) => d.contains(e))) return null;
       const path: string[] = [];
       let el: Element | null = e;
       for (; el && el !== document.body; el = el.parentElement) {
