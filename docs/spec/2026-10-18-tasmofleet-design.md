@@ -1846,7 +1846,7 @@ rules are the pure package `internal/locexpect` (`Clean`, `Compare`):
 
 | Value | Input rule | As expected when |
 | ----- | ---------- | ---------------- |
-| Broker host, other names | host name or IP with an optional `:port` (IPv6 in brackets then), no scheme; up to 16 other names, only with a broker | the device's MQTT host is the broker or one of the other names and its port is the broker's (1883 when none is given); case, a trailing dot and IPv6 brackets do not count, names are not resolved |
+| Broker host, other names | host name or IP with an optional `:port` (IPv6 in brackets then), no scheme; up to 16 other names, only with a broker | the device's MQTT host is the broker or one of the other names and its port is the broker's (1883 when none is given; exact, unlike the 1883/8883 pairing of TasmoFleet's own broker, #1634, so a TLS location writes `:8883`); case, a trailing dot and IPv6 brackets do not count, names are not resolved |
 | IP ranges | up to 16 CIDR prefixes (a single IP is a range of one) | the device's IP (Status 5, else the stored address when it is an IP) is in one of them |
 | Group topics | up to 4 plain topics | the device listens on all of them; it may have more. A missing one is unknown until all four were read |
 | Time zone | 99 or an offset with hours -13 to +14 (the rule of the Timezone setting: no `-00:MM`, whose sign Tasmota loses), stored as Tasmota reports it | it is the same (decoded backup) |

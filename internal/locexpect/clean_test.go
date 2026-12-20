@@ -28,6 +28,12 @@ func TestCleanNormalisesToWhatADeviceReports(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Clean = %+v\nwant    %+v", got, want)
 	}
+	// A broker on another port names it; an IPv6 broker takes brackets then. Both are kept as typed, trimmed.
+	for _, b := range []string{"mqtt.example:8883", "[fe80::1]:8883", "192.168.40.2:1884"} {
+		if got, err := Clean(model.LocationExpect{Broker: " " + b + " "}); err != nil || got.Broker != b {
+			t.Errorf("broker %q: %q, %v", b, got.Broker, err)
+		}
+	}
 	// An empty form expects nothing at all: no card, no row.
 	if got, err := Clean(model.LocationExpect{Aliases: []string{""}, Ranges: []string{" "}, GroupTopics: []string{""}, NTP: []string{""}}); err != nil || !got.Empty() {
 		t.Fatalf("an empty form: %+v, %v; want nothing expected", got, err)
@@ -42,7 +48,7 @@ func TestCleanRefusesValuesNoDeviceCanHave(t *testing.T) {
 		e           model.LocationExpect
 	}{
 		{"a port out of range", FieldBroker, model.LocationExpect{Broker: "mqtt.example:70000"}},
-		{"IPv6 with a port without brackets", FieldBroker, model.LocationExpect{Broker: "fe80::1:1883:x"}},
+		{"a host name in brackets", FieldBroker, model.LocationExpect{Broker: "[mqtt.example]:1883"}},
 		{"offset +15", FieldTimezone, model.LocationExpect{Timezone: "+15"}},
 		{"offset -14", FieldTimezone, model.LocationExpect{Timezone: "-14:00"}},
 		{"a negative offset under an hour", FieldTimezone, model.LocationExpect{Timezone: "-0:30"}},

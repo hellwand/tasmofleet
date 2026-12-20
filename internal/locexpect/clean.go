@@ -145,6 +145,12 @@ func validBroker(s string) bool {
 		return validHost(s)
 	}
 	n, err := strconv.Atoi(p)
+	if strings.HasPrefix(s, "[") {
+		// brackets hold an IPv6 address, nothing else
+		if a, err := netip.ParseAddr(h); err != nil || !a.Is6() {
+			return false
+		}
+	}
 	return err == nil && n >= 1 && n <= 65535 && p == strconv.Itoa(n) && validHost(h)
 }
 
