@@ -13,11 +13,11 @@ templ backupRunPageView(p runPage) {
 					@ui.BadgeOf(ui.BadgeData{Tone: p.Tone, Label: p.State, Class: "bk-state"})
 				</div>
 				<p class="pghead-sub">
-					Started <time { ui.StampAttrs(p.Run.StartedAt, ui.StampRelative)... }>{ ui.StampRelativeText(p.Now, p.Run.StartedAt) }</time>
+					<span class="mono" data-visual-mask>{ runTxID(p.Run.ID) }</span> · started <time { ui.StampAttrs(p.Run.StartedAt, ui.StampRelative)... }>{ ui.StampRelativeText(p.Now, p.Run.StartedAt) }</time>
 					if p.Took != "" {
 						· took <span data-visual-mask>{ p.Took }</span>
 					}
-					· started by { runByWords }
+					· by { runByWords }
 					if !p.Run.Completed {
 						· TasmoFleet stopped during the run, so it lists only the devices it reached
 					}

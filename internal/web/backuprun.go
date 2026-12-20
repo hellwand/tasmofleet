@@ -23,6 +23,9 @@ func runPath(id int64) string { return fleetPath + "/runs/" + strconv.FormatInt(
 // runsOn says whether the stored runs can be read and their page exists: Device backups is registered.
 func (h *handler) runsOn() bool { return h.d.BackupFleet != nil && h.d.SysConfig != nil }
 
+// runTxID is the id a person sees for a stored run: "RUN-0012", like "TX-0143" for a job (#1725).
+func runTxID(id int64) string { return fmt.Sprintf("RUN-%04d", id) }
+
 // runByWords is who starts a scheduled run, where a job names a person.
 const runByWords = "Scheduler"
 
@@ -95,7 +98,7 @@ func (h *handler) mergeRuns(ctx context.Context, rows []txHistRow, at []time.Tim
 			out = append(out, rows[i])
 			i++
 		}
-		row := txHistRow{ID: "Run", Title: runTitle(run), Devices: runCounts(run),
+		row := txHistRow{ID: runTxID(run.ID), Title: runTitle(run), Devices: runCounts(run),
 			By: runByWords, When: ui.StampRelativeText(now, run.StartedAt), At: run.StartedAt.Format(time.RFC3339), Href: base + runPath(run.ID)}
 		row.Result, row.Tone = runResult(run)
 		if device != 0 && len(run.Items) > 0 {
@@ -141,7 +144,7 @@ func (h *handler) backupRunPage(w http.ResponseWriter, r *http.Request) {
 		byID[d.ID] = d
 	}
 	v := h.view(r, "Scheduled backup", "backups", nil)
-	v.Crumbs = []ui.Crumb{{Label: "Scheduled run"}}
+	v.Crumbs = []ui.Crumb{{Label: runTxID(run.ID)}}
 	p := runPage{Base: v.Base, Title: runTitle(run), Run: run, Now: h.d.Clock.Now()}
 	p.State, p.Tone = runResult(run)
 	if !run.FinishedAt.IsZero() {

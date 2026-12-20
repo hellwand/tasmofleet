@@ -64,7 +64,7 @@ func TestActivityListsScheduledRunsByTheirStart(t *testing.T) {
 		t.Fatalf("the scheduled run is not in the Activity history:\n%.3000s", body)
 	}
 	text := strings.Join(strings.Fields(html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(row, " "))), " ")
-	for _, want := range []string{"Scheduled backup of 5 devices", "2 backed up · 2 failed · 1 skipped", "2 failed", "Scheduler"} {
+	for _, want := range []string{"Scheduled backup of 5 devices", "2 backed up · 2 failed · 1 skipped", "2 failed", "Scheduler", "RUN-0012"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("run row %q lacks %q", text, want)
 		}

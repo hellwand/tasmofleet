@@ -9067,8 +9067,9 @@ nav.crumbs a {
 .upd-htab col.c-n {
   width: 110px;
 }
+/* the longest result, "Completed with warnings", is one line of 158 px plus the cell's padding (#1725) */
 .upd-htab col.c-res {
-  width: 130px;
+  width: 184px;
 }
 .upd-htab td {
   overflow-wrap: anywhere;
