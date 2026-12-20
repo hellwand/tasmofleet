@@ -310,7 +310,11 @@ func summaryOK(e model.AuditEvent, d map[string]any, max int) (string, bool) {
 		return join(count(n, "file", "files"), dStr(d, "firmware")), true
 	case "backup.download":
 		return label(dStr(d, "kind")), true
-	case "backup.prune_now", "backup.delete_orphans":
+	case "backup.prune_now":
+		n, _ := dInt(d, "runs")
+		a, _ := dInt(d, "attempts")
+		return msgBackupsAndAttempts(n, a), true
+	case "backup.delete_orphans":
 		n, _ := dInt(d, "runs")
 		return count(n, "backup", "backups"), true
 	case "backup.delete_unreferenced":

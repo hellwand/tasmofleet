@@ -8,7 +8,7 @@ import (
 )
 
 // Failed attempts (#1717): a failed backup stores nothing but leaves a row in the device's backup list. It is settled
-// once the device has a newer backup of its own; the retention run and "Prune now" then remove the row. The audit log
+// once the device has a newer backup of its own; the next successful backup and "Prune now" then remove the row. The audit log
 // keeps every failure.
 
 // Attempts lists the device's failed backups, newest first (limit <= 0: all).
