@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Create, list and remove the git worktree of a change (#775).
 #
-#   tools/wt.sh new <topic> [base]   ../<clone>-<topic> on a new branch <topic> from base (default origin/main), after a fetch
+#   tools/wt.sh new <topic> [base]   .claude/worktrees/<topic> on a new branch <topic> from base (default origin/main), after a fetch
 #   tools/wt.sh list                 every worktree with its branch, head and whether the branch is contained in origin/main
 #   tools/wt.sh done <topic>         remove the worktree and the local branch <topic>, only when it is safe
 #
-# Run it from the main clone or from any worktree of it. <clone> is the directory name of the main clone
-# (tasmofleet), so the worktree of "fix-x" is ../tasmofleet-fix-x.
+# Run it from the main clone or from any worktree of it. Every worktree is inside the main clone, in the git-ignored
+# .claude/worktrees (where Claude Code puts its own), so a project is one folder and not one per change.
 #
 # Why a script: every brief retyped the worktree commands, and "is my branch on main?" was checked by hand
 # before a worktree was removed. The check is the part that must not be wrong. Changes reach main through
@@ -16,7 +16,7 @@
 # its patch on origin/main. It also refuses a worktree with uncommitted or untracked files, one the shell is
 # standing in, and the main checkout itself. If git cherry fails, containment is unknown and nothing is removed.
 #
-# What it never does: touch the working tree of the main checkout (a worktree is added or removed beside it,
+# What it never does: touch the working tree of the main checkout (a worktree is added or removed in an ignored folder,
 # the branch is deleted by name, at the tip that was checked), delete a remote branch (no push at all), or
 # force anything (no --force on `git worktree remove`; a locked worktree stays). `new` and `done` fetch origin first; for `done` and `list`
 # a failed fetch only costs accuracy in the safe direction (a branch looks less merged), so it is a warning.
@@ -78,7 +78,7 @@ cmd_new() {
 		exit 2
 	}
 	local path
-	path="$(dirname "$main")/$(basename "$main")-$topic"
+	path="$main/.claude/worktrees/$topic"
 	[ ! -e "$path" ] || die "$path already exists"
 	git -C "$main" show-ref --verify --quiet "refs/heads/$topic" && die "branch $topic already exists"
 	fetch || die "git fetch origin failed: the base would be stale"

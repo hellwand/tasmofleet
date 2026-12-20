@@ -61,7 +61,8 @@ function sandbox() {
   git(root, "init", "-q", "--bare", origin);
   git(root, "clone", "-q", origin, main);
   writeFileSync(join(main, "README"), "base\n");
-  git(main, "add", "README");
+  writeFileSync(join(main, ".gitignore"), ".claude/worktrees/\n");
+  git(main, "add", "README", ".gitignore");
   git(main, "commit", "-q", "-m", "base");
   git(main, "push", "-q", "origin", "main");
   git(root, "clone", "-q", origin, other);
@@ -72,10 +73,12 @@ function sandbox() {
     git(cwd, "commit", "-q", "-m", msg);
     return git(cwd, "rev-parse", "HEAD");
   };
-  return { root, main, other, origin, env, git, wt, commit };
+  // where the worktree of a topic is
+  const path = (topic) => join(main, ".claude", "worktrees", topic);
+  return { root, main, other, origin, env, git, wt, commit, path };
 }
 
-test("new: a worktree beside the main clone on a new branch from the fetched origin/main", () => {
+test("new: a worktree in .claude/worktrees on a new branch from the fetched origin/main", () => {
   // The base must be what origin/main is now, not what the clone last saw: a worktree cut from a stale main
   // makes every later rebase and CI run start from the wrong place.
   const s = sandbox();
@@ -83,7 +86,7 @@ test("new: a worktree beside the main clone on a new branch from the fetched ori
   s.git(s.other, "push", "-q", "origin", "main");
   const r = s.wt(s.main, "new", "fix-x");
   assert.equal(r.status, 0, r.stderr);
-  const path = join(s.root, "tasmofleet-fix-x");
+  const path = s.path("fix-x");
   assert.equal(r.stdout.trim(), path, "prints the path of the worktree");
   assert.equal(s.git(path, "rev-parse", "--abbrev-ref", "HEAD"), "fix-x");
   assert.equal(
@@ -103,13 +106,13 @@ test("new: a worktree beside the main clone on a new branch from the fetched ori
 
 test("new: works from inside another worktree, with an explicit base, and refuses what already exists", () => {
   const s = sandbox();
-  const first = join(s.root, "tasmofleet-a");
+  const first = s.path("a");
   assert.equal(s.wt(s.main, "new", "a").status, 0);
   const tip = s.commit(first, "a.txt", "a\n", "work on a");
-  // from inside a worktree the new one still lands beside the MAIN clone, based on the given base
+  // from inside a worktree the new one still lands in the MAIN clone, based on the given base
   const r = s.wt(first, "new", "b", "a");
   assert.equal(r.status, 0, r.stderr);
-  const second = join(s.root, "tasmofleet-b");
+  const second = s.path("b");
   assert.equal(r.stdout.trim(), second);
   assert.equal(s.git(second, "rev-parse", "HEAD"), tip);
   const again = s.wt(s.main, "new", "a");
@@ -117,14 +120,15 @@ test("new: works from inside another worktree, with an explicit base, and refuse
   assert.match(again.stderr, /already exists/);
   const badBase = s.wt(s.main, "new", "c", "no-such-ref");
   assert.equal(badBase.status, 1);
-  assert.equal(existsSync(join(s.root, "tasmofleet-c")), false);
+  assert.equal(existsSync(s.path("c")), false);
   for (const topic of ["Bad Name", "../x", "a/b", ".hidden", ""]) {
     assert.equal(s.wt(s.main, "new", topic).status, 2, `topic '${topic}'`);
   }
 });
 
 test("new leaves the working tree of the main checkout alone", () => {
-  // Uncommitted work in the main clone belongs to its owner; creating a worktree beside it must not touch it.
+  // Uncommitted work in the main clone belongs to its owner; creating a worktree must not touch it,
+  // nor show up in its status (the folder is ignored).
   const s = sandbox();
   writeFileSync(join(s.main, "README"), "edited, not committed\n");
   writeFileSync(join(s.main, "untracked.txt"), "mine\n");
@@ -141,7 +145,7 @@ test("new leaves the working tree of the main checkout alone", () => {
 test("list: shows branch, head and whether the branch is contained in origin/main", () => {
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   const line = (out, p) => out.split("\n").find((l) => l.startsWith(p)) ?? "";
   let r = s.wt(s.main, "list");
   assert.equal(r.status, 0, r.stderr);
@@ -162,7 +166,7 @@ test("done refuses a branch with commits that are not on origin/main, and remove
   // The whole point of the check: work that exists only in this worktree is lost with it.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   s.commit(path, "t.txt", "t\n", "the unmerged work");
   const r = s.wt(s.main, "done", "t");
   assert.equal(r.status, 1);
@@ -175,7 +179,7 @@ test("done refuses a dirty tree even when every commit is on main", () => {
   // Contained commits say nothing about files that were never committed.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   s.commit(path, "t.txt", "t\n", "work");
   s.git(path, "push", "-q", "origin", "t:main");
   writeFileSync(join(path, "t.txt"), "edited after the commit\n");
@@ -196,7 +200,7 @@ test("done refuses a dirty tree even when every commit is on main", () => {
 test("done after a fast-forward merge removes worktree and local branch, not the remote branch", () => {
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   s.commit(path, "t.txt", "t\n", "work");
   s.git(path, "push", "-q", "-u", "origin", "t");
   s.git(path, "push", "-q", "origin", "t:main"); // the maintainer's fast-forward push
@@ -232,7 +236,7 @@ test("done after a cherry-picked merge: same patch, different commit id, still c
   // ancestor of main and `git branch -d` would refuse. The check has to go by patch.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   const mine = s.commit(path, "t.txt", "t\n", "work");
   s.git(path, "push", "-q", "-u", "origin", "t");
   cherryPickToMain(s, "t");
@@ -259,7 +263,7 @@ test("done refuses when only some commits of the branch were cherry-picked, and 
   // A branch is contained only when EVERY commit is; one landed commit must not release the rest.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   s.commit(path, "one.txt", "1\n", "first, landed");
   s.commit(path, "two.txt", "2\n", "second, not landed");
   s.git(path, "push", "-q", "-u", "origin", "t");
@@ -282,7 +286,7 @@ test("done never removes the main checkout, an unknown topic, or the worktree th
   assert.match(r.stderr, /no worktree has the branch/);
 
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   mkdirSync(join(path, "sub"));
   r = s.wt(join(path, "sub"), "done", "t");
   assert.equal(r.status, 1, "an empty branch is contained, but cwd is inside");
@@ -295,7 +299,7 @@ test("done removes a worktree whose branch never got a commit (nothing to lose)"
   s.wt(s.main, "new", "t");
   const r = s.wt(s.main, "done", "t");
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(existsSync(join(s.root, "tasmofleet-t")), false);
+  assert.equal(existsSync(s.path("t")), false);
 });
 
 const realGit = spawnSync("sh", ["-c", "command -v git"], {
@@ -322,7 +326,7 @@ test("done does not read a failing git cherry as 'everything is contained'", () 
   // commit). A failed check has to refuse, like a failed fetch of the base does.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   s.commit(path, "t.txt", "t\n", "the unmerged work");
   const wt = gitShim(
     s,
@@ -347,7 +351,7 @@ test("done keeps the branch when a commit lands in the worktree after the check"
   // never checked. The branch is deleted only at the tip that was checked.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   const late = join(s.root, "late-commit.sh");
   writeFileSync(
     late,
@@ -373,7 +377,7 @@ test("done refuses a merge commit that origin/main does not contain, although gi
   // merge commit is not must not be released.
   const s = sandbox();
   s.wt(s.main, "new", "t");
-  const path = join(s.root, "tasmofleet-t");
+  const path = s.path("t");
   s.commit(path, "t.txt", "t\n", "work");
   s.git(path, "checkout", "-q", "-b", "side", "main");
   s.commit(path, "side.txt", "s\n", "side work");

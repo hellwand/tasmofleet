@@ -1,5 +1,7 @@
 /bin/
 /data/
+/.claude/worktrees/
+/.notes/
 *.db
 *.db-wal
 *.db-shm

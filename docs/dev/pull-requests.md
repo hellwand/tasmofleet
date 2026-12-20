@@ -82,7 +82,7 @@ local worktree and branch are removed. Before deleting, check containment:
 deleted silently.
 
 **The script:** `tools/wt.sh` (#775) does this, so it is not retyped in every brief. `tools/wt.sh new <topic> [base]` fetches and creates
-`../tasmofleet-<topic>` on a new branch `<topic>` from `origin/main` (or `base`), without upstream; `tools/wt.sh list` shows every worktree with
+`.claude/worktrees/<topic>` (inside the main clone, git-ignored) on a new branch `<topic>` from `origin/main` (or `base`), without upstream; `tools/wt.sh list` shows every worktree with
 branch, head and whether its branch is contained in `origin/main`; `tools/wt.sh done <topic>` removes the worktree and the local branch only when
 the tree is clean (untracked files count) and every commit of the branch has its patch on `origin/main` (`git cherry`, so a rebase or a
 cherry-picked merge train counts although the commit ids differ, where `git branch -d` refuses). Otherwise it lists what is missing and removes
