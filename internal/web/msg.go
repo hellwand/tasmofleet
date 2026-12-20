@@ -256,3 +256,33 @@ const (
 	msgBulkEditDeviceDeleted = "This device was deleted."
 	msgBulkEditLocationGone  = "The chosen location no longer exists. Choose another one."
 )
+
+// msgBackupsAndAttempts names what a deletion on a device's Backups tab removes: backups, failed attempts (#1717) or
+// both.
+func msgBackupsAndAttempts(backups, attempts int) string {
+	b, a := fmt.Sprintf("%d backups", backups), fmt.Sprintf("%d failed attempts", attempts)
+	if backups == 1 {
+		b = "1 backup"
+	}
+	if attempts == 1 {
+		a = "1 failed attempt"
+	}
+	switch {
+	case attempts == 0:
+		return b
+	case backups == 0:
+		return a
+	}
+	return b + " and " + a
+}
+
+// msgPruneAttempts is why Prune now removes failed attempts.
+func msgPruneAttempts(n int) string {
+	if n == 1 {
+		return "1 failed attempt is older than the newest backup and leaves the list. " + msgAttemptInAudit
+	}
+	return fmt.Sprintf("%d failed attempts are older than the newest backup and leave the list. %s", n, msgAttemptInAudit)
+}
+
+// msgAttemptInAudit follows every deletion of a failed attempt.
+const msgAttemptInAudit = "The audit log keeps the failure."

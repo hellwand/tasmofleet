@@ -2146,6 +2146,9 @@ certificate is no secret. Backups do not go into logs or metrics.
   operator action; kept runs do not count against `BACKUP_KEEP`). Older runs are deleted after a
   successful new backup, never otherwise. A run is the set of files of one backup. A backup that
   failed stores nothing; the attempt is listed as a "Failed" row (`backup_attempts`). Only the device's latest attempt, the top row, has Retry; a failure with a newer run or attempt above it is a muted "Superseded" row with its reason and no Retry (#1196, worked out on every render from the rows, nothing stored).
+  An admin deletes failed attempts like backups (Delete in the row menu, or ticked with Delete selected; they cannot be compared). An attempt is
+  settled once the device has a newer backup of its own (`backup.SettledAttempts`): the next successful backup removes its settled attempts, "Prune now" does so at once
+  (#1717). Only the list loses the row: the audit log keeps the failure, and a deletion by a person is audited as `backup.delete_attempts` (Prune now of all devices counts them in `backup.prune_now`).
   When the device answered the failed dump (a transfer fault over MQTT that is not a timeout, an unusable
   HTTP answer), the run reads its free heap and uptime with one `Status 11` over the dump's transport, never
   retried, and stores them with the attempt (`heap_kb`, `uptime_sec`, 0 = not read, #887); the row shows

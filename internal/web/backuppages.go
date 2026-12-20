@@ -47,6 +47,7 @@ type backupsView struct {
 
 	Rows      []backupRow
 	Prune     []backupRow // the runs the next pruning removes: the Prune now dialog
+	Settled   int         // the failed attempts a newer backup settled: Prune now removes them too (#1717)
 	PruneText string      // why they go
 	Jobs      []restoreRow
 }
@@ -84,6 +85,7 @@ type backupRow struct {
 
 	Superseded bool   // a failed attempt that is not the device's latest: no Retry (#1196)
 	Failed     bool   // a failed attempt: nothing was stored
+	AttemptID  int64  // its id: selection and Delete (#1717)
 	Reason     string // why it failed (never credentials)
 	// SetPWHref is the device's MQTT password form on a failed attempt since the last good backup, while only a usable
 	// MQTT password would let MQTT carry the backup (#997); "" otherwise, and for a viewer who may not open the form.
@@ -118,6 +120,31 @@ func noCompareAttrs(b backupRow) templ.Attributes {
 	return templ.Attributes{"data-no-compare": b.NoCompare, "aria-describedby": noCompareID(b)}
 }
 
+// attemptNoCompare is the reason a ticked failed attempt gives the selection bar.
+const attemptNoCompare = "Can’t be compared: a failed attempt has no settings"
+
+// attemptDeleteHref is the confirmation page of a failed attempt's Delete, for a browser without JavaScript.
+func attemptDeleteHref(p backupsView, b backupRow) string {
+	return p.Base + devPath(p.DeviceID, "/backups/delete") + "?attempt=" + strconv.FormatInt(b.AttemptID, 10)
+}
+
+// attemptDeleteAttrs are the data-dlg-* values of a failed attempt's Delete (#1717): it posts the attempt to the
+// Delete selected route, confirmed by the dialog.
+func attemptDeleteAttrs(p backupsView, b backupRow) templ.Attributes {
+	return templ.Attributes{
+		"data-dlg-title":         "Delete this failed attempt?",
+		"data-dlg-text":          plainAt("The failed backup of ", b.Taken, " is removed from this list. "+msgAttemptInAudit),
+		"data-dlg-at":            ui.StampISO(b.Taken),
+		"data-dlg-ts":            ui.StampDateTime.Key,
+		"data-dlg-shown":         ui.StampText(b.Taken, ui.StampDateTime),
+		"data-dlg-action":        p.Base + devPath(p.DeviceID, "/backups/delete"),
+		"data-dlg-verb":          "Delete entry",
+		"data-dlg-danger":        true,
+		"data-dlg-field-attempt": strconv.FormatInt(b.AttemptID, 10),
+		"data-dlg-field-confirm": "1",
+	}
+}
+
 // backupDeleteAttrs are the data-dlg-* values dialog.js copies into the delete dialog: what it asks, which backup,
 // the instant and the post address.
 func backupDeleteAttrs(p backupsView, b backupRow) templ.Attributes {
@@ -143,6 +170,17 @@ func pruneText(ret backupRetentionView) string {
 		why = "These are outside the retention (the last " + strconv.Itoa(ret.Keep) + " and everything from the last " + longDuration(ret.MaxAge) + ") and not kept."
 	}
 	return why + " Kept backups and the newest backup are never pruned."
+}
+
+// pruneSentence says why Prune now removes the runs and the settled failed attempts, whichever there are.
+func pruneSentence(ret backupRetentionView, runs, attempts int) string {
+	switch {
+	case attempts == 0:
+		return pruneText(ret)
+	case runs == 0:
+		return msgPruneAttempts(attempts)
+	}
+	return pruneText(ret) + " " + msgPruneAttempts(attempts)
 }
 
 // plainAt is a sentence with one instant as plain text, for an attribute that cannot hold an element (an aria-label):
@@ -452,6 +490,10 @@ func (h *handler) backupsPage(w http.ResponseWriter, r *http.Request) {
 	if len(runs) > 0 {
 		p.Total = plural(len(runs), "backup") + " · " + humanBytes(total)
 	}
+	if pruneKnown && p.CanDelete {
+		p.Settled = backup.SettledAttempts(list, ret.All)
+		p.PruneText = pruneSentence(ret, len(p.Prune), p.Settled)
+	}
 	p.Notice = deviceNothingNotice(r.URL.Query(), p, pruneKnown)
 	p.Rows = withAttempts(p.Rows, ret.Attempts)
 	if v.IsAdmin {
@@ -518,7 +560,7 @@ func (h *handler) linkPartialStep(ctx context.Context, base string, id model.Dev
 // is the latest again.
 func withAttempts(rows []backupRow, attempts []model.BackupAttempt) []backupRow {
 	for _, a := range attempts {
-		row := backupRow{Taken: a.At, Failed: true, Reason: a.Reason, Detail: attemptDetail(a)}
+		row := backupRow{Taken: a.At, Failed: true, AttemptID: a.ID, Reason: a.Reason, Detail: attemptDetail(a)}
 		i := 0
 		for i < len(rows) && !rows[i].Taken.Before(a.At) {
 			i++
@@ -580,6 +622,7 @@ const nothingKey = "nothing"
 var deviceNothing = map[string]string{
 	"selected": "No backup selected. Pick one in the list.",
 	"prune":    "Nothing to prune: every backup is within the retention or kept.",
+	"gone":     "Nothing to delete: the selected entries are gone already.",
 }
 
 // fleetNothing words the keys of Devices -> Backups: the bulk routes' answers. "left" and "file" have no state to
@@ -602,7 +645,7 @@ func nothingBack(w http.ResponseWriter, r *http.Request, page, key string) {
 // nothing to prune (pruneKnown: the retention was read), so an old link cannot say so above a Prune now button.
 func deviceNothingNotice(q url.Values, p backupsView, pruneKnown bool) string {
 	key := q.Get(nothingKey)
-	if !p.CanDelete || (key == "prune" && (!pruneKnown || len(p.Prune) > 0)) {
+	if !p.CanDelete || (key == "prune" && (!pruneKnown || len(p.Prune) > 0 || p.Settled > 0)) {
 		return ""
 	}
 	return deviceNothing[key]
@@ -614,6 +657,9 @@ func backupsNotice(r *http.Request) string {
 	switch q.Get("ok") {
 	case "deleted", "pruned":
 		n, err := strconv.Atoi(q.Get("n"))
+		if a, aerr := strconv.Atoi(q.Get("attempts")); aerr == nil && err == nil && a > 0 {
+			return msgBackupsAndAttempts(n, a) + " deleted."
+		}
 		if err != nil || n == 1 {
 			return "Backup deleted."
 		}
@@ -661,6 +707,16 @@ func backupIDsOf(vals []string) ([]model.BackupID, bool) {
 	return ids, true
 }
 
+// attemptIDsOf reads the selected failed attempts (attempt per row) of a query or form.
+func attemptIDsOf(vals []string) ([]int64, bool) {
+	ids, ok := backupIDsOf(vals)
+	out := make([]int64, len(ids))
+	for i, id := range ids {
+		out[i] = int64(id)
+	}
+	return out, ok
+}
+
 // backupDeleteSelectedConfirm is the confirmation of "Delete selected" (and the page form of
 // "Prune now" through backupPruneConfirm): it names the count and whether the newest backup
 // goes; the form posts the ids to the existing delete route.
@@ -670,13 +726,14 @@ func (h *handler) backupDeleteSelectedConfirm(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ids, ok := backupIDsOf(r.URL.Query()["id"])
+	attempts, ok2 := attemptIDsOf(r.URL.Query()["attempt"])
 	switch {
-	case !ok:
+	case !ok || !ok2:
 		h.notFound(w, r)
-	case len(ids) == 0:
+	case len(ids) == 0 && len(attempts) == 0:
 		nothingBack(w, r, devPath(d.ID, "/backups"), "selected")
 	default:
-		h.confirmRunDeletion(w, r, d, ids, false)
+		h.confirmRunDeletion(w, r, d, ids, attempts, false)
 	}
 }
 
@@ -697,23 +754,53 @@ func (h *handler) backupPruneConfirm(w http.ResponseWriter, r *http.Request) {
 	for _, b := range backupRuns(pruned) {
 		ids = append(ids, b.ID)
 	}
-	if len(ids) == 0 {
+	settled, err := h.settledAttempts(r.Context(), d.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if len(ids) == 0 && len(settled) == 0 {
 		nothingBack(w, r, devPath(d.ID, "/backups"), "prune")
 		return
 	}
-	h.confirmRunDeletion(w, r, d, ids, true)
+	h.confirmRunDeletion(w, r, d, ids, settled, true)
 }
 
-// confirmRunDeletion shows the confirmation page for deleting the runs of ids: "Delete
-// selected", or "Prune now" (prune).
-func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d model.Device, ids []model.BackupID, prune bool) {
+// settledAttempts lists the failed attempts of the device that a newer backup settled (backup.SettledAttempts).
+func (h *handler) settledAttempts(ctx context.Context, id model.DeviceID) ([]int64, error) {
+	k, ok := h.backupKeeper()
+	if !ok {
+		return nil, nil
+	}
+	list, err := h.d.Backups.List(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	all, err := k.Attempts(ctx, id, 0)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, a := range all[len(all)-backup.SettledAttempts(list, all):] { // newest first: the settled ones are the tail
+		ids = append(ids, a.ID)
+	}
+	return ids, nil
+}
+
+// confirmRunDeletion shows the confirmation page for deleting the runs of ids and the failed attempts (#1717):
+// "Delete selected", or "Prune now" (prune).
+func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d model.Device, ids []model.BackupID, attempts []int64, prune bool) {
 	back := fmt.Sprintf("/devices/%d/backups", d.ID)
 	del, ok := h.backupBulkDeleter()
 	if !ok {
 		h.notFound(w, r)
 		return
 	}
-	plan, err := del.PlanDeleteRuns(r.Context(), d.ID, ids)
+	var plan backup.Deletion
+	var err error
+	if len(ids) > 0 {
+		plan, err = del.PlanDeleteRuns(r.Context(), d.ID, ids)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, backup.ErrForeignBackup), errors.Is(err, store.ErrNotFound):
@@ -735,18 +822,30 @@ func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d m
 		h.notFound(w, r)
 		return
 	}
-	n := plan.Runs
+	failed, named := h.attemptFacts(w, r, d.ID, attempts)
+	if !named {
+		return
+	}
+	facts = append(facts, failed...)
+	what := msgBackupsAndAttempts(plan.Runs, len(attempts))
+	text := what + " of " + d.Name + " (dump, snapshot and decoded copy of each backup) will be deleted."
+	if plan.Runs == 0 {
+		text = what + " of " + d.Name + " will be removed from the backup list."
+	}
+	if len(attempts) > 0 {
+		text += " " + msgAttemptInAudit
+	}
 	c := actionConfirm{
-		Title:  "Delete " + plural(n, "backup") + "?",
-		Text:   plural(n, "backup") + " of " + d.Name + " (dump, snapshot and decoded copy of each) will be deleted. This cannot be undone.",
+		Title:  "Delete " + what + "?",
+		Text:   text + " This cannot be undone.",
 		Crumbs: []ui.Crumb{{Label: d.Name, Path: devPath(d.ID, "")}, {Label: "Backups", Path: back}},
-		Last:   "Delete selected", Action: fmt.Sprintf("/devices/%d/backups/delete", d.ID), Verb: "Delete " + plural(n, "backup"),
+		Last:   "Delete selected", Action: fmt.Sprintf("/devices/%d/backups/delete", d.ID), Verb: "Delete " + what,
 		CancelHref: back, CancelLabel: "Cancel", Facts: facts,
 	}
 	if prune {
-		c.Title, c.Last, c.Verb = "Prune "+plural(n, "backup")+" now?", "Prune now", "Prune "+plural(n, "backup")
+		c.Title, c.Last, c.Verb = "Prune "+what+" now?", "Prune now", "Prune "+what
 		if k, ok := h.backupKeeper(); ok {
-			c.Text = pruneText(backupRetentionView{Keep: k.Retention().Keep, MaxAge: k.Retention().MaxAge}) + " This cannot be undone."
+			c.Text = pruneSentence(backupRetentionView{Keep: k.Retention().Keep, MaxAge: k.Retention().MaxAge}, plan.Runs, len(attempts)) + " This cannot be undone."
 		}
 	}
 	if plan.Newest {
@@ -755,8 +854,44 @@ func (h *handler) confirmRunDeletion(w http.ResponseWriter, r *http.Request, d m
 	for _, id := range ids {
 		c.Fields = append(c.Fields, confirmField{Name: "id", Value: strconv.FormatInt(int64(id), 10)})
 	}
+	for _, id := range attempts {
+		c.Fields = append(c.Fields, confirmField{Name: "attempt", Value: strconv.FormatInt(id, 10)})
+	}
 	c.Fields = append(c.Fields, confirmField{Name: "confirm", Value: "1"})
 	h.renderActionConfirm(w, r, "device", c)
+}
+
+// attemptFacts is one row per failed attempt of ids, newest first, with its reason. An id that is not an attempt of
+// the device answers 404 (ok false, the answer is written): what cannot be named is not offered for deletion.
+func (h *handler) attemptFacts(w http.ResponseWriter, r *http.Request, dev model.DeviceID, ids []int64) (facts []confirmFact, ok bool) {
+	if len(ids) == 0 {
+		return nil, true
+	}
+	k, ok := h.backupKeeper()
+	if !ok {
+		h.notFound(w, r)
+		return nil, false
+	}
+	all, err := k.Attempts(r.Context(), dev, 0)
+	if err != nil {
+		h.fail(w, r, err)
+		return nil, false
+	}
+	want := map[int64]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	for _, a := range all {
+		if want[a.ID] {
+			delete(want, a.ID)
+			facts = append(facts, confirmFact{Name: "Failed attempt", At: a.At, Tail: " · " + a.Reason})
+		}
+	}
+	if len(want) > 0 {
+		h.notFound(w, r)
+		return nil, false
+	}
+	return facts, true
 }
 
 // runFacts is one row per backup the posted ids name, newest first: its instant (a time element, so the viewer reads

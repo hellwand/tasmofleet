@@ -109,6 +109,34 @@ func TestBackupAttempts(t *testing.T) {
 	}
 }
 
+// Why (#1717): Delete and the retention remove rows of one device only: an id from another device's page, or another
+// device's older failure, must never go with them.
+func TestDeleteBackupAttemptsKeepsOtherDevices(t *testing.T) {
+	s, _, _ := newStore(t)
+	a, b := mustDevice(t, s, "a", "10.0.0.1"), mustDevice(t, s, "b", "10.0.0.2")
+	base := ms(1_700_000_000_000)
+	add := func(dev model.DeviceID, h int) int64 {
+		id, err := s.AddBackupAttempt(ctx, model.BackupAttempt{DeviceID: dev, At: base.Add(time.Duration(h) * time.Hour), Trigger: model.TriggerManual, Reason: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a0, _, a2, a3, b0 := add(a, 0), add(a, 1), add(a, 2), add(a, 3), add(b, 0)
+	if n, err := s.DeleteBackupAttempts(ctx, a, []int64{a3, b0, 9999}); err != nil || n != 1 {
+		t.Fatalf("delete: %d %v", n, err)
+	}
+	if n, err := s.DeleteBackupAttemptsUntil(ctx, a, base.Add(time.Hour)); err != nil || n != 2 {
+		t.Fatalf("until: %d %v (a0=%d)", n, err, a0)
+	}
+	if l, _ := s.ListBackupAttempts(ctx, a, 0); len(l) != 1 || l[0].ID != a2 {
+		t.Errorf("a: %+v", l)
+	}
+	if l, _ := s.ListBackupAttempts(ctx, b, 0); len(l) != 1 {
+		t.Errorf("b lost its attempt: %+v", l)
+	}
+}
+
 // Why (#887): a failed attempt keeps the device's free heap and uptime read after the failure, so a repeat
 // carries its own evidence; an attempt without them (not read, or recorded before 0052) reads 0, "not read".
 func TestBackupAttemptKeepsHeapAndUptime(t *testing.T) {

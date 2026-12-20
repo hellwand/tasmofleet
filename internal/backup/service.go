@@ -241,6 +241,9 @@ func (m *Manager) finishBackup(ctx context.Context, actor string, owner, dev mod
 		return out, err
 	}
 	m.prune(ctx, id, run.Protect)
+	if _, err := m.dropSettled(ctx, id); err != nil { // like the retention: logged, never a failed backup
+		m.o.Log.Error("backup retention: failed attempts not removed", "component", "backup", "device", id, "err", err)
+	}
 	if m.o.Events != nil {
 		for _, b := range out {
 			m.o.Events.Publish(events.Event{Topic: events.TopicBackup, At: m.o.Clock.Now().UTC(), Payload: b})

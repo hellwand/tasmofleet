@@ -59,7 +59,7 @@ var auditLabels = map[string]string{ //nolint:gosec // G101: words for action ke
 	"transaction.scheduled_start": "Scheduled start", "transaction.cancel": "Cancel job",
 	"setup.account": "Set up the first admin", "account.otp": "One-time password", "account.profile": "Edit user profile",
 	"account.display_name": "Change display name", "account.display_name.clear": "Clear display name", "account.session.end": "End session",
-	"backup.keep": "Keep backup", "backup.release": "Release backup", "backup.delete": "Delete backup", "backup.prune": "Prune backups of a device",
+	"backup.keep": "Keep backup", "backup.release": "Release backup", "backup.delete": "Delete backup", "backup.prune": "Prune backups of a device", "backup.delete_attempts": "Delete failed backup attempts",
 	"command.bulk.refused": "Command run step refused",
 	"device.fwreach":       "Firmware reachability check", "device.mqtt_password": "Device MQTT password", "device.mqtt_password_bulk": "Set device MQTT passwords",
 	"device.mqtt_password_test": "MQTT password test", "device.mac_adopted": "Device MAC adopted", "device.mac_bound": "Device MAC recorded",
@@ -482,6 +482,9 @@ func summaryOK(e model.AuditEvent, d map[string]any, max int) (string, bool) {
 	case "backup.keep", "backup.release":
 		n, _ := dInt(d, "files")
 		return count(n, "file", "files"), true
+	case "backup.delete_attempts":
+		n, _ := dInt(d, "attempts")
+		return msgBackupsAndAttempts(0, n), true
 	case "backup.delete", "backup.prune":
 		n, _ := dInt(d, "runs")
 		return count(n, "backup", "backups"), true

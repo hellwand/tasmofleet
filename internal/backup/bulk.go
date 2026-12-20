@@ -226,6 +226,7 @@ func (m *Manager) PruneNow(ctx context.Context, actor string, ids []model.Backup
 	var removed []removedRun
 	var left []leftRun
 	var failure error
+	attempts := 0
 	for _, dev := range order {
 		gone, kept, err := m.pruneDevice(ctx, dev, confirmed[dev])
 		removed = append(removed, runsOfFiles(gone)...)
@@ -240,13 +241,18 @@ func (m *Manager) PruneNow(ctx context.Context, actor string, ids []model.Backup
 		for _, k := range kept {
 			left = append(left, leftRun{Device: names[dev], Taken: stamp(k.TakenAt), Why: k.Why})
 		}
+		if err == nil {
+			var n int
+			n, err = m.dropSettled(ctx, dev) // the failed attempts the device's newest backup settled (#1717)
+			attempts += n
+		}
 		if err != nil {
 			failure = err
 			break
 		}
 	}
 	m.record(ctx, actor, "backup.prune_now", "fleet", map[string]any{
-		"devices": res.Devices, "runs": res.Runs, "files": res.Files, "bytes": res.Bytes,
+		"devices": res.Devices, "runs": res.Runs, "files": res.Files, "bytes": res.Bytes, "attempts": attempts,
 		"removed": removed, "left": left}, failure)
 	return res, failure
 }

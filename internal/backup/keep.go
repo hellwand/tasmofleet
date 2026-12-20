@@ -233,11 +233,6 @@ func (m *Manager) DeleteAll(ctx context.Context, actor string, device model.Devi
 	return d, nil
 }
 
-// Attempts lists the device's failed backups, newest first (limit <= 0: all).
-func (m *Manager) Attempts(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupAttempt, error) {
-	return m.o.Store.ListBackupAttempts(ctx, device, limit)
-}
-
 // Orphans lists the kept backups of deleted devices, newest first.
 func (m *Manager) Orphans(ctx context.Context) ([]model.Backup, error) {
 	return m.o.Store.ListOrphanBackups(ctx)

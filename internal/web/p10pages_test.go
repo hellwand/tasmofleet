@@ -16,7 +16,7 @@ import (
 // progress and the replace tab.
 
 // Why: the tab is the place to see whether backups work. A failed attempt stored nothing, so it
-// sits among the runs at its time with its reason and a Retry, never a Download or a checkbox;
+// sits among the runs at its time with its reason and a Retry, never a Download, and its checkbox (Delete selected, #1717) names an attempt, not a backup;
 // kept runs say so and their menu item releases them (the button posts the state it switches to).
 func TestBackupsTabListsRunsFailedAttemptsAndKeep(t *testing.T) {
 	e, k, _ := newAdminEnv(t)
@@ -31,8 +31,8 @@ func TestBackupsTabListsRunsFailedAttemptsAndKeep(t *testing.T) {
 		t.Fatalf("rows not newest first with the failed attempt on top (%d %d %d):\n%s", failed, newest, older, body)
 	}
 	row := body[strings.LastIndex(body[:failed], `<div class="bk-row`):failed]
-	if strings.Contains(row, `type="checkbox"`) || !strings.Contains(body[failed:], ">Retry</button>") {
-		t.Errorf("the failed row must have no checkbox and a Retry:\n%s", row)
+	if strings.Contains(row, `name="id"`) || strings.Contains(row, "Download") || !strings.Contains(body[failed:], ">Retry</button>") {
+		t.Errorf("the failed row must not pass for a backup and needs a Retry:\n%s", row)
 	}
 	if !strings.Contains(body, "Keeps the last 5 backups and backups you keep forever.") || !strings.Contains(body, "2 backups · 8.0 KiB") {
 		t.Errorf("retention line or total missing:\n%s", body)

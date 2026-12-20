@@ -307,6 +307,38 @@ func (s *SQLite) PruneBackupAttempts(ctx context.Context, before time.Time) (int
 	return res.RowsAffected()
 }
 
+// DeleteBackupAttempts deletes the failed attempts ids of one device, in one transaction, and returns how many went.
+func (s *SQLite) DeleteBackupAttempts(ctx context.Context, device model.DeviceID, ids []int64) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	n := 0
+	for _, id := range ids {
+		res, err := tx.ExecContext(ctx, "DELETE FROM backup_attempts WHERE id=? AND device_id=?", id, device)
+		if err != nil {
+			return 0, err
+		}
+		gone, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		n += int(gone)
+	}
+	return n, tx.Commit()
+}
+
+// DeleteBackupAttemptsUntil deletes the device's failed attempts up to and including at.
+func (s *SQLite) DeleteBackupAttemptsUntil(ctx context.Context, device model.DeviceID, at time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM backup_attempts WHERE device_id=? AND at<=?", device, toMS(at))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // --- audit ---
 
 // AppendAudit adds one row. An empty Detail is stored as "{}".

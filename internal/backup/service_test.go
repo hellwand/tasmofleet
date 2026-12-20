@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,6 +149,19 @@ func (s *memBackups) ListBackupAttempts(_ context.Context, dev model.DeviceID, _
 		}
 	}
 	return out, nil
+}
+func (s *memBackups) DeleteBackupAttempts(_ context.Context, dev model.DeviceID, ids []int64) (int, error) {
+	return s.dropAttempts(func(a model.BackupAttempt) bool { return a.DeviceID == dev && slices.Contains(ids, a.ID) }), nil
+}
+func (s *memBackups) DeleteBackupAttemptsUntil(_ context.Context, dev model.DeviceID, at time.Time) (int, error) {
+	return s.dropAttempts(func(a model.BackupAttempt) bool { return a.DeviceID == dev && !a.At.After(at) }), nil
+}
+func (s *memBackups) dropAttempts(goes func(model.BackupAttempt) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.attempts)
+	s.attempts = slices.DeleteFunc(s.attempts, goes)
+	return n - len(s.attempts)
 }
 func (s *memBackups) PruneBackupAttempts(context.Context, time.Time) (int64, error) { return 0, nil }
 

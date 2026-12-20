@@ -42,6 +42,7 @@ func TestAuditSummaryPerActionType(t *testing.T) {
 		{"bulk backup start", ev("backup.bulk.start", "transaction:5", "ok", `{"devices":[1,2],"skipped":1,"keep":false,"label":""}`), "Start backups", "ok", "2 devices · 1 left out"},
 		{"bulk backup kept", ev("backup.bulk.start", "transaction:5", "ok", `{"devices":[1],"skipped":0,"keep":true,"label":"before 16"}`), "Start backups", "ok", "1 device · kept · label before 16"},
 		{"bulk command start", ev("command.bulk.start", "transaction:6", "ok", `{"devices":[1,2,3],"skipped":0}`), "Start command run", "ok", "3 devices"},
+		{"failed attempts deleted", ev("backup.delete_attempts", "device:7", "ok", `{"device":7,"attempts":3}`), "Delete failed backup attempts", "ok", "3 failed attempts"},
 		{"prune now", ev("backup.prune_now", "fleet", "ok", `{"runs":8,"files":24}`), "Prune backups now", "ok", "8 backups"},
 		{"delete deleted devices' backups", ev("backup.delete_orphans", "orphans", "ok", `{"runs":1,"files":3}`), "Delete backups of deleted devices", "ok", "1 backup"},
 		{"delete unreferenced", ev("backup.delete_unreferenced", "unreferenced", "ok", `{"files":5}`), "Delete unreferenced files", "ok", "5 files"},

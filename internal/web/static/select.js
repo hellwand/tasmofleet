@@ -86,7 +86,7 @@
   function allBoxes(form) {
     return Array.prototype.slice.call(
       form.querySelectorAll(
-        'input[type="checkbox"][name="id"]:not(:disabled), input[type="checkbox"][name="device"]:not(:disabled)',
+        'input[type="checkbox"][name="id"]:not(:disabled), input[type="checkbox"][name="device"]:not(:disabled), input[type="checkbox"][name="attempt"]:not(:disabled)',
       ),
     );
   }

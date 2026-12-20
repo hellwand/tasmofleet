@@ -30,6 +30,9 @@ type BackupBulkDeleter interface {
 	PlanDeleteRuns(ctx context.Context, device model.DeviceID, ids []model.BackupID) (backup.Deletion, error)
 	DeleteRuns(ctx context.Context, actor string, device model.DeviceID, ids []model.BackupID) (backup.Deletion, error)
 	DeleteAll(ctx context.Context, actor string, device model.DeviceID) (backup.Deletion, error)
+	// The failed attempts (#1717): selected ones, or those a newer backup settled ("Prune now").
+	DeleteAttempts(ctx context.Context, actor string, device model.DeviceID, ids []int64) (int, error)
+	PruneAttempts(ctx context.Context, actor string, device model.DeviceID) (int, error)
 }
 
 func (h *handler) backupKeeper() (BackupKeeper, bool) {
@@ -101,8 +104,8 @@ func backupsHome(b model.Backup) string {
 	return fmt.Sprintf("/devices/%d/backups?", b.DeviceID)
 }
 
-// backupDeleteSelected deletes the runs of the selected backups ("Delete
-// selected"). The confirmation that names the count and whether the newest
+// backupDeleteSelected deletes the runs of the selected backups and the selected failed attempts (attempt=, #1717;
+// attempts=settled: every one a newer backup settled, from Prune now). The confirmation that names the count and whether the newest
 // goes is the caller's dialog (PlanDeleteRuns gives both); the server insists
 // on confirm=1 and on every id belonging to the device in the URL.
 func (h *handler) backupDeleteSelected(w http.ResponseWriter, r *http.Request) {
@@ -115,16 +118,14 @@ func (h *handler) backupDeleteSelected(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	var ids []model.BackupID
-	for _, s := range r.PostForm["id"] {
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || n <= 0 {
-			h.notFound(w, r)
-			return
-		}
-		ids = append(ids, model.BackupID(n))
+	ids, ok := backupIDsOf(r.PostForm["id"])
+	attempts, ok2 := attemptIDsOf(r.PostForm["attempt"])
+	if !ok || !ok2 {
+		h.notFound(w, r)
+		return
 	}
-	if len(ids) == 0 { // nothing to delete, with or without the confirmation: back to the list, which says so (#1126)
+	settled := r.PostFormValue("attempts") == attemptsSettled
+	if len(ids) == 0 && len(attempts) == 0 && !settled { // nothing to delete, with or without the confirmation: back to the list, which says so (#1126)
 		nothingBack(w, r, devPath(id, "/backups"), "selected")
 		return
 	}
@@ -136,17 +137,36 @@ func (h *handler) backupDeleteSelected(w http.ResponseWriter, r *http.Request) {
 	}
 	del, _ := h.backupBulkDeleter()
 	ctx := bulkWork(r) // accepted: every selected run goes whether or not the browser still waits (#1534)
-	d, err := del.DeleteRuns(ctx, actor(r), id, ids)
+	// The runs first: which backup is the newest, and with it which attempts are settled, is read after they are gone.
+	var d backup.Deletion
+	var err error
+	if len(ids) > 0 {
+		if d, err = del.DeleteRuns(ctx, actor(r), id, ids); err == nil {
+			h.backupDeleted(d)
+		}
+	}
+	gone := 0
+	if err == nil && len(attempts) > 0 {
+		gone, err = del.DeleteAttempts(ctx, actor(r), id, attempts)
+	}
+	if err == nil && settled {
+		var n int
+		n, err = del.PruneAttempts(ctx, actor(r), id)
+		gone += n
+	}
 	switch {
-	case errors.Is(err, backup.ErrNothingSelected):
-		nothingBack(w, r, devPath(id, "/backups"), "selected")
 	case errors.Is(err, backup.ErrForeignBackup), errors.Is(err, store.ErrNotFound):
 		h.notFound(w, r)
 	case err != nil:
 		h.fail(w, r.WithContext(ctx), err)
+	case d.Runs == 0 && gone == 0: // only attempts were selected, and somebody else removed them meanwhile
+		nothingBack(w, r, devPath(id, "/backups"), "gone")
 	default:
-		h.backupDeleted(d)
-		redirect(w, r, fmt.Sprintf("/devices/%d/backups?ok=deleted&n=%d", id, d.Runs))
+		q := fmt.Sprintf("/devices/%d/backups?ok=deleted&n=%d", id, d.Runs)
+		if gone > 0 {
+			q += fmt.Sprintf("&attempts=%d", gone)
+		}
+		redirect(w, r, q)
 	}
 }
 
@@ -157,10 +177,17 @@ func (h *handler) backupDeleteSelected(w http.ResponseWriter, r *http.Request) {
 type backupRetentionView struct {
 	Keep     int
 	MaxAge   time.Duration
-	Pruned   map[time.Time]bool // runs (by TakenAt) the next pruning removes
-	Runs     int                // len(Pruned)
-	Attempts []model.BackupAttempt
+	Pruned   map[time.Time]bool    // runs (by TakenAt) the next pruning removes
+	Runs     int                   // len(Pruned)
+	Attempts []model.BackupAttempt // the newest attemptRows
+	All      []model.BackupAttempt // every failed attempt
 }
+
+// attemptRows is how many failed attempts the tab lists.
+const attemptRows = 20
+
+// attemptsSettled is the value of attempts= that stands for every attempt a newer backup settled.
+const attemptsSettled = "settled"
 
 // Line is the retention sentence above the list (#1124): the three rules, as one sentence a person can read aloud.
 func (v backupRetentionView) Line() string {
@@ -196,9 +223,10 @@ func (h *handler) backupRetention(ctx context.Context, device model.DeviceID) (b
 		v.Pruned[b.TakenAt] = true
 	}
 	v.Runs = len(v.Pruned)
-	if v.Attempts, err = k.Attempts(ctx, device, 20); err != nil {
+	if v.All, err = k.Attempts(ctx, device, 0); err != nil {
 		return v, true, err
 	}
+	v.Attempts = v.All[:min(len(v.All), attemptRows)]
 	return v, true, nil
 }
 

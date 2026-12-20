@@ -16,15 +16,18 @@ import (
 // keepBackups adds the N1/N2 parts of the backup service to adminBackups.
 type keepBackups struct {
 	*adminBackups
-	keptCalls  []string // "id:kept"
-	orphan     bool     // SetKept answers with a backup of a deleted device
-	selected   [][]model.BackupID
-	deviceOf   model.DeviceID // owner the ids belong to
-	all        []model.DeviceID
-	pruned     []model.Backup
-	attempts   []model.BackupAttempt
-	planNewest bool // PlanDeleteRuns says the newest run goes
-	planRuns   int  // when set, the run count PlanDeleteRuns names instead of len(ids)
+	keptCalls     []string // "id:kept"
+	orphan        bool     // SetKept answers with a backup of a deleted device
+	selected      [][]model.BackupID
+	deviceOf      model.DeviceID // owner the ids belong to
+	all           []model.DeviceID
+	pruned        []model.Backup
+	attempts      []model.BackupAttempt
+	planNewest    bool // PlanDeleteRuns says the newest run goes
+	attemptDels   []int64
+	attemptPrunes []model.DeviceID
+	attemptsGone  int
+	planRuns      int // when set, the run count PlanDeleteRuns names instead of len(ids)
 }
 
 func (k *keepBackups) SetKept(_ context.Context, _ string, id model.BackupID, kept bool) (model.Backup, error) {
@@ -61,6 +64,14 @@ func (k *keepBackups) DeleteRuns(_ context.Context, _ string, device model.Devic
 	}
 	k.selected = append(k.selected, ids)
 	return backup.Deletion{Device: device, Runs: len(ids), Remaining: k.remaining}, nil
+}
+func (k *keepBackups) DeleteAttempts(_ context.Context, _ string, _ model.DeviceID, ids []int64) (int, error) {
+	k.attemptDels = append(k.attemptDels, ids...)
+	return k.attemptsGone, nil
+}
+func (k *keepBackups) PruneAttempts(_ context.Context, _ string, device model.DeviceID) (int, error) {
+	k.attemptPrunes = append(k.attemptPrunes, device)
+	return k.attemptsGone, nil
 }
 func (k *keepBackups) DeleteAll(_ context.Context, _ string, device model.DeviceID) (backup.Deletion, error) {
 	k.all = append(k.all, device)

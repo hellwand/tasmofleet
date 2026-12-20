@@ -325,7 +325,7 @@ func (h *handler) pruneNowConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 // pruneNowRules is the sentence that says what Prune now never takes, in the dialog and on the page.
-const pruneNowRules = "Kept backups, the newest backup of a device and a backup a restore is using are never pruned."
+const pruneNowRules = "Kept backups, the newest backup of a device and a backup a restore is using are never pruned. Failed attempts older than the newest backup of these devices leave the list too."
 
 // pruneLeftOutText names the devices Prune now leaves alone.
 func pruneLeftOutText(names []string) string {

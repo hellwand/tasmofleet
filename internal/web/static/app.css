@@ -13142,6 +13142,18 @@ main.bare {
     padding-block: var(--sp-2);
     row-gap: var(--sp-2);
   }
+  /* a failed attempt has at most Retry before its menu button (#1717): a panel that ends at the button would start
+     left of the screen, so it starts at the actions' left edge instead */
+  .bk-row.is-failed .bk-acts {
+    position: relative;
+  }
+  .bk-row.is-failed .bk-acts > details.rowmenu {
+    position: static;
+  }
+  .bk-row.is-failed .bk-acts > details.rowmenu > .rowmenu-body {
+    right: auto;
+    left: 0;
+  }
   /* at 17 px the date, "Newest" and "Details" no longer share a line, and the badge dropped under the date (123 px row, #1271):
      the title takes its own line, "Details" ends the detail line */
   .bk-more > summary .bk-title {

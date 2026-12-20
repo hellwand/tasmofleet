@@ -155,6 +155,56 @@ test("only the latest failed attempt has Retry; an older one is Superseded", asy
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(1);
 });
 
+// Why (#1717): a failed attempt could not be removed from the list. It goes alone from its menu and together with
+// backups from the selection bar; it can be ticked but never compared, and the bar says why.
+test("failed attempts can be deleted from the menu and with Delete selected", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setExtraHTTPHeaders(admin);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const id = await openDevice(page, devices()[4]);
+  await takeBackup(page, id);
+  await seed(id, 1, [-60_000, 60_000, 120_000]);
+  await page.goto(`${app.url}/devices/${id}/backups`);
+  const failed = page.locator(".bk-row.is-failed");
+  const before = await page.locator(".bk-row").count();
+  const failedBefore = await failed.count();
+
+  await failed.first().locator("details.rowmenu > summary").click();
+  await failed.first().getByRole("link", { name: "Delete…" }).click();
+  const dlg = page.locator("dialog#dlg-bkdel");
+  await expect(dlg).toContainText("Delete this failed attempt?");
+  await expect(dlg).toContainText("The audit log keeps the failure.");
+  await dlg.getByRole("button", { name: "Delete entry" }).click();
+  await expect(page.getByText("1 failed attempt deleted.")).toBeVisible();
+  await expect(failed).toHaveCount(failedBefore - 1);
+
+  await failed.first().getByRole("checkbox").check();
+  await page.locator(".bk-row:not(.is-failed)").last().getByRole("checkbox").check();
+  const bar = page.locator("[data-bulkbar]");
+  await expect(bar.locator("#bk-compare-note")).toContainText("Can’t be compared: a failed attempt has no settings");
+  await expect(bar.getByRole("button", { name: "Compare" })).toBeDisabled();
+  await bar.getByRole("button", { name: "Delete selected" }).click();
+  await expect(page.getByRole("heading", { name: "Delete 1 backup and 1 failed attempt?" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete 1 backup and 1 failed attempt" }).click();
+  await expect(page.getByText("1 backup and 1 failed attempt deleted.")).toBeVisible();
+  await expect(page.locator(".bk-row")).toHaveCount(before - 3);
+
+  // on a phone the menu button sits at the left: the panel must open inside the screen
+  await page.setViewportSize({ width: 375, height: 800 });
+  const settled = page.locator(".bk-row.is-superseded").first();
+  await settled.locator("details.rowmenu > summary").click();
+  const box = await settled.locator(".rowmenu-body").boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // what a newer backup settled goes with Prune now
+  await page.getByRole("link", { name: "Prune now…" }).click();
+  await page.locator("dialog#dlg-prune").getByRole("button", { name: /^Prune / }).click();
+  await expect(page.locator(".bk-row.is-superseded")).toHaveCount(0);
+});
+
 test("the header's Back up answers on the Backups tab, which has no Back up of its own", async ({ page }) => {
   test.setTimeout(90_000);
   await page.setExtraHTTPHeaders(admin);

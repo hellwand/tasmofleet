@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strconv"
+
 	"github.com/hellwand/tasmofleet/internal/web/ui"
 )
 
@@ -60,7 +62,7 @@ templ backupsTab(p backupsView) {
 						{ " " }<a class="bk-link" href={ templ.SafeURL(p.Base + "/devices/backups") }>Change retention</a>
 					}
 				</div>
-				if p.CanDelete && len(p.Prune) > 0 {
+				if p.CanDelete && len(p.Prune)+p.Settled > 0 {
 					@ui.Button(ui.Btn{Label: "Prune now…", Href: p.Base + "/devices/" + devStr(p.DeviceID) + "/backups/prune", Dialog: "dlg-prune"})
 				}
 				<span class="bk-total">{ p.Total }</span>
@@ -117,7 +119,7 @@ templ backupsTab(p backupsView) {
 		}
 		if p.CanDelete {
 			@backupDeleteDialog(p)
-			if len(p.Prune) > 0 {
+			if len(p.Prune)+p.Settled > 0 {
 				@pruneDialog(p)
 			}
 		}
@@ -138,6 +140,8 @@ templ backupRowItem(p backupsView, b backupRow) {
 		<label class="bk-check">
 			if !b.Failed {
 				<input type="checkbox" name="id" value={ bkStr(b.ID) } aria-label={ plainAt("Select the backup of ", b.Taken, "") } { noCompareAttrs(b)... }/>
+			} else if p.CanDelete {
+				<input type="checkbox" name="attempt" value={ strconv.FormatInt(b.AttemptID, 10) } aria-label={ plainAt("Select the failed attempt of ", b.Taken, "") } data-no-compare={ attemptNoCompare }/>
 			}
 		</label>
 		<div class="bk-main">
@@ -193,6 +197,9 @@ templ backupRowItem(p backupsView, b backupRow) {
 			if b.Failed {
 				if p.CanBackup && !b.Superseded {
 					@ui.Button(ui.Btn{Label: "Retry", Type: "submit", Form: "bk-now", Disabled: p.Blocked != ""})
+				}
+				if p.CanDelete {
+					@attemptRowMenu(p, b)
 				}
 			} else {
 				if b.Download != "" {
@@ -273,6 +280,16 @@ templ backupRowMenu(p backupsView, b backupRow) {
 	</details>
 }
 
+// attemptRowMenu is the row menu of a failed attempt (#1717): Delete removes the row from this list.
+templ attemptRowMenu(p backupsView, b backupRow) {
+	<details class="rowmenu umenu">
+		@ui.MenuButton(plainAt("Actions for the failed attempt of ", b.Taken, ""), "")
+		<div class="rowmenu-body menu-panel">
+			<a class="menu-item danger bk-del" href={ templ.SafeURL(attemptDeleteHref(p, b)) } data-dialog="dlg-bkdel" { attemptDeleteAttrs(p, b)... }>Delete…</a>
+		</div>
+	</details>
+}
+
 // filesFold is the Files block of a run: a native details element, so Enter and Space open it
 // from the keyboard. It never shows file contents. The download sits beside the fold, not inside it (#1246): it is
 // reachable while the fold is closed, and a summary holds no interactive content. Files the previous run had and this
@@ -335,6 +352,8 @@ templ backupDeleteDialog(p backupsView) {
 		<form method="post" action="" class="udlg-in" data-fill="form">
 			<input type="hidden" name="csrf" value={ p.CSRF }/>
 			<h2 id="dlg-bkdel-h" data-fill="title">Delete this backup?</h2>
+			<input type="hidden" name="attempt" data-fill-field="attempt"/>
+			<input type="hidden" name="confirm" data-fill-field="confirm"/>
 			<p class="udlg-body" data-fill="text"></p>
 			<div class="udlg-foot">
 				@ui.Button(ui.Btn{Label: "Cancel", Attrs: templ.Attributes{"data-close": true}})
@@ -354,16 +373,21 @@ templ pruneDialog(p backupsView) {
 			for _, b := range p.Prune {
 				<input type="hidden" name="id" value={ bkStr(b.ID) }/>
 			}
-			<h2 id="dlg-prune-h">Prune { plural(len(p.Prune), "backup") } now?</h2>
+			if p.Settled > 0 {
+				<input type="hidden" name="attempts" value={ attemptsSettled }/>
+			}
+			<h2 id="dlg-prune-h">Prune { msgBackupsAndAttempts(len(p.Prune), p.Settled) } now?</h2>
 			<p class="udlg-body">{ p.PruneText }</p>
-			<div class="udlg-changes">
-				for _, b := range p.Prune {
-					<div><span><time { ui.StampAttrs(b.Taken, ui.StampDateTime)... }>{ ui.StampText(b.Taken, ui.StampDateTime) }</time></span><span class="mono">{ b.Size }</span></div>
-				}
-			</div>
+			if len(p.Prune) > 0 {
+				<div class="udlg-changes">
+					for _, b := range p.Prune {
+						<div><span><time { ui.StampAttrs(b.Taken, ui.StampDateTime)... }>{ ui.StampText(b.Taken, ui.StampDateTime) }</time></span><span class="mono">{ b.Size }</span></div>
+					}
+				</div>
+			}
 			<div class="udlg-foot">
 				@ui.Button(ui.Btn{Label: "Cancel", Attrs: templ.Attributes{"data-close": true}})
-				@ui.Button(ui.Btn{Label: "Prune " + plural(len(p.Prune), "backup"), Kind: "danger-solid", Type: "submit"})
+				@ui.Button(ui.Btn{Label: "Prune " + msgBackupsAndAttempts(len(p.Prune), p.Settled), Kind: "danger-solid", Type: "submit"})
 			</div>
 		</form>
 	</dialog>

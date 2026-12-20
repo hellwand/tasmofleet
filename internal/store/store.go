@@ -196,10 +196,14 @@ type BackupStore interface {
 	// BackupDirOwners lists the devices that have indexed backups below
 	// backups/<dir>/ (case-insensitive); 0 stands for backups of deleted devices.
 	BackupDirOwners(ctx context.Context, dir string) ([]model.DeviceID, error)
-	// Failed backups (nothing stored), pruned with the audit retention.
+	// Failed backups (nothing stored), pruned with the audit retention and once the device has a newer backup (#1717).
 	AddBackupAttempt(ctx context.Context, a model.BackupAttempt) (int64, error)
 	ListBackupAttempts(ctx context.Context, device model.DeviceID, limit int) ([]model.BackupAttempt, error) // newest first
 	PruneBackupAttempts(ctx context.Context, before time.Time) (int64, error)
+	// DeleteBackupAttempts deletes the attempts ids of the device; another device's ids and unknown ones are left out
+	// of the count. DeleteBackupAttemptsUntil deletes the device's attempts up to and including at.
+	DeleteBackupAttempts(ctx context.Context, device model.DeviceID, ids []int64) (int, error)
+	DeleteBackupAttemptsUntil(ctx context.Context, device model.DeviceID, at time.Time) (int, error)
 }
 
 // AuditStore is append-only. There is deliberately no update or delete
