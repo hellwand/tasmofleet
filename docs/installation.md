@@ -23,7 +23,7 @@ Open `https://<host>:8443` followed by the printed `/setup/account?token=...` pa
 self-signed certificate, set the admin password and follow the setup. The link is valid until
 the admin has a password; each start prints a fresh one until then.
 
-TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, GPIO templates, the firmware Builder, TasmoFleet
+TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, GPIO templates, Locations, the firmware Builder, TasmoFleet
 backup, the Audit log and the Sign-in and Advanced settings tabs, Full shows everything. An installation that runs the setup starts in Simple
 (an upgrade stays in Full), and one button under Settings, General switches between them; nothing is lost, and every
 page still opens by its address. `TASMOFLEET_UI_MODE` (`simple` or `full`) fixes the mode instead

@@ -24,7 +24,7 @@ func shellData(v view) ui.ShellData {
 		Title: v.Title, Nav: v.Nav, Path: v.Path, Base: v.Base, CSRF: v.CSRF,
 		UserName: v.User.Name, UserMethod: v.User.Method, Ingress: viewerIsIngress(v.User), RoleName: v.RoleName, IsAdmin: v.IsAdmin,
 		Flash: v.Flash, Banner: v.Banner, Live: v.Live, EventSeq: v.EventSeq, Theme: v.Theme, News: v.News, Version: v.Version,
-		Transactions: v.Features.Transactions, Firmware: v.Features.Firmware, Builder: v.Features.Builder, Policy: v.Features.Policy, Templates: v.Features.Templates,
+		Transactions: v.Features.Transactions, Firmware: v.Features.Firmware, Builder: v.Features.Builder, Policy: v.Features.Policy, Templates: v.Features.Templates, Locations: v.Features.Locations,
 		Discovery: v.Features.Discovery, SysConfig: v.Features.SysConfig, Snapshots: v.Features.Snapshots, Backups: v.Features.Backups,
 		Crumbs: v.Crumbs, Simple: v.Simple,
 		Asset: asset,

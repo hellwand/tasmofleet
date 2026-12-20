@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/hellwand/tasmofleet/internal/model"
 )
 
 // shellPages are the full pages the test harness can render without extra fixtures: every
@@ -15,6 +17,14 @@ var shellPages = []string{
 	"/about", "/styleguide", "/users", "/audit", "/settings", "/settings/system", "/firmware", "/transactions",
 	"/updates/new", "/policy", "/policy/rules", "/discovery/scan", "/settings/system/snapshots", "/setup", "/account/password",
 	"/no/such/page", "/?ok=saved", "/nav",
+	// the Locations page (#1341) and the pages without JavaScript of one row; the tests below run with the service set
+	"/devices/locations", "/devices/locations?rename=2", "/devices/locations?delete=2",
+}
+
+// withShellLocations gives the shell tests a Locations service with a second location, so the pages of shellPages that
+// need it (and the rename and delete pages of row 2) render; without the service those addresses are 404 pages.
+func withShellLocations(d *Deps) {
+	d.Locations = newFakeLocations(model.Location{ID: 2, Name: "Workshop"})
 }
 
 // Why: pages are being moved to templ one at a time (design/v2/README.md,
@@ -22,7 +32,7 @@ var shellPages = []string{
 // one templ shell with exactly one main region, or a page that skips it loses the menu, the
 // CSRF header for htmx and the live stream.
 func TestEveryPageRendersThroughTheShell(t *testing.T) {
-	e := setup(t)
+	e := setupWith(t, withShellLocations)
 	for _, role := range []string{"admin", "operator", "viewer"} {
 		for _, p := range shellPages {
 			resp, body := e.do(t, "GET", p, role, nil)
@@ -47,7 +57,7 @@ var inlineCode = regexp.MustCompile(`(?i)(<script\b[^>]*>[^<]|\sstyle=|<style\b|
 // one such page would be blocked by every browser and silently half dead. This renders every
 // page family and fails on any inline code.
 func TestNoPageCarriesInlineScriptOrStyle(t *testing.T) {
-	e := setup(t)
+	e := setupWith(t, withShellLocations)
 	for _, p := range shellPages {
 		_, body := e.do(t, "GET", p, "admin", nil)
 		if m := inlineCode.FindString(body); m != "" {

@@ -23,6 +23,7 @@ export function pageList(ctx: PageContext): [string, () => string][] {
     ["policy io", () => "/policy/io"],
     ["policy rule", () => "/policy/rules/r1"],
     ["gpio templates", () => "/devices/templates"],
+    ["locations", () => "/devices/locations"],
     ["policy deviations", () => "/policy/deviations"],
     ["updates new", () => "/updates/new"],
     ["transactions", () => "/transactions"],

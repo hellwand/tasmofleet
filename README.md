@@ -91,7 +91,7 @@ docker logs tasmofleet 2>&1 | grep -o '/setup/account?token=[^"]*'
 3. On the empty Devices page, open **Add devices** and add your devices.
 4. Under **Device backups**, choose **Back up all now** to take the first backup.
 
-TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, GPIO templates, the firmware Builder, TasmoFleet
+TasmoFleet has two modes: Simple shows what everyday use needs and hides Policy, GPIO templates, Locations, the firmware Builder, TasmoFleet
 backup, the Audit log and the Sign-in and Advanced settings tabs, Full shows everything. An installation that runs the setup starts in Simple
 (an upgrade stays in Full), and one button under Settings, General switches between them; nothing is lost, and every
 page still opens by its address.

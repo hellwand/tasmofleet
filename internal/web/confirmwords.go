@@ -133,3 +133,8 @@ const restoreVerb = "Restore backup"
 func resetWords() confirmWords {
 	return confirmWords{Title: "Reset all settings?", Text: sysResetText, Verb: "Reset settings"}
 }
+
+// deleteLocationWords confirm deleting a location. Only an empty one can be deleted, so no device is affected.
+func deleteLocationWords(name string) confirmWords {
+	return confirmWords{Title: "Delete " + name + "?", Text: "No device is in it. The audit log keeps its name. This cannot be undone.", Verb: "Delete location"}
+}

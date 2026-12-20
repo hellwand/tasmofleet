@@ -610,7 +610,7 @@ func TestSimpleModeKeepsEveryGuard(t *testing.T) {
 		d.OTA, d.Jobs, d.Firmware, d.Batches = o, &fakeJobs{}, &fakeFW{}, fakeBatches{}
 		tweak(d)
 		modeFromSettings(d)
-		d.Policy, d.Templates = policyDevice(), gtFixture()
+		d.Policy, d.Templates, d.Locations = policyDevice(), gtFixture(), locSeed()
 		d.Snapshots, d.BackupFleet = snapshot.New(snapSource{}, t.TempDir()), &fakeFleet{}
 		deps = d
 	})
@@ -645,6 +645,7 @@ func TestSimpleModeKeepsEveryGuard(t *testing.T) {
 		{name: "hidden page Policy (operator)", method: "GET", path: "/policy", role: "operator", page: true, want: http.StatusOK},
 		{name: "hidden page Templates (admin)", method: "GET", path: "/devices/templates", role: "admin", page: true, want: http.StatusOK},
 		{name: "hidden page Templates (operator)", method: "GET", path: "/devices/templates", role: "operator", page: true, want: http.StatusOK},
+		{name: "hidden page Locations (admin)", method: "GET", path: "/devices/locations", role: "admin", page: true, want: http.StatusOK},
 		{name: "hidden Apply of Templates (operator)", method: "POST", path: "/devices/templates/apply", role: "operator", form: url.Values{"family": {"esp8266"}, "name": {"Gosund SP111"}, "ref": {"10"}, "pick": {"12"}, "confirm": {"1"}, "digest": {"abc123"}}, token: true, want: http.StatusForbidden},
 		{name: "hidden page Audit log (admin)", method: "GET", path: "/audit", role: "admin", page: true, want: http.StatusOK},
 		{name: "hidden page Audit log (operator)", method: "GET", path: "/audit", role: "operator", want: http.StatusForbidden},

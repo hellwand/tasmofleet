@@ -123,7 +123,7 @@ type Guard interface {
 type Deps struct {
 	Guard     Guard
 	Inventory inventory.Service
-	// Locations is the list of locations (#1341). No page uses it yet; package app always sets it.
+	// Locations is the list of locations (#1341). The Locations page (/devices/locations) uses it; package app always sets it.
 	Locations Locations
 	Health    health.Tracker
 	// ProbeHTTP, if set, asks for one HTTP check of a device when its page is opened (health.Service.ProbeHTTP);
@@ -216,7 +216,7 @@ type Deps struct {
 	Database              DBInfoer // optional: About's database row (N13)
 	// StaleAfter is the configured silence after which a device is stale (tooltip text only); nil = the default.
 	StaleAfter func() time.Duration
-	// SimpleMode says whether the views are in Simple mode (#1051): they leave out Policy, GPIO templates, the
+	// SimpleMode says whether the views are in Simple mode (#1051): they leave out Policy, GPIO templates, Locations, the
 	// firmware Builder, TasmoFleet backup, Audit log and what belongs to them. Optional: nil is Full, the only mode until the setting exists. It only hides;
 	// no permission, check or guard may read it (see simpleMode).
 	SimpleMode func() bool
@@ -373,6 +373,7 @@ func Handler(d Deps) (http.Handler, error) {
 	route("GET /audit", adm, h.auditLog)
 	h.registerBackupDiff(route, op)
 	h.registerBackupAdmin(route, adm)
+	h.registerLocations(route, adm)
 	h.registerBackupKeep(route, op, adm)
 	if d.Restore != nil {
 		h.registerRestore(route, adm)
@@ -470,7 +471,7 @@ type view struct {
 	Version  string // the running version, as About prints it (shell header)
 	News     int    // releases new since the user last opened What's new (N5, avatar dot)
 	Simple   bool   // Simple mode for this request (h.simpleMode); only view builders read it, never a permission or guard
-	Features struct{ Updates, Transactions, Firmware, Builder, Policy, Templates, Settings, Import, Discovery, DeviceCmd, SysConfig, Snapshots, Backups, BulkCommand, BulkBackup, BulkRestart bool }
+	Features struct{ Updates, Transactions, Firmware, Builder, Policy, Templates, Locations, Settings, Import, Discovery, DeviceCmd, SysConfig, Snapshots, Backups, BulkCommand, BulkBackup, BulkRestart bool }
 	Banner   string // a standing notice for admins, e.g. no device networks yet
 	Static   bool   // style guide only: partials render their open variant (data-static)
 	// SortPath is the page URL the sort links of its tables return to when the
@@ -488,6 +489,8 @@ var flashes = map[string]string{
 	// the firmware builder's profiles (#895)
 	"profile-added": "Profile added.", "profile-saved": "Profile saved.", "profile-deleted": "Profile deleted.",
 	"restarted": "Restart sent. The device is back in a few seconds.",
+	// the Locations page (#1341)
+	"location-added": "Location added.", "location-renamed": "Location renamed.", "location-deleted": "Location deleted.",
 }
 
 // flashOf is the flash a redirect asked for. The header's Back up (ok=backup-taken) words what the
@@ -539,6 +542,7 @@ func (h *handler) view(r *http.Request, title, nav string, data any) view {
 	v.Features.Builder = h.d.builderOn() // read per request: the builder is switched on and off in the settings
 	v.Features.Policy = h.d.Policy != nil
 	v.Features.Templates = h.d.Policy != nil && h.d.Templates != nil // the page is registered under the same condition (registerGPIOTemplates)
+	v.Features.Locations = h.d.Locations != nil                      // the page is registered under the same condition (registerLocations)
 	v.Features.Settings = h.d.Settings != nil
 	v.Features.Import = h.d.Import != nil
 	v.Features.Discovery = h.d.Discovery != nil

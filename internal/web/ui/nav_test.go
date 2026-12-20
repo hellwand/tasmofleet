@@ -271,6 +271,43 @@ func TestTemplatesIsTheLastDevicesTabAndNeedsItsService(t *testing.T) {
 	}
 }
 
+// Why (#1341): locations are TasmoFleet's own record of where devices are, and only an admin changes the list, so
+// Locations is the last Devices entry (after Templates, which keeps its place) and an admin's page. Like Policy and
+// Templates it is setup rather than daily work, so Simple mode leaves it out, and a missing service has no page, so
+// no entry. The page lights its own entry, never Templates'.
+func TestMenuOffersLocationsLastToAdminsOutsideSimpleMode(t *testing.T) {
+	d := admin()
+	d.Locations = true
+	if got, want := labels(d.Groups()), "Dashboard[Dashboard;]Devices[List;Policy;Device backups;Templates;Locations;]Updates[Activity;Firmware;]System[Settings;TasmoFleet backup;Audit log;Users;About;]"; got != want {
+		t.Errorf("admin menu with locations\n got %s\nwant %s", got, want)
+	}
+	if g := d.Groups()[1]; g.Items[len(g.Items)-1].Path != "/devices/locations" {
+		t.Errorf("the last Devices tab does not lead to /devices/locations: %+v", g.Items)
+	}
+	op := operator()
+	op.Locations = true
+	if got := labels(op.Groups()); strings.Contains(got, "Locations") {
+		t.Errorf("an operator's menu offers the admin-only Locations page: %s", got)
+	}
+	simple := d
+	simple.Simple = true
+	if got := labels(simple.Groups()); strings.Contains(got, "Locations") {
+		t.Errorf("the Simple menu offers Locations: %s", got)
+	}
+	if got := labels(admin().Groups()); strings.Contains(got, "Locations") {
+		t.Errorf("the menu offers Locations while the service is missing: %s", got)
+	}
+	d.Nav, d.Path = "locations", "/devices/locations"
+	for _, it := range d.Groups()[1].Items {
+		if it.Current != (it.Key == "locations") {
+			t.Errorf("on the locations page %s lit = %v", it.Key, it.Current)
+		}
+	}
+	if NavGroup("locations") != "devices" {
+		t.Errorf("the locations page is in group %q, want devices", NavGroup("locations"))
+	}
+}
+
 // Why (#895): the builder runs builds with the person's own files, so it is an admin's page; the menu offers it only
 // to an admin, only while the builder is on, and not in Simple mode (#1051: the mode only hides, the page still opens
 // by its address, see TestBuilderSimpleModeHidesTheEntryNotThePage). It sits in Updates after Firmware, and a page
