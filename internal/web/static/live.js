@@ -140,7 +140,8 @@
   // swapped to is left alone. The memo is dropped when anything else swaps that element (a form post, a
   // reload of the list makes new elements without one), so it never hides a cell that was changed by hand.
   var cellMemo = new WeakMap(),
-    cellSent = new WeakMap();
+    cellSent = new WeakMap(),
+    cellHeld = new WeakMap(); // what a switch in flight was spared, for a toggle that gets no answer
   document.addEventListener("htmx:sseBeforeMessage", function (e) {
     var t = e.target;
     var data = e.detail && e.detail.data;
@@ -154,6 +155,7 @@
     // A power switch whose toggle is still out stays: the event would put an enabled switch in its place, and a second
     // press would toggle the relay back (#1730). The answer to the toggle brings the cell's newest state.
     if (t.matches(".pcell") && t.querySelector(".htmx-request")) {
+      cellHeld.set(t, data);
       e.preventDefault();
       return;
     }
@@ -168,12 +170,60 @@
     if (!(t instanceof Element)) {
       return;
     }
+    cellHeld.delete(t);
     if (cellSent.has(t)) {
       cellMemo.set(t, cellSent.get(t));
       cellSent.delete(t);
     } else {
       cellMemo.delete(t);
     }
+  });
+
+  // The device page has the same switches: its live region does not refresh while one of them is out (#1730). The
+  // refresh that was already on its way when the switch was pressed is thrown away too.
+  function relayBusy() {
+    return !!document.querySelector("#devlive .dev-relay.htmx-request");
+  }
+  function isLiveRefresh(e) {
+    var cfg = e.detail && e.detail.requestConfig;
+    return !!(
+      cfg &&
+      cfg.verb === "get" &&
+      cfg.elt &&
+      cfg.elt.id === "devlive"
+    );
+  }
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    if (isLiveRefresh(e) && relayBusy()) {
+      e.preventDefault();
+    }
+  });
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    if (isLiveRefresh(e) && relayBusy()) {
+      e.detail.shouldSwap = false;
+    }
+  });
+
+  // A toggle that ends without an answer (the connection dropped) swaps nothing, yet the device may have switched:
+  // what was held back meanwhile is shown now, or the switch would offer the old state for minutes.
+  ["htmx:sendError", "htmx:sendAbort", "htmx:timeout"].forEach(function (name) {
+    document.addEventListener(name, function (e) {
+      var t = e.target;
+      if (!(t instanceof Element)) {
+        return;
+      }
+      var cell = t.closest(".pcell");
+      if (cell && cellHeld.has(cell)) {
+        var data = cellHeld.get(cell);
+        cellHeld.delete(cell);
+        cellSent.set(cell, data);
+        htmx.swap(cell, data, { swapStyle: "innerHTML" });
+      } else if (t.closest("#devlive .dev-relay")) {
+        // not by its trigger: the throttle of the event held back a moment ago would swallow it
+        var live = document.getElementById("devlive");
+        htmx.ajax("GET", live.getAttribute("hx-get"), { source: live });
+      }
+    });
   });
 
   // Device overview (#145, #126): the page refreshes #devlive, the header and the Activity list
