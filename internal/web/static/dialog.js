@@ -121,6 +121,9 @@
   var bulkOpener = null;
   function pressNatively(btn) {
     if (btn && btn.form && typeof btn.form.requestSubmit === "function") {
+      // form.js keeps the button disabled until htmx:afterRequest, which comes after htmx:beforeSwap; a disabled
+      // submitter is sent without its name and value, so the server would not know which step was asked for
+      btn.disabled = false;
       btn.form.requestSubmit(btn); // the button's own formaction, name and value; it does not click again
     }
   }

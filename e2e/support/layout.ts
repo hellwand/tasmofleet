@@ -1213,6 +1213,12 @@ export async function hoverRowProblems(page: Page, rows = 2, perRow = 8): Promis
   const tables = page.locator("table:visible");
   const problems: string[] = [];
   const n = await tables.count();
+  const covered = await page.evaluate(() => {
+    const modals = [...document.querySelectorAll("dialog:modal")];
+    return modals.length > 0 && !modals.some((d) => [...d.querySelectorAll("table")].some((t) => t.checkVisibility()));
+  });
+  // a dialog nobody expected would otherwise switch the whole pass off
+  if (n > 0 && covered) return ["an open modal dialog without a table covers the page, so no table could be pointed at"];
   for (let t = 0; t < n; t++) {
     const table = tables.nth(t);
     // The table is named by where it sits in the page, never by an attribute set on the element: a live region

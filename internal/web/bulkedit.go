@@ -73,7 +73,7 @@ func (in bulkEditInput) parse() (bulkEdit, *bulkEditProblem) {
 	}
 	for _, t := range e.Add {
 		if slices.Contains(e.Remove, t) {
-			return e, &bulkEditProblem{"remove_tags", t + " is in both Add tags and Remove tags."}
+			return e, &bulkEditProblem{"remove_tags", msgBulkEditTagTwice(t)}
 		}
 	}
 	if len(e.Add) == 0 && len(e.Remove) == 0 && e.Env == "" {
@@ -210,7 +210,7 @@ func (v bulkEditView) Count(o bulkOutcome) int {
 func (v bulkEditView) Title() string {
 	switch v.Step {
 	case "preview":
-		return msgBulkEditPreviewTitle(v.N)
+		return msgBulkEditPreviewTitle(len(v.Rows)) // as many as the first sentence counts, deleted ones included
 	case "result":
 		return msgBulkEditSaved(v.Count(outcomeChange))
 	}
@@ -390,7 +390,7 @@ func (h *handler) saveOne(ctx context.Context, st bulkEditStore, who string, e b
 		case errors.Is(err, inventory.ErrConflict):
 			row.Outcome, row.Why = outcomeChanged, "Changed by someone else while saving. Preview again to include it."
 		case errors.Is(err, store.ErrNotFound):
-			row.Outcome, row.Why = outcomeDeleted, "This device was deleted."
+			row.Outcome, row.Why = outcomeDeleted, msgBulkEditDeviceDeleted
 		case errors.Is(err, inventory.ErrInvalid):
 			row.Outcome = outcomeRefused
 			_, row.Why = formProblem(err)
@@ -443,5 +443,5 @@ func unreadDevice(id model.DeviceID) model.Device {
 
 // goneRow is a device that no longer exists.
 func goneRow(id model.DeviceID) bulkEditRow {
-	return bulkEditRow{Dev: unreadDevice(id), Outcome: outcomeDeleted, Why: "This device was deleted."}
+	return bulkEditRow{Dev: unreadDevice(id), Outcome: outcomeDeleted, Why: msgBulkEditDeviceDeleted}
 }

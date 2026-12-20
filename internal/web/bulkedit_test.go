@@ -604,6 +604,8 @@ func TestBulkEditOfDeletedDevicesStillPreviews(t *testing.T) {
 	}
 	if _, body := f.dialogPost(t, f.form("preview", ids, "x", "", "")); !strings.Contains(plain(body), "This device was deleted.") {
 		t.Errorf("the preview does not say it: %s", plain(body))
+	} else if !strings.Contains(plain(body), "Edit 1 device: preview") {
+		t.Errorf("the title counts other devices than the preview lists: %s", plain(body))
 	}
 }
 

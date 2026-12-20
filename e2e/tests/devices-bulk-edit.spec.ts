@@ -105,3 +105,49 @@ for (const status of [403, 500]) {
     await expect(page.getByRole("heading", { name: `Refused with ${status}` })).toBeVisible();
   });
 }
+
+// openPreview selects the offline device, adds the tag and stops at the preview; it returns the dialog.
+async function openPreview(page: Page, tag: string) {
+  await open(page, 1280);
+  await deviceBox(page, dead).check();
+  await page.locator("[data-bulkbar]").getByRole("button", { name: "Edit…" }).click();
+  const dialog = page.locator("dialog#dlg-bulk");
+  await dialog.getByLabel("Add tags").fill(tag);
+  await dialog.getByRole("button", { name: "Preview" }).click();
+  await expect(dialog.getByRole("button", { name: "Save 1 device" })).toBeVisible();
+  return dialog;
+}
+
+// Why: a proxy can fail one request and pass the next. The post the button then repeats natively must still say that it
+// is a save; without its step the server drew the empty first step, with no word about what happened.
+test("a save that fails once is repeated as a save, not as the first step", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dialog = await openPreview(page, "once");
+  const bodies: string[] = [];
+  await page.route("**/devices/bulk/edit", async (route) => {
+    bodies.push(route.request().postData() ?? "");
+    if (bodies.length === 1) await route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
+    else await route.continue();
+  });
+  await dialog.getByRole("button", { name: "Save 1 device" }).click();
+  await expect(page.getByRole("heading", { name: "Saved 1 device" })).toBeVisible();
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toContain("step=save");
+});
+
+// Why: Back during a save replaced the dialog, and the person never saw what the save did.
+test("Back is off while a save is being answered", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dialog = await openPreview(page, "slow");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/devices/bulk/edit", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await expect(dialog.getByRole("button", { name: "Back" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Save 1 device" }).click();
+  await expect(dialog.getByRole("button", { name: "Back" })).toBeDisabled();
+  answer();
+  await expect(dialog.getByRole("heading", { name: "Saved 1 device" })).toBeVisible();
+});

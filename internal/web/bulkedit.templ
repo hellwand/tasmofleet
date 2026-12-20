@@ -11,7 +11,7 @@ import (
 // dialog (bulkEditView.submit); without JavaScript the same form posts as a page (bulkEditPage). The steps are the form, the preview and the result.
 templ bulkEditDialog(v bulkEditView) {
 	<dialog id="dlg-bulk" class="udlg bedit" data-autoopen aria-labelledby="dlg-bulk-h">
-		<form method="post" action={ templ.SafeURL(v.Action()) } class="udlg-in">
+		<form method="post" action={ templ.SafeURL(v.Action()) } class="udlg-in" data-busy-all>
 			<h2 id="dlg-bulk-h" tabindex="-1">{ v.Title() }</h2>
 			@bulkEditStep(v)
 		</form>

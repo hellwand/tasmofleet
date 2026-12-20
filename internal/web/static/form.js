@@ -602,8 +602,20 @@
     btn.classList.remove("htmx-request");
     btn.disabled = false;
   }
+  // data-busy-all on a form: its submit buttons are steps of one task (Back and Save of the bulk edit dialog), so
+  // while one of them is being answered the others are off too. One the server drew disabled is left alone.
   function targets(el) {
-    return el instanceof HTMLFormElement ? submitButtons(el) : [el];
+    if (el instanceof HTMLFormElement) {
+      return submitButtons(el);
+    }
+    if (el.form && el.form.hasAttribute("data-busy-all")) {
+      return submitButtons(el.form).filter(function (b) {
+        return (
+          b === el || !b.disabled || b.getAttribute("aria-busy") === "true"
+        );
+      });
+    }
+    return [el];
   }
 
   document.addEventListener("submit", function (e) {

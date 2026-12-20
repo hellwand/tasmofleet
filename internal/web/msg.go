@@ -175,8 +175,13 @@ func msgBulkEditFailed(devices int) string {
 	return fmt.Sprintf("%d devices could not be saved.", devices)
 }
 
+func msgBulkEditTagTwice(tag string) string {
+	return fmt.Sprintf("%s is in both Add tags and Remove tags.", tag)
+}
+
 const (
-	msgBulkEditNothingYet  = "Nothing is saved yet, and nothing is sent to the devices."
-	msgBulkEditAudited     = "Each saved device has one entry in the audit log."
-	msgBulkEditNothingSent = "Nothing was sent to the devices."
+	msgBulkEditNothingYet    = "Nothing is saved yet, and nothing is sent to the devices."
+	msgBulkEditAudited       = "Each saved device has one entry in the audit log."
+	msgBulkEditNothingSent   = "Nothing was sent to the devices."
+	msgBulkEditDeviceDeleted = "This device was deleted."
 )

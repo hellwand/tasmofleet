@@ -116,6 +116,30 @@ test("r: a table in a form that has a control named id is still named and measur
   expect(await hoverRowProblems(page, 2, 2)).toEqual([]);
 });
 
+// Why (#1621): the page behind an open modal dialog is inert, so its tables cannot be pointed at and only the dialog's
+// own table counts. A dialog without a table must not switch the pass off silently.
+test("r: with a modal dialog open its own table is measured, and a dialog without one is reported", async ({ page }) => {
+  test.setTimeout(60_000);
+  const t = (name: string) => `<table style="width:400px"><thead><tr><th>Col 0</th><th>Col 1</th></tr></thead><tbody>${[1, 2].map((i) => `<tr><td title="${name} ${i}">${name} ${i}</td><td>a</td></tr>`).join("")}</tbody></table>`;
+  await page_(page, `${t("behind")}<dialog id="with">${t("inside")}</dialog><dialog id="without">Sign in again</dialog>`);
+  await page.evaluate(() => {
+    const w = window as unknown as { __rows: string[] };
+    w.__rows = [];
+    document.addEventListener("pointerover", (e) => {
+      const tr = (e.target as Element).closest("tbody tr") as HTMLTableRowElement | null;
+      if (tr) w.__rows.push(tr.cells[0].textContent ?? "");
+    });
+    (document.getElementById("with") as HTMLDialogElement).showModal();
+  });
+  expect(await hoverRowProblems(page, 2, 2)).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { __rows: string[] }).__rows), "the pointer reached the dialog's table").toContain("inside 2");
+  await page.evaluate(() => {
+    (document.getElementById("with") as HTMLDialogElement).close();
+    (document.getElementById("without") as HTMLDialogElement).showModal();
+  });
+  expect((await hoverRowProblems(page, 2, 2)).join("\n")).toMatch(/modal dialog without a table/);
+});
+
 // Why (#1094): the design system has one header style for every data table. The audit found three (a band on
 // the keyed tables, none on the plain ones, a bold 11.5 px header on the GPIO pin tables); each page was right by
 // its own CSS and nothing compared them. Guard t compares every header cell with the base one.
