@@ -115,7 +115,8 @@
   // rows hidden by the filter keep whatever they had, and the count names the selected ones among them.
   function shown(b) {
     var r = rowOf(b);
-    return !(r && r.hidden);
+    // a device card in a folded location block (#1732) is hidden too, though it is no row
+    return !(r && r.hidden) && !b.closest("[data-grp-row][hidden]");
   }
   function setAll(form, checked) {
     allBoxes(form).forEach(function (b) {

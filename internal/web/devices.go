@@ -867,6 +867,7 @@ func groupRows(rows []deviceRow, locs []model.Location) map[int]ui.GroupData {
 	for i, l := range locs {
 		place[l.ID] = i
 	}
+	// every location deleted while the list was built is one block, last
 	rank := func(r deviceRow) int {
 		if i, ok := place[r.Device.LocationID]; ok {
 			return i
@@ -877,16 +878,16 @@ func groupRows(rows []deviceRow, locs []model.Location) map[int]ui.GroupData {
 	out := map[int]ui.GroupData{}
 	for i := 0; i < len(rows); {
 		j, off := i, 0
-		for ; j < len(rows) && rows[j].Device.LocationID == rows[i].Device.LocationID; j++ {
+		for ; j < len(rows) && rank(rows[j]) == rank(rows[i]); j++ {
 			if rows[j].Health.State == model.HealthOffline {
 				off++
 			}
 		}
-		name := rows[i].Location
-		if name == "" {
-			name = msgGroupLocationGone
+		name, key := rows[i].Location, locIDText(rows[i].Device.LocationID)
+		if rank(rows[i]) == len(locs) {
+			name, key = msgGroupLocationGone, "gone"
 		}
-		out[i] = ui.GroupData{Key: locIDText(rows[i].Device.LocationID), Name: name, Count: msgGroupCount(j-i, off)}
+		out[i] = ui.GroupData{Key: key, Name: name, Count: msgGroupCount(j-i, off)}
 		i = j
 	}
 	return out

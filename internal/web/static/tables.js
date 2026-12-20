@@ -1235,6 +1235,13 @@
     });
     var v = [],
       grpw = parseFloat(table.getAttribute("data-grpw")) || 0;
+    if (grpw && !px) {
+      // the drawn columns share 100 without the one hidden while grouped: make room for its saved share again, or
+      // each save while grouped would shrink it (the server divides by the sum)
+      Object.keys(w).forEach(function (id) {
+        w[id] = Math.max(MIN_PCT, Math.round(w[id] * (100 - grpw) * 10) / 1000);
+      });
+    }
     c.forEach(function (col, i) {
       if (col.id === "" || col.spare) {
         return;
@@ -1394,6 +1401,7 @@
     }
   });
   document.addEventListener("htmx:afterSwap", function (e) {
+    applyGroups(); // a live reload brings the blocks open: fold them before the focus is put back, not after settle
     var t = e.detail && e.detail.target;
     if (!t) {
       restoreHeldFocus(e.target);
@@ -2413,6 +2421,11 @@
       if (col.id === "") {
         return;
       }
+      if (col.grp) {
+        // hidden while the list is grouped (#1732): its box is disabled and the person's own state is in data-grpw
+        hidden[i] = true;
+        return;
+      }
       var box = menuOf(cb).querySelector('[data-colid="' + col.id + '"]');
       hidden[i] = !!box && !box.checked;
       if (!hidden[i]) {
@@ -2649,6 +2662,11 @@
     }
     applyGroups();
     if (at < 0) {
+      // a folded device is not selected: a bulk action must not reach devices the person cannot see
+      document.querySelectorAll('[data-grp-row="' + CSS.escape(k) + '"] input[type="checkbox"]:checked').forEach(function (box) {
+        box.checked = false;
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+      });
       // the table's heading and the card's heading are two buttons; keep the focus on the one that was pressed
       b.focus();
     }

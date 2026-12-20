@@ -1015,6 +1015,9 @@ func colWeight(cd colDef, p tablePref) float64 {
 	return cd.Weight
 }
 
+// spanAllRe finds the colspan of a cell that spans the whole row (the headings of a grouped list, #1732).
+var spanAllRe = regexp.MustCompile(`colspan="\d+" data-span-all`)
+
 // columnsMenu is the Columns chooser of the prototype (D19), in two parts (#1133). First what almost everyone comes
 // for: the column fixed left on top, a show/hide box for every movable column in the user's order, the column fixed
 // right at the bottom. A column the user cannot hide (Lock) shows a ticked, disabled box. Then the closed fold
@@ -1022,9 +1025,6 @@ func colWeight(cd colDef, p tablePref) float64 {
 // buttons, the help for them and the note on pinned columns. The fold keeps no box of its own (data-colid is looked
 // up in the menu, so a column has one), and a closed fold takes its buttons out of the tab order. Reset to default
 // stays outside it, in reach whatever the fold shows.
-// spanAllRe finds the colspan of a cell that spans the whole row (the headings of a grouped list, #1732).
-var spanAllRe = regexp.MustCompile(`colspan="\d+" data-span-all`)
-
 // columnsMenu is the Columns chooser. hideCol, a column hidden for this view only, cannot be switched here: its box
 // shows the person's own state, disabled, with the reason.
 func columnsMenu(cols []colDef, order []int, pref tablePref, hideCol string) string {

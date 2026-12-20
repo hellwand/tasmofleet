@@ -7747,6 +7747,11 @@ td.pcell .pwr {
   padding: 0;
   background: var(--color-surface-2);
 }
+/* the heading spans every column: a pinned first column must not make it sticky or draw its edge line */
+.devtable > tbody > tr.grp > td[data-span-all] {
+  position: static;
+  box-shadow: none;
+}
 .grp-btn {
   display: flex;
   align-items: center;

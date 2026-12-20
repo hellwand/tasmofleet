@@ -157,6 +157,7 @@ test("Group by location puts each location under a heading that folds it away", 
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(app.url + "/devices");
+  const locOn = await page.locator('table[data-table="devices"] thead th.c-loc').isVisible();
   const group = page.getByRole("combobox", { name: "Group by" });
   await Promise.all([page.waitForURL(/group=location/), group.selectOption("location")]);
   const table = page.locator('table[data-table="devices"]');
@@ -176,8 +177,31 @@ test("Group by location puts each location under a heading that folds it away", 
   await page.reload();
   await expect(table.locator("tr.grp .grp-btn").last()).toHaveAttribute("aria-expanded", "false");
   await expect(row(page, moved)).toBeHidden();
+  // A folded device is not selected: Select all leaves it out, and folding a block unticks what is in it, in the
+  // table and in the phone cards, so a bulk action never reaches a device nobody sees.
+  await table.locator("thead [data-select-all]").check();
+  const shedCard = page.locator(`li.dcard input[name="id"][aria-label="Select ${moved}"]`);
+  const shedBox = table.locator(`input[name="id"][aria-label="Select ${moved}"]`);
+  await expect(shedCard).not.toBeChecked();
+  await expect(shedBox).not.toBeChecked();
   await table.locator("tr.grp .grp-btn").last().click();
   await expect(row(page, moved)).toBeVisible();
+  await shedBox.check();
+  await table.locator("tr.grp .grp-btn").last().click();
+  await expect(shedCard).not.toBeChecked();
+  await expect(shedBox).not.toBeChecked();
+  await table.locator("thead [data-select-all]").uncheck();
+  await table.locator("tr.grp .grp-btn").last().click();
+  await expect(row(page, moved)).toBeVisible();
+
+  // Switching another column while grouped neither draws Location nor changes the person's own choice for it.
+  const menu = page.locator("details.colmenu").first();
+  await menu.locator(":scope > summary").click();
+  await menu.locator('[data-colid="uptime"]').uncheck();
+  await expect(table.locator("thead th.c-loc")).toBeHidden();
+  await menu.locator('[data-colid="uptime"]').check();
+  await expect(table.locator("thead th.c-loc")).toBeHidden();
+  await menu.locator(":scope > summary").click();
 
   await page.setViewportSize({ width: 375, height: 812 });
   const cardHeads = page.locator(".dcard-list > .grp-li .grp-btn");
@@ -196,5 +220,6 @@ test("Group by location puts each location under a heading that folds it away", 
   await page.locator(".dv-filters").evaluate((d) => ((d as HTMLDetailsElement).open = true));
   await Promise.all([page.waitForURL((u) => !/group=location/.test(u.search)), group.selectOption("")]);
   await expect(table.locator("tr.grp")).toHaveCount(0);
-  await expect(table.locator("thead th.c-loc")).toBeVisible();
+  await page.reload();
+  await expect(table.locator("thead th.c-loc")).toBeVisible({ visible: locOn });
 });

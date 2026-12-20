@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -83,8 +84,9 @@ func TestGroupByLocationKeepsTheLayout(t *testing.T) {
 	if !regexp.MustCompile(`data-sortbase="[^"]*group=location`).MatchString(body) || !regexp.MustCompile(`hx-get="[^"]*group=location`).MatchString(body) {
 		t.Error("a sort or a live reload loses the grouping")
 	}
-	if regexp.MustCompile(`colspan="1" data-span-all`).MatchString(body) {
-		t.Error("a heading does not span the drawn columns")
+	drawn := strings.Count(regexp.MustCompile(`<colgroup>.*?</colgroup>`).FindString(body), "<col ")
+	if want := fmt.Sprintf(`colspan="%d" data-span-all`, drawn); drawn == 0 || !strings.Contains(body, want) {
+		t.Errorf("a heading does not span the %d drawn columns (want %s)", drawn, want)
 	}
 	_, plain := e.do(t, "GET", "/devices", "operator", nil)
 	if strings.Contains(plain, "grp-btn") || strings.Contains(tableTag.FindString(plain), "grp") {
@@ -108,5 +110,10 @@ func TestGroupRowsKeepsAGoneLocation(t *testing.T) {
 	g := groupRows(rows, []model.Location{{ID: model.HomeLocation, Name: "Home base"}})
 	if rows[0].Device.ID != 2 || rows[1].Device.ID != 1 || g[0].Name != "Home base" || g[1].Name != msgGroupLocationGone {
 		t.Errorf("rows %+v groups %+v", rows, g)
+	}
+	// Two deleted locations, their devices in name order: one "Unknown location" block, not one heading per device.
+	rows = []deviceRow{{Device: model.Device{ID: 1, LocationID: 8}}, {Device: model.Device{ID: 2, LocationID: 9}}, {Device: model.Device{ID: 3, LocationID: 8}}}
+	if g := groupRows(rows, []model.Location{{ID: model.HomeLocation, Name: "Home base"}}); len(g) != 1 || g[0].Count != msgGroupCount(3, 0) {
+		t.Errorf("gone locations give %+v, want one block of 3", g)
 	}
 }
