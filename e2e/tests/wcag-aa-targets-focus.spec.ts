@@ -552,8 +552,21 @@ test("a power switch keeps the keyboard focus when the answer to its toggle come
   await untilLive(sw);
   await page.keyboard.press("Space");
   await out;
-  // Chromium takes the focus off a disabled control in a task of its own, which a loaded machine runs frames later
-  await expect.poll(() => describeFocus(page), { message: "the browser took the focus off the disabled switch" }).toBe("BODY");
+  // Chromium takes the focus off a disabled control in a task of its own, which a loaded machine runs frames later: so
+  // every look lets two frames pass, for longer than the 5 s default.
+  await expect(sw, "the switch is disabled while its request is out").toBeDisabled();
+  // a state event of the device in that time must not put a fresh, enabled switch there: a second press toggles back
+  const kept = await row.locator("td.pcell").evaluate((c) => !c.dispatchEvent(new CustomEvent("htmx:sseBeforeMessage", { bubbles: true, cancelable: true, detail: { data: "x" } })));
+  expect(kept, "a live update leaves the switch alone while its toggle is out (#1730)").toBe(true);
+  await expect
+    .poll(
+      async () => {
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return describeFocus(page);
+      },
+      { message: "the browser took the focus off the disabled switch", timeout: 30_000 },
+    )
+    .toBe("BODY");
   // a list reload asked for now waits until the toggle is over (select.js, #463), then swaps the whole list
   const reloaded = reloadList(page);
   release();

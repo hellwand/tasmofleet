@@ -151,6 +151,12 @@
     ) {
       return;
     }
+    // A power switch whose toggle is still out stays: the event would put an enabled switch in its place, and a second
+    // press would toggle the relay back (#1730). The answer to the toggle brings the cell's newest state.
+    if (t.matches(".pcell") && t.querySelector(".htmx-request")) {
+      e.preventDefault();
+      return;
+    }
     if (cellMemo.get(t) === data) {
       e.preventDefault();
       return;

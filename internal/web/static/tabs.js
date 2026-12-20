@@ -190,6 +190,9 @@
       "--stick-lost",
       Math.max(0, full - head.getBoundingClientRect().height) + "px",
     );
+    // Lay the margin out before anchoring is on again: the last layout was the short head without its margin, and from
+    // there the browser took the margin for content that grew and scrolled the page by what the head lost (#1744).
+    head.getBoundingClientRect();
     root.style.overflowAnchor = before;
   }
 
