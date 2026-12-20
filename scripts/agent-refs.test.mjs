@@ -106,3 +106,12 @@ test("a URL is not a repo path", () => {
   const { code, out } = run(repo("Forum: `https://example.org/topic/x.md`.\n"));
   assert.equal(code, 0, out);
 });
+
+test("a file that exists only in another worktree or in the notes does not count", () => {
+  // Worktrees live in .claude/worktrees (#1739): an old one still has the files that were deleted here.
+  for (const p of [".claude/worktrees/old/tools/gone.sh", ".notes/gone.sh"]) {
+    const { code, out } = run(repo("Run `gone.sh`.\n", { [p]: "#!/bin/sh\n" }));
+    assert.equal(code, 1, p);
+    assert.match(out, /gone\.sh/);
+  }
+});

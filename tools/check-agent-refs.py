@@ -16,7 +16,7 @@ import re
 import sys
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-SKIP_DIRS = {".git", "node_modules", "test-results", "playwright-report"}
+SKIP_DIRS = {".git", ".notes", "node_modules", "test-results", "playwright-report"}
 GENERATED = {"mutation-report.json", "_test.go"}  # written by a run, never committed; a suffix, not a file
 EXT = r"(?:md|ya?ml|sh|py|go|templ|json|mjs|sql|txt|csv)"
 
@@ -28,7 +28,8 @@ if not docs:
 tree = []  # all file paths relative to root, posix
 for p in root.rglob("*"):
     rel = p.relative_to(root)
-    if SKIP_DIRS & set(rel.parts):
+    # another worktree is another state of the repository: a file that exists only there does not exist here
+    if SKIP_DIRS & set(rel.parts) or rel.parts[:2] == (".claude", "worktrees"):
         continue
     tree.append(rel.as_posix())
 tree_set = set(tree)

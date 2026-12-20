@@ -12,6 +12,7 @@ import {
   mkdirSync,
   writeFileSync,
   chmodSync,
+  copyFileSync,
   readFileSync,
   existsSync,
   rmSync,
@@ -61,7 +62,8 @@ function sandbox() {
   git(root, "init", "-q", "--bare", origin);
   git(root, "clone", "-q", origin, main);
   writeFileSync(join(main, "README"), "base\n");
-  writeFileSync(join(main, ".gitignore"), ".claude/worktrees/\n");
+  // the repository's own rules: without its line for .claude/worktrees the tests below see the folder as untracked
+  copyFileSync(join(dirname(script), "..", ".gitignore"), join(main, ".gitignore"));
   git(main, "add", "README", ".gitignore");
   git(main, "commit", "-q", "-m", "base");
   git(main, "push", "-q", "origin", "main");
@@ -195,6 +197,19 @@ test("done refuses a dirty tree even when every commit is on main", () => {
   assert.match(r.stderr, /new-file\.txt/);
   assert.ok(existsSync(path));
   assert.ok(s.git(s.main, "branch", "--list", "t"));
+});
+
+test("done refuses a worktree that contains another one", () => {
+  // The inner one sits in an ignored folder, so git status does not show it and its unsaved files would be lost.
+  const s = sandbox();
+  s.wt(s.main, "new", "outer");
+  const inner = join(s.path("outer"), ".claude", "worktrees", "inner");
+  s.git(s.main, "worktree", "add", "-q", inner, "-b", "inner");
+  writeFileSync(join(inner, "unsaved.txt"), "only here\n");
+  const r = s.wt(s.main, "done", "outer");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /contains other worktrees.*inner/);
+  assert.ok(existsSync(join(inner, "unsaved.txt")));
 });
 
 test("done after a fast-forward merge removes worktree and local branch, not the remote branch", () => {

@@ -12,11 +12,12 @@ import sys
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 link = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-skip_dirs = {"node_modules", ".git", "test-results", "playwright-report"}
+skip_dirs = {"node_modules", ".git", ".notes", "test-results", "playwright-report"}
 bad = []
 files = 0
 for md in root.rglob("*.md"):
-    if any(part in skip_dirs for part in md.parts):
+    parts = md.relative_to(root).parts  # relative: the root itself can be a worktree below .claude/worktrees
+    if skip_dirs & set(parts) or parts[:2] == (".claude", "worktrees"):
         continue
     files += 1
     text = md.read_text(encoding="utf-8", errors="replace")

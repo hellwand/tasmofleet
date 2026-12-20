@@ -88,7 +88,7 @@ the tree is clean (untracked files count) and every commit of the branch has its
 cherry-picked merge train counts although the commit ids differ, where `git branch -d` refuses). Otherwise it lists what is missing and removes
 nothing; if `git cherry` itself fails, containment is unknown and it removes nothing. A merge commit that `origin/main` does not contain counts as
 missing (`git cherry` compares only non-merge commits, so a conflict resolution inside a merge would otherwise go unseen). The branch is deleted only
-at the tip that was checked. Ignored files in the worktree (`data/`, `*.db`, `.env`) are deleted with it.
+at the tip that was checked. Ignored files in the worktree (`data/`, `.notes/`, `*.db`, `.env`) are deleted with it; one that contains another worktree is refused.
 Run it from the main clone or any worktree, but not from inside the worktree being removed. It never touches the working tree of the main
 checkout and never deletes a remote branch (that stays with the maintainer's merge). A squash merge whose result is not a patch of the branch is
 not recognised: check it by hand (the diff of the branch against `origin/main` is empty).

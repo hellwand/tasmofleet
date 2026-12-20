@@ -155,6 +155,12 @@ cmd_done() {
 		exit 1
 	fi
 
+	# A worktree inside this one is in an ignored folder, so the status above does not show it, and it would be
+	# deleted with everything in it.
+	local nested
+	nested=$(git -C "$main" worktree list --porcelain | awk -v p="$path/" 'index($0, "worktree " p) == 1 { print substr($0, 10) }')
+	[ -z "$nested" ] || die "$path contains other worktrees, remove them first: $nested"
+
 	# One full sha for the check and for the delete: a commit made in the worktree after the check moves the
 	# branch, and update-ref below then refuses instead of deleting a commit nobody looked at.
 	local tip missing
