@@ -18,7 +18,7 @@ templ locationEditPage(e locationForm) {
 			<p>What the devices in this location should have. The device page shows what differs. TasmoFleet only compares: nothing is sent to a device. An empty field is not checked.</p>
 		</div>
 		@ui.Field(e.field(locexpect.FieldBroker, "Broker host", "The MQTT host the devices there use, with :port when it is not 1883 (an IPv6 address in brackets then).", false))
-		@ui.Field(e.field(locexpect.FieldAliases, "Other names of this broker", "Comma separated, without a port: they take the broker host’s. These count as right too.", false))
+		@ui.Field(e.field(locexpect.FieldAliases, "Other names of this broker", "Comma separated, without a port: they use the broker’s. These count as right too.", false))
 		@ui.Field(e.field(locexpect.FieldRanges, "IP ranges", "Comma separated. The address has to be in one of them.", false))
 		@ui.Field(e.field(locexpect.FieldGroupTopics, "Group topics", "Comma separated. A device needs all of them and may have more.", false))
 		@ui.Field(e.field(locexpect.FieldTimezone, "Time zone", "As Tasmota’s Timezone: 99 follows the daylight saving rules, or an offset from -13:00 to +14:00 such as +01:00.", false))

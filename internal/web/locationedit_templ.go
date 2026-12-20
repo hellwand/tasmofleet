@@ -91,7 +91,7 @@ func locationEditPage(e locationForm) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = ui.Field(e.field(locexpect.FieldAliases, "Other names of this broker", "Comma separated, without a port: they take the broker host’s. These count as right too.", false)).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Field(e.field(locexpect.FieldAliases, "Other names of this broker", "Comma separated, without a port: they use the broker’s. These count as right too.", false)).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
