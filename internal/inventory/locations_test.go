@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hellwand/tasmofleet/internal/inventory"
+	"github.com/hellwand/tasmofleet/internal/locexpect"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/secretbox"
 	"github.com/hellwand/tasmofleet/internal/store"
@@ -85,7 +86,7 @@ func TestLocationNameRules(t *testing.T) {
 			}
 		})
 	}
-	if err := m.RenameLocation(ctx, "admin", model.HomeLocation, "Ga\rrage"); !errors.Is(err, inventory.ErrInvalid) {
+	if err := m.UpdateLocation(ctx, "admin", model.HomeLocation, "Ga\rrage", model.LocationExpect{}); !errors.Is(err, inventory.ErrInvalid) {
 		t.Fatalf("rename to a name with a control character: %v, want ErrInvalid", err)
 	}
 }
@@ -110,10 +111,10 @@ func TestLocationNameUniqueIgnoringUnicodeCase(t *testing.T) {
 	if e, ok := rec.last("location.create"); !ok || e.Result == "ok" {
 		t.Fatalf("the refused create is not audited as refused: %+v", e)
 	}
-	if err := m.RenameLocation(ctx, "admin", model.HomeLocation, "küche"); !errors.Is(err, inventory.ErrLocationNameTaken) {
+	if err := m.UpdateLocation(ctx, "admin", model.HomeLocation, "küche", model.LocationExpect{}); !errors.Is(err, inventory.ErrLocationNameTaken) {
 		t.Fatalf("rename the home base to 'küche': %v, want ErrLocationNameTaken", err)
 	}
-	if err := m.RenameLocation(ctx, "admin", id, "KÜCHE"); err != nil {
+	if err := m.UpdateLocation(ctx, "admin", id, "KÜCHE", model.LocationExpect{}); err != nil {
 		t.Fatalf("a location renamed to another spelling of its own name: %v", err)
 	}
 }
@@ -133,10 +134,10 @@ func TestLocationChangesAreAudited(t *testing.T) {
 	if !ok || e.Actor != "anna" || e.Target != target || e.Result != "ok" || detailOf(t, e)["name"] != "Shed" {
 		t.Fatalf("create audit %+v (found %v), want actor anna, target %s, name Shed", e, ok, target)
 	}
-	if err := m.RenameLocation(ctx, "anna", id, "Garden shed"); err != nil {
+	if err := m.UpdateLocation(ctx, "anna", id, "Garden shed", model.LocationExpect{}); err != nil {
 		t.Fatal(err)
 	}
-	e, _ = rec.last("location.rename")
+	e, _ = rec.last("location.update")
 	if d := detailOf(t, e); e.Target != target || d["from"] != "Shed" || d["to"] != "Garden shed" || d["name"] != "Garden shed" {
 		t.Fatalf("rename audit %+v, want target %s, from Shed, to Garden shed", e, target)
 	}
@@ -145,19 +146,19 @@ func TestLocationChangesAreAudited(t *testing.T) {
 	if _, err := m.CreateLocation(ctx, "anna", "Garage"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.RenameLocation(ctx, "anna", id, "garage"); !errors.Is(err, inventory.ErrLocationNameTaken) {
+	if err := m.UpdateLocation(ctx, "anna", id, "garage", model.LocationExpect{}); !errors.Is(err, inventory.ErrLocationNameTaken) {
 		t.Fatalf("rename to a taken name: %v, want ErrLocationNameTaken", err)
 	}
-	e, _ = rec.last("location.rename")
+	e, _ = rec.last("location.update")
 	if d := detailOf(t, e); e.Result == "ok" || d["name"] != "Garden shed" || d["to"] != "garage" {
 		t.Fatalf("refused rename audit %+v, want the old name Garden shed as the name and garage as to", e)
 	}
 	// A rename to the same name changes nothing: no write, no audit row (#988).
-	n := rec.count("location.rename")
-	if err := m.RenameLocation(ctx, "anna", id, " Garden shed "); err != nil {
+	n := rec.count("location.update")
+	if err := m.UpdateLocation(ctx, "anna", id, " Garden shed ", model.LocationExpect{}); err != nil {
 		t.Fatal(err)
 	}
-	if rec.count("location.rename") != n {
+	if rec.count("location.update") != n {
 		t.Fatal("a rename that changed nothing was audited")
 	}
 	if err := m.DeleteLocation(ctx, "anna", id); err != nil {
@@ -342,5 +343,43 @@ func TestMoveIsAuditedWithLocationNames(t *testing.T) {
 	}
 	if got, _ := m.Get(ctx, id); got.LocationID != shed {
 		t.Fatalf("device in %d after the move, want %d", got.LocationID, shed)
+	}
+}
+
+// Why (#1342): the expected values decide what the device page calls wrong, so the log must say who changed which of
+// them, without repeating the values; a refused value names its field for the form and writes nothing, and a save that
+// changes nothing leaves no trace (#988).
+func TestExpectedValuesAreValidatedAndAudited(t *testing.T) {
+	m, _, rec := locInventory(t)
+	ctx := context.Background()
+	id, err := m.CreateLocation(ctx, "anna", "Shed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateLocation(ctx, "anna", id, "Shed", model.LocationExpect{Broker: "mqtt.example ", Timezone: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := m.GetLocation(ctx, id)
+	if l.Expect.Broker != "mqtt.example" || l.Expect.Timezone != "+01:00" {
+		t.Fatalf("stored %+v, want the cleaned values", l.Expect)
+	}
+	e, _ := rec.last("location.update")
+	if e.Actor != "anna" || strings.Contains(e.Detail, "mqtt.example") || !strings.Contains(e.Detail, `"changed":["broker","timezone"]`) || strings.Contains(e.Detail, `"from"`) {
+		t.Fatalf("audit %+v, want the two field names and no value", e)
+	}
+	n := rec.count("location.update")
+	if err := m.UpdateLocation(ctx, "anna", id, "Shed", model.LocationExpect{Broker: "mqtt.example", Timezone: "+1"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.count("location.update") != n {
+		t.Error("a save that changed nothing was audited")
+	}
+	err = m.UpdateLocation(ctx, "anna", id, "Hut", model.LocationExpect{Ranges: []string{"lan"}})
+	var fe *locexpect.FieldError
+	if !errors.Is(err, inventory.ErrInvalid) || !errors.As(err, &fe) || fe.Field != locexpect.FieldRanges {
+		t.Fatalf("a bad range: %v, want ErrInvalid naming the field", err)
+	}
+	if l, _ := m.GetLocation(ctx, id); l.Name != "Shed" || l.Expect.Broker != "mqtt.example" {
+		t.Fatalf("the refused save wrote %+v", l)
 	}
 }

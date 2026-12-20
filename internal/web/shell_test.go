@@ -18,11 +18,11 @@ var shellPages = []string{
 	"/updates/new", "/policy", "/policy/rules", "/discovery/scan", "/settings/system/snapshots", "/setup", "/account/password",
 	"/no/such/page", "/?ok=saved", "/nav",
 	// the Locations page (#1341) and the pages without JavaScript of one row; the tests below run with the service set
-	"/devices/locations", "/devices/locations?rename=2", "/devices/locations?delete=2",
+	"/devices/locations", "/devices/locations?edit=2", "/devices/locations?delete=2",
 }
 
 // withShellLocations gives the shell tests a Locations service with a second location, so the pages of shellPages that
-// need it (and the rename and delete pages of row 2) render; without the service those addresses are 404 pages.
+// need it (and the edit and delete pages of row 2) render; without the service those addresses are 404 pages.
 func withShellLocations(d *Deps) {
 	d.Locations = newFakeLocations(model.Location{ID: 2, Name: "Workshop"})
 }

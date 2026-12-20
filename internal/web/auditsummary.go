@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hellwand/tasmofleet/internal/locexpect"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/sysconfig"
 	"github.com/hellwand/tasmofleet/internal/web/ui"
@@ -40,7 +41,7 @@ var auditLabels = map[string]string{ //nolint:gosec // G101: words for action ke
 	"command.send": "Console command", "command.rejected": "Console command refused",
 	"device.power": "Power", "device.create": "Add device", "device.update": "Edit device",
 	"device.delete": "Delete device", "device.upsert": "Device seen", "settings.set": "Device setting",
-	"location.create": "Add location", "location.rename": "Rename location", "location.delete": "Delete location",
+	"location.create": "Add location", "location.rename": "Rename location", "location.update": "Edit location", "location.delete": "Delete location",
 	"policy.live": "Policy check", "policy.live.pause": "Pause policy check", "policy.live.resume": "Resume policy check", "policy.fix.start": "Make compliant", "policy.fix": "Make compliant (device)", "policy.rules.save": "Save policy rules", "policy.rules.revert": "Revert policy rules",
 	"sysconfig.update": "System settings", "sysconfig.reset": "Settings reset", "sysconfig.mqtt_test": "MQTT test", "sysconfig.sso_test": "SSO check", "account.sessions.end": "End sessions", "sysconfig.env_import": "Settings from environment",
 	"snapshot.download": "Database snapshot download", "snapshot.scheduled": "Database snapshot", "snapshot.delete": "Database snapshot deleted", "snapshot.create": "Database snapshot created",
@@ -327,7 +328,7 @@ func summaryOK(e model.AuditEvent, d map[string]any, max int) (string, bool) {
 		if from, to := dStr(d, "address_from"), dStr(d, "address_to"); from != "" {
 			return from + " → " + to, true
 		}
-		return changedSentence(d, max), true
+		return changedSentence(d, deviceFieldWords, max), true
 	case "device.delete":
 		return join(dStr(d, "address")), true
 	case "location.rename":
@@ -335,6 +336,13 @@ func summaryOK(e model.AuditEvent, d map[string]any, max int) (string, bool) {
 			return from + " → " + to, true
 		}
 		return "", true
+	case "location.update":
+		// A save that renames and changes values says both as a list; only a plain rename reads as "from → to".
+		changed, _ := d["changed"].([]any)
+		if from, to := dStr(d, "from"), dStr(d, "to"); from != "" && to != "" && len(changed) <= 1 {
+			return from + " → " + to, true
+		}
+		return changedSentence(d, locationFieldWords, max), true
 	case "location.create", "location.delete":
 		return "", true // the target cell names the location (auditTargetWithName)
 	case "settings.set", "policy.copy":
@@ -620,15 +628,29 @@ var deviceFieldWords = map[string]string{
 	"location":     "location",
 }
 
-// changedSentence words the "changed" list of a device edit ("Changed the name and the tags"). Only the names
+// locationFieldWords names what location.update records as changed (#1342): the name and the fields of locexpect.
+var locationFieldWords = map[string]string{
+	"name":                     "name",
+	locexpect.FieldBroker:      "broker host",
+	locexpect.FieldAliases:     "broker’s other names",
+	locexpect.FieldRanges:      "IP ranges",
+	locexpect.FieldGroupTopics: "group topics",
+	locexpect.FieldTimezone:    "time zone",
+	locexpect.FieldNTP:         "time servers",
+	locexpect.FieldLatitude:    "latitude",
+	locexpect.FieldLongitude:   "longitude",
+	locexpect.FieldOTABase:     "firmware address",
+}
+
+// changedSentence words the "changed" list of a device or location edit ("Changed the name and the tags") in the words of names. Only the names
 // are read: the record holds no values, so notes and credentials never reach the page. A missing, null or empty
 // list is a save that changed nothing (the upsert path records it that way).
-func changedSentence(d map[string]any, max int) string {
+func changedSentence(d map[string]any, names map[string]string, max int) string {
 	ch, _ := d["changed"].([]any)
 	var words []string
 	for _, c := range ch {
 		if name, ok := c.(string); ok {
-			w, known := deviceFieldWords[name]
+			w, known := names[name]
 			if !known {
 				w = strings.ReplaceAll(name, "_", " ")
 			}
@@ -708,7 +730,7 @@ const auditNameMax = 30
 // entry records one (ignore and restore do, older rows do not): "Kitchen Lamp (#12)". The cell is
 // narrow and cuts its end, so the name comes first. The name is text a device announced on the
 // network; templ escapes it where the cell is drawn. A "location:<id>" target is the location's name as the
-// entry records it (create, rename: the new name, delete), #1341; without one it stays "Location #<id>".
+// entry records it (create, update: the new name, delete), #1341; without one it stays "Location #<id>".
 func auditTargetWithName(e model.AuditEvent, text string) string {
 	kind, id, _ := strings.Cut(e.Target, ":")
 	if kind != "proposal" && kind != "location" {

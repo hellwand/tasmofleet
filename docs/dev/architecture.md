@@ -32,6 +32,7 @@ internal/health           health tracker (MQTT + HTTP poll fallback), restart an
 internal/stability        PURE: boot loop / weak Wi-Fi verdict and RestartReason wording (#325)
 internal/events           in-process pub/sub for SSE
 internal/inventory        device service layer (validation, upsert, audit)
+internal/locexpect        a location's expected values: validation and the comparison with a device's facts (pure, #1342)
 internal/devicecmd        single commands to single devices on behalf of a person
 internal/devlock          per-device operation lock (restore, OTA, backup)
 internal/datalock         one server per data directory: flock on <DATA_DIR>/tasmofleet.lock, taken by serve only (#1552)

@@ -305,7 +305,7 @@ A badge is `ui.Badge(tone, label)`. One that needs more is `ui.BadgeOf(BadgeData
 `Class` adds the page's own class after the tone's (it renders `bdg t-<tone>` first, so a page selector keeps
 working), `Title` is the hint on hover, `Href` makes it a link, `Large` is the larger size beside a page title
 (`bdg-lg`) `ID` is the id of a badge that is updated live and `Attrs` the attributes a script needs (`data-push-this`, `hidden`; same rules as a button's). The classes come in a fixed order, so a swapped
-fragment is the same string every time. A key/value row can carry one badge about its value (`ui.KVRow.Badge`, drawn through `ui.BadgeOf` after the value and before the row's action, inside the same cell, so it never leaves the value it flags): the Identity card's MQTT host row says "Differs from broker host" in the neutral tone when the host is not the broker host configured in TasmoFleet (#1330; the aliases heard on the broker do not count, and nothing is flagged while MQTT is off). Known limit: every device is flagged whenever the MQTT_URL host shares no address with the host the devices use (loopback or co-located brokers, container or add-on service names, the devenv itself). A page never writes `class="bdg` itself: `internal/web/ui_markup_test.go`
+fragment is the same string every time. A key/value row can carry one badge about its value (`ui.KVRow.Badge`, drawn through `ui.BadgeOf` after the value and before the row's action, inside the same cell, so it never leaves the value it flags): the Identity card's MQTT host row says "Differs from broker host" in the neutral tone when the host is not the broker host configured in TasmoFleet (#1330; the aliases heard on the broker do not count, nothing is flagged while MQTT is off, nor where the device's location names its own broker, #1342). Known limit: every device is flagged whenever the MQTT_URL host shares no address with the host the devices use (loopback or co-located brokers, container or add-on service names, the devenv itself). A page never writes `class="bdg` itself: `internal/web/ui_markup_test.go`
 fails on it, and its exemption blocks list what is still hand-written (they only shrink).
 
 Badge labels are sentence case ("Update", "Failed"). A device's connection status is a badge with the dot
@@ -975,9 +975,17 @@ same ring until the page arrives.
 
   Locations (`/devices/locations`, admins only, off in Simple mode, present only when the locations service is configured) is the
   last Devices tab: where devices are is setup too. Its page is the Users page's parts, no rule of its own: the list as `.ulist`
-  rows, an Add card and a "Good to know" card; Rename is a dialog with a field and Delete the destructive dialog, the blocked button
+  rows, an Add card and a "Good to know" card; Edit is a page and Delete the destructive dialog, the blocked button
   with its reason while devices are in the location, and no Delete on the default one. Without JavaScript Delete leads to its
-  confirmation page, and Rename to the list with that form open right below the page header, its Cancel a link back.
+  confirmation page. A second line of each row says which values the location expects ("Expected: broker, IP range", "No expected values").
+
+  Edit location (`?edit=<id>`, #1342) is the edit form's card (`.devform-edit`): the name, then under the heading "Expected values" one
+  input per value, each with its rule as help; lists are comma separated. A refused save draws the page again with everything that was typed.
+
+  The Location card of a device (`.locck`, #1342) stands before Identity, only where the device's location expects something. Its badge is
+  "N differ" (warn), "As expected" (ok) or "Not all known" (neutral). Rows that differ come first, the device's own value with a "Differs"
+  badge and the expected one below it; then what is not known yet, as a sentence; the rest is in a fold, open when nothing differs. A last
+  line dates the values that come from a backup. The live refresh swaps the card only when what it shows changed.
 - **Components take text, not markup.** No `templ.Raw`, no style attribute, no inline script; sizes
   from data are SVG attributes. `components_test.go` feeds a hostile string through every
   text-carrying component.

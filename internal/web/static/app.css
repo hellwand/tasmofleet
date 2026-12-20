@@ -8054,6 +8054,18 @@ body:has(.dv-list .bulkbar:not([hidden])) {
   font-size: var(--fs-ui);
   color: var(--color-text-2);
 }
+/* Location card (#1342): what the location expects stands below the device's own value */
+.locck .locck-exp {
+  display: block;
+  font: 400 var(--fs-meta) var(--font-sans);
+  color: var(--color-text-2);
+}
+.locck .locck-exp .mono {
+  margin-inline-start: var(--sp-2);
+}
+.locck .devcard-note + .ukv {
+  margin-top: var(--sp-8);
+}
 .devcard-h3 {
   margin: var(--sp-12) 0 var(--sp-4);
   font: 600 var(--fs-small) var(--font-sans);

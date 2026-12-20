@@ -38,6 +38,7 @@ type deviceOverview struct {
 	Live     liveView
 	Stab     *stabCard // nil without the stability store
 	Ident    identCard
+	Loc      *locCard // what the device's location expects (#1342); nil when it expects nothing
 	Conn     connCard
 	// Addr is the top of the Connection card: the address TasmoFleet uses and the IP the device reports. Shown even
 	// when the paths could not be read (Paths nil).
@@ -68,6 +69,8 @@ type liveView struct {
 	Sensors *sensorBox
 	// ActSig is devActivity.Sig of the same answer: the next refresh sends it back.
 	ActSig string
+	// LocSig says that the page has a Location card (#1342), whose signature the next refresh sends back too.
+	LocSig bool
 }
 
 // tile is one stat tile of the top row. A tile that does not apply is not built at all, so the
@@ -423,16 +426,24 @@ func (h *handler) identity(v view, d model.Device, updating, off bool, f snapFac
 	return c
 }
 
+// keyMQTTHost is the label of the broker host, on the Identity card and on the Location card.
+const keyMQTTHost = "MQTT host"
+
+// mqttHostPort is the broker the device reports, as host:port.
+func mqttHostPort(d model.Device) string {
+	port := d.MQTTPort
+	if port == 0 {
+		port = 1883
+	}
+	return net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(d.MQTTHost, "["), "]"), strconv.Itoa(port))
+}
+
 // mqttHostRow is the Identity row of the broker host the device reports to (Status 6, kept in the stored device).
 // A neutral badge says when it is not the broker host configured in TasmoFleet: SameAsURL compares with that host
 // alone, so a device heard under another name (a #597 alias) is still flagged. No flag without a broker: with MQTT off
 // or never set up every device would differ. Port 0 is Tasmota's 1883 (the matcher reads it the same way).
 func (h *handler) mqttHostRow(d model.Device) ui.KVRow {
-	port := d.MQTTPort
-	if port == 0 {
-		port = 1883
-	}
-	r := ui.KVRow{Key: "MQTT host", Value: net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(d.MQTTHost, "["), "]"), strconv.Itoa(port)), Mono: true, Soft: true, Wide: true}
+	r := ui.KVRow{Key: keyMQTTHost, Value: mqttHostPort(d), Mono: true, Soft: true, Wide: true}
 	if h.d.MQTT != nil && h.d.MQTT() != "disabled" && h.d.MQTTBroker != nil && !h.d.MQTTBroker.SameAsURL(d.MQTTHost, d.MQTTPort) {
 		r.Badge = &ui.BadgeData{Tone: ui.ToneNeutral, Label: "Differs from broker host"}
 	}
@@ -453,6 +464,16 @@ func (h *handler) identityWithHint(v view, d model.Device, updating, off bool, f
 // (#897), so the live refresh compares the same card it drew (identSig).
 func (h *handler) identityOf(ctx context.Context, v view, d model.Device, updating, off bool, f snapFacts, conflicts []transport.TopicConflict) identCard {
 	c := h.identityWithHint(v, d, updating, off, f, conflicts)
+	if l, ok := h.locationOf(ctx, d); ok && !v.Simple && l.Expect.Broker != "" {
+		// The location says which broker is right for this device (#1342): the Location card compares with that one, and
+		// the flag against TasmoFleet's own broker host would contradict it.
+		for i := range c.Rows {
+			if c.Rows[i].Key == keyMQTTHost {
+				c.Rows[i].Badge = nil
+			}
+		}
+		c.Sig = identSig(c)
+	}
 	if l := h.buildLinkOf(ctx, d.ID); l != nil {
 		c.Rows = withBuildRow(c.Rows, v, *l)
 		c.Sig = identSig(c)

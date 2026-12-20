@@ -110,3 +110,34 @@ func scalar(raw json.RawMessage) (string, bool) {
 	}
 	return "", false
 }
+
+// Place is the time and position setup a decoded backup holds: what a location's expected values (#1342) are compared
+// with. It is no part of decodedKeys: those are also what policy rules read from a backup.
+type Place struct {
+	Timezone            string // as a device reports it ("99" or "+01:00"), "" when missing
+	Latitude, Longitude string
+	NTP                 []string // the time servers that are set
+}
+
+// PlaceFromDecoded reads the place from a decoded backup (decode-config JSON); false when it is none or holds no list of
+// time servers.
+func PlaceFromDecoded(raw []byte) (Place, bool) {
+	var root map[string]json.RawMessage
+	if json.Unmarshal(raw, &root) != nil {
+		return Place{}, false
+	}
+	var p Place
+	var servers []string
+	if json.Unmarshal(root["ntp_server"], &servers) != nil {
+		return Place{}, false
+	}
+	for _, s := range servers {
+		if s != "" {
+			p.NTP = append(p.NTP, s)
+		}
+	}
+	p.Timezone, _ = timezone(root)
+	p.Latitude, _ = scalar(root["latitude"])
+	p.Longitude, _ = scalar(root["longitude"])
+	return p, true
+}

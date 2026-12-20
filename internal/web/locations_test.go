@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hellwand/tasmofleet/internal/inventory"
+	"github.com/hellwand/tasmofleet/internal/locexpect"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/store"
 )
@@ -173,15 +174,19 @@ func (f *fakeLocations) CreateLocation(_ context.Context, actor, name string) (m
 	return id, nil
 }
 
-func (f *fakeLocations) RenameLocation(_ context.Context, actor string, id model.LocationID, name string) error {
+func (f *fakeLocations) UpdateLocation(_ context.Context, actor string, id model.LocationID, name string, expect model.LocationExpect) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.enter("RenameLocation", actor, id, name); err != nil {
+	if err := f.enter("UpdateLocation", actor, id, name); err != nil {
 		return err
 	}
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 64 {
 		return fmt.Errorf("%w: location name must be 1-64 printable characters", inventory.ErrInvalid)
+	}
+	expect, err := locexpect.Clean(expect)
+	if err != nil {
+		return fmt.Errorf("%w: %w", inventory.ErrInvalid, err)
 	}
 	i := f.find(id)
 	if i < 0 {
@@ -190,7 +195,7 @@ func (f *fakeLocations) RenameLocation(_ context.Context, actor string, id model
 	if f.taken(name, id) {
 		return fmt.Errorf("%w: a location named %q exists", inventory.ErrLocationNameTaken, name)
 	}
-	f.locs[i].Name = name
+	f.locs[i].Name, f.locs[i].Expect = name, expect
 	return nil
 }
 
@@ -279,11 +284,10 @@ func TestLocationsPageListsCountsMarksHomeAndBlocksUsed(t *testing.T) {
 		`<span class="tag">Default</span>`,
 		`<a href="/tf/devices?location=1">7 devices</a>`, `<a href="/tf/devices?location=2">5 devices</a>`, `<a href="/tf/devices?location=3">1 device</a>`,
 		"No devices",
-		`aria-label="Rename Home base"`, `aria-label="Rename Workshop"`,
+		`aria-label="Edit Home base"`, `aria-label="Edit Workshop"`, `href="/tf/devices/locations?edit=2"`,
 		// Delete: blocked while devices are in, a dialog opener while empty
 		`aria-label="Delete Workshop"`, `aria-label="Delete Garden shed"`, `aria-label="Delete Holiday flat"`, "Move the devices to another location to delete this one.", "Move the device to another location to delete this one.",
 		`data-dialog="dlg-loc-delete-4"`, "Delete Holiday flat?", "Delete location",
-		`data-dialog="dlg-loc-rename-2"`, "Rename Workshop",
 		`name="op" value="add"`, `name="csrf" value="tok"`, "Add location", "A site or a building. Up to 64 characters.",
 	} {
 		if !strings.Contains(body, want) {
@@ -319,7 +323,7 @@ func TestLocationsWritesPassTheActorAndRedirect(t *testing.T) {
 		flashOf string
 	}{
 		{locForm("add", "name", "Garage"), locCall{Method: "CreateLocation", Actor: "test:admin", Name: "Garage"}, "location-added", "Location added."},
-		{locForm("rename", "id", "2", "name", "Studio"), locCall{Method: "RenameLocation", Actor: "test:admin", ID: 2, Name: "Studio"}, "location-renamed", "Location renamed."},
+		{locForm("edit", "id", "2", "name", "Studio"), locCall{Method: "UpdateLocation", Actor: "test:admin", ID: 2, Name: "Studio"}, "location-saved", "Location saved."},
 		{locForm("delete", "id", "4"), locCall{Method: "DeleteLocation", Actor: "test:admin", ID: 4}, "location-deleted", "Location deleted."},
 	} {
 		resp, _ := e.do(t, "POST", "/devices/locations", "admin", c.form)
@@ -359,7 +363,7 @@ func TestLocationsDeleteOfTheHomeBaseIsRefusedAndChangesNothing(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if len(f.Names()) != 4 || !strings.Contains(body, `aria-label="Rename Home base"`) {
+	if len(f.Names()) != 4 || !strings.Contains(body, `aria-label="Edit Home base"`) {
 		t.Errorf("the list changed or is not drawn again: %v", f.Names())
 	}
 }
@@ -418,40 +422,27 @@ func TestLocationsAddWithATakenOrBadNameIsAFieldError(t *testing.T) {
 		if !strings.Contains(body, `value="`+c.name+`"`) {
 			t.Errorf("%q: the typed value was not kept", c.name)
 		}
-		if strings.Contains(body, `data-autoopen`) {
-			t.Errorf("%q: a rename dialog opened for an Add error", c.name)
-		}
 	}
 	if len(f.Names()) != 4 {
 		t.Fatalf("a refused add created a location: %v", f.Names())
 	}
 }
 
-// Why: the same field error belongs to the rename dialog, where the person typed it: the page comes back with that
-// dialog open (data-autoopen, dialog.js turns it into a modal once) so the error is not hidden behind a closed dialog,
-// with the typed value in the field, and the location keeps its name.
-func TestLocationsRenameToATakenNameReopensItsDialogWithTheError(t *testing.T) {
+// Why: the same field error belongs to the Edit page, where the person typed it: the page comes back with the typed
+// value at the Name input, and the location keeps its name.
+func TestLocationsEditToATakenNameIsAFieldError(t *testing.T) {
 	f := locSeed()
 	e := setupWith(t, withLocations(f))
-	resp, body := e.do(t, "POST", "/devices/locations", "admin", locForm("rename", "id", "2", "name", "garden SHED"))
-	if resp.StatusCode != 422 {
-		t.Fatalf("status %d, want 422", resp.StatusCode)
-	}
-	i := strings.Index(body, `id="dlg-loc-rename-2"`)
-	if i < 0 {
-		t.Fatal("no rename dialog of Workshop")
-	}
-	dlg := body[i : i+strings.Index(body[i:], "</dialog>")]
-	for _, want := range []string{"A location with this name already exists.", `value="garden SHED"`, `aria-invalid="true"`} {
-		if !strings.Contains(dlg, want) {
-			t.Errorf("the dialog lacks %q: %s", want, dlg)
+	for name, want := range map[string]string{"garden SHED": "A location with this name already exists.", " ": "Use a name of 1 to 64 printable characters."} {
+		resp, body := e.do(t, "POST", "/devices/locations", "admin", locForm("edit", "id", "2", "name", name))
+		if resp.StatusCode != 422 || !strings.Contains(body, "<h1>Edit location</h1>") {
+			t.Fatalf("%q: status %d, want the Edit page with 422", name, resp.StatusCode)
 		}
-	}
-	if !strings.Contains(dialogTag(body, "dlg-loc-rename-2"), " data-autoopen") || strings.Count(body, "data-autoopen") != 1 {
-		t.Error("the dialog is not drawn open, or another dialog is")
-	}
-	if strings.Contains(body, `value="garden SHED"`) && strings.Count(body, `value="garden SHED"`) != 1 {
-		t.Error("the typed value is in more than one field")
+		for _, s := range []string{`<span class="ufield-err" id="err-name">` + want + `</span>`, `value="` + name + `"`, `aria-invalid="true"`} {
+			if !strings.Contains(body, s) {
+				t.Errorf("%q: the page lacks %q", name, s)
+			}
+		}
 	}
 	if got := f.Names(); !slices.Contains(got, "Workshop") {
 		t.Errorf("the location was renamed: %v", got)
@@ -461,7 +452,7 @@ func TestLocationsRenameToATakenNameReopensItsDialogWithTheError(t *testing.T) {
 // Why: a location another admin deleted (or a mistyped id) is not a field error of the Name input: the id belongs to
 // no field, and an ErrInvalid-wrapping error for it must not show up as "Name" being wrong. The page says the location
 // is gone, draws the list as it is, and writes nothing.
-func TestLocationsRenameAndDeleteOfAnUnknownIDSayItIsGone(t *testing.T) {
+func TestLocationsEditAndDeleteOfAnUnknownIDSayItIsGone(t *testing.T) {
 	f := locSeed()
 	e := setupWith(t, withLocations(f))
 	for _, c := range []struct {
@@ -469,10 +460,10 @@ func TestLocationsRenameAndDeleteOfAnUnknownIDSayItIsGone(t *testing.T) {
 		form url.Values
 		err  error
 	}{
-		{"rename", locForm("rename", "id", "99", "name", "Studio"), nil},
-		// The name is checked before the id, so the refusal is about the name; its row is gone, and so is the only
-		// place that could show a field error. Without the banner the dialog would vanish without a word.
-		{"rename with a bad name", locForm("rename", "id", "99", "name", " "), nil},
+		{"edit", locForm("edit", "id", "99", "name", "Studio"), nil},
+		// The name is checked before the id, so the refusal is about the name; the location is gone, and an Edit page
+		// of it would offer a Save that can never work.
+		{"edit with a bad name", locForm("edit", "id", "99", "name", " "), nil},
 		{"delete", locForm("delete", "id", "99"), nil},
 		{"delete (unknown location error)", locForm("delete", "id", "99"), inventory.ErrUnknownLocation},
 	} {
@@ -501,10 +492,10 @@ func TestLocationsBadRequestsNeverReachTheService(t *testing.T) {
 	for name, form := range map[string]url.Values{
 		"no op":          {"csrf": {"tok"}, "name": {"x"}},
 		"unknown op":     locForm("purge", "id", "2"),
-		"rename, no id":  locForm("rename", "name", "x"),
+		"edit, no id":    locForm("edit", "name", "x"),
 		"delete, no id":  locForm("delete"),
 		"delete, text":   locForm("delete", "id", "two"),
-		"rename, zero":   locForm("rename", "id", "0", "name", "x"),
+		"edit, zero":     locForm("edit", "id", "0", "name", "x"),
 		"delete, signed": locForm("delete", "id", "-3"),
 	} {
 		if resp, _ := e.do(t, "POST", "/devices/locations", "admin", form); resp.StatusCode != 400 {
@@ -526,28 +517,14 @@ func TestLocationsBadRequestsNeverReachTheService(t *testing.T) {
 	}
 }
 
-// Why: without JavaScript the Rename link leads to the page with that row's dialog drawn open and the Delete link to the
-// confirmation page, so the confirmation still exists. Both need a Cancel that works without a script (a link), and the
-// open form must stand above the list, where a phone shows it. A GET is never a write (a link anybody can send),
-// whatever its query says.
+// Why: without JavaScript the Delete link leads to the confirmation page, so the confirmation still exists, with a Cancel
+// that works without a script (a link). An address whose location is gone shows the list, not an empty form. A GET is
+// never a write (a link anybody can send), whatever its query says.
 func TestLocationsGetNeverWritesAndOpensTheFormOfTheLinkedRow(t *testing.T) {
 	f := locSeed()
 	e := setupWith(t, withLocations(f))
-	_, body := e.do(t, "GET", "/devices/locations?rename=2", "admin", nil)
-	if !strings.Contains(dialogTag(body, "dlg-loc-rename-2"), " data-autoopen") {
-		t.Error("?rename=2 does not draw the Workshop dialog open")
-	}
 	const back = `href="/tf/devices/locations"`
-	i, list := strings.Index(body, `<dialog id="dlg-loc-rename-2"`), strings.Index(body, `class="ulist loc-list"`)
-	if i < 0 || list < i {
-		t.Error("the open rename form does not stand above the list")
-	} else if dlg := body[i : i+strings.Index(body[i:], "</dialog>")]; !strings.Contains(dlg, back) || strings.Contains(dlg, "data-close") {
-		t.Error("the open rename form has no Cancel that works without a script")
-	}
-	if strings.Count(body, `id="dlg-loc-rename-2"`) != 1 {
-		t.Error("the Workshop dialog is drawn twice")
-	}
-	_, body = e.do(t, "GET", "/devices/locations?delete=4", "admin", nil)
+	_, body := e.do(t, "GET", "/devices/locations?delete=4", "admin", nil)
 	for _, want := range []string{
 		"<h1>Delete Holiday flat?</h1>", "No device is in it.", `class="ucard confirm-card"`,
 		`name="op" value="delete"`, `name="id" value="4"`, `name="csrf" value="tok"`, `<a class="btn" ` + back,
@@ -556,9 +533,9 @@ func TestLocationsGetNeverWritesAndOpensTheFormOfTheLinkedRow(t *testing.T) {
 			t.Errorf("?delete=4 is no confirmation page of Holiday flat: missing %q", want)
 		}
 	}
-	for _, q := range []string{"?rename=99", "?delete=1", "?delete=2", "?rename=x", "?delete=-1"} {
+	for _, q := range []string{"?edit=99", "?delete=1", "?delete=2", "?edit=x", "?delete=-1"} {
 		resp, body := e.do(t, "GET", "/devices/locations"+q, "admin", nil)
-		if resp.StatusCode != 200 || strings.Contains(body, "data-autoopen") || strings.Contains(body, "confirm-card") {
+		if resp.StatusCode != 200 || strings.Contains(body, "Edit location") || strings.Contains(body, "confirm-card") {
 			t.Errorf("%s: status %d or a confirmation that has no row to act on", q, resp.StatusCode)
 		}
 	}
@@ -614,13 +591,4 @@ func TestLocationsMenuEntryFollowsRoleAndMode(t *testing.T) {
 	if resp, _ := e.do(t, "GET", "/devices/locations", "admin", nil); resp.StatusCode != 200 {
 		t.Errorf("Simple mode closed the page itself: %d", resp.StatusCode)
 	}
-}
-
-// dialogTag is the opening tag of the dialog with this id, "" when the page has none.
-func dialogTag(body, id string) string {
-	i := strings.Index(body, `<dialog id="`+id+`"`)
-	if i < 0 {
-		return ""
-	}
-	return body[i : i+strings.Index(body[i:], ">")+1]
 }

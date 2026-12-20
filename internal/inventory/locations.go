@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/hellwand/tasmofleet/internal/locexpect"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/store"
 )
@@ -105,36 +106,48 @@ func (m *Manager) CreateLocation(ctx context.Context, actor, name string) (model
 	return id, err
 }
 
-// RenameLocation renames a location and audits location.rename with the old and the new name. A rename to the same
-// name writes and audits nothing (#988). detail "name" (the target cell) is the name the location has after the
-// call: the new one on success, the old one on a refusal, none when the location is not known.
-func (m *Manager) RenameLocation(ctx context.Context, actor string, id model.LocationID, name string) error {
+// UpdateLocation saves the name and the expected values (#1342) of a location and audits location.update: "changed"
+// names what changed, "from" and "to" are the old and the new name of a rename. The expected values themselves are not
+// in the audit. A save that changes nothing writes and audits nothing (#988). detail "name" (the target cell) is the name
+// the location has after the call: the new one on success, the old one on a refusal, none when it is not known. A
+// refused expected value is a *locexpect.FieldError (and ErrInvalid).
+func (m *Manager) UpdateLocation(ctx context.Context, actor string, id model.LocationID, name string, expect model.LocationExpect) error {
 	if m.loc == nil {
 		return ErrNotImplemented
 	}
 	clean, err := cleanLocationName(name)
-	detail := map[string]any{"to": clean}
+	detail := map[string]any{}
+	if err == nil {
+		if expect, err = locexpect.Clean(expect); err != nil {
+			err = fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
 	if err == nil {
 		m.mu.Lock()
 		var old model.Location
 		old, err = m.loc.GetLocation(ctx, id)
-		if err == nil && old.Name == clean {
-			m.mu.Unlock()
-			return nil
-		}
 		if err == nil {
-			detail["from"], detail["name"] = old.Name, old.Name
+			changed := locexpect.Changed(old.Expect, expect)
+			if old.Name != clean {
+				changed = append([]string{"name"}, changed...)
+				detail["from"], detail["to"] = old.Name, clean
+			}
+			if len(changed) == 0 {
+				m.mu.Unlock()
+				return nil
+			}
+			detail["changed"], detail["name"] = changed, old.Name
 			err = m.nameTaken(ctx, clean, id)
 		}
 		if err == nil {
-			err = m.loc.RenameLocation(ctx, id, clean)
+			err = m.loc.UpdateLocation(ctx, id, clean, expect)
 		}
 		m.mu.Unlock()
 	}
 	if err == nil {
 		detail["name"] = clean
 	}
-	m.recordLocation(ctx, actor, "location.rename", id, detail, err)
+	m.recordLocation(ctx, actor, "location.update", id, detail, err)
 	return err
 }
 

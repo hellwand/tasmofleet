@@ -642,6 +642,10 @@ func (h *handler) overviewOf(r *http.Request, v view, d model.Device, just *rela
 	}
 	p.Ident = h.identityOf(r.Context(), v, d, p.Updating != nil, off, facts, pf.Conflicts)
 	p.Ident.Why = p.Tabs.readsAPIOff()
+	if !v.Simple { // Simple mode (#1051) leaves Locations out
+		p.Loc = h.locCardOf(ctx, d, off)
+		p.Live.LocSig = p.Loc != nil
+	}
 	p.Conn = connOf(in)
 	p.Addr = addressRows(d, facts, off)
 	// Simple mode (#1051) leaves the card's path folds out (p.Paths nil: the card keeps its address block). Only the path folds
@@ -702,6 +706,9 @@ func (h *handler) powerLive(w http.ResponseWriter, r *http.Request, d model.Devi
 	if p.Live.Box != nil && failure != p.Live.Box.Why { // the note already says it: once is enough
 		p.Live.Box.Err = failure
 	}
+	if p.Loc != nil { // a relay press changes nothing on it, and a swap would close its fold; the next refresh compares
+		p.Loc.Unchanged = true
+	}
 	h.component(w, r, http.StatusOK, deviceLiveParts(p))
 }
 
@@ -723,6 +730,9 @@ func (h *handler) deviceLive(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Activity.Unchanged = p.Activity.Sig == r.URL.Query().Get("act")
 	p.Ident.Changed = p.Ident.Sig != r.URL.Query().Get("ident")
+	if p.Loc != nil {
+		p.Loc.Unchanged = p.Loc.Sig == r.URL.Query().Get("loc")
+	}
 	h.component(w, r, http.StatusOK, deviceLiveParts(p))
 }
 

@@ -194,8 +194,8 @@ templ restartDialog(t deviceTabs, oob bool) {
 }
 
 // deviceOverviewPage is the overview tab (#145, #421): the live tiles, the relay box, then two card
-// stacks: Stability, Connection and the reach paths on the left, Identity and Activity on the right
-// (phones keep the reading order Stability, Identity, Connection, paths, Activity through the rank
+// stacks: Stability, Connection and the reach paths on the left, Location, Identity and Activity on the right
+// (phones keep the reading order Stability, Location, Identity, Connection, paths, Activity through the rank
 // classes). Offline puts "Last reported" on the tiles and cards except Reachability and Activity.
 templ deviceOverviewPage(p deviceOverview) {
 	@deviceHeader(p.Tabs)
@@ -221,6 +221,9 @@ templ deviceOverviewPage(p deviceOverview) {
 			@pathsCard(p.Addr, p.Paths)
 		}
 		@ui.CardStack(1) {
+			if p.Loc != nil {
+				@locationCard(*p.Loc, nil)
+			}
 			@identityCard(p.Ident)
 			@devActBox(p.Activity, nil)
 		}
@@ -237,6 +240,9 @@ templ deviceLiveParts(p deviceOverview) {
 	}
 	if !p.Activity.Unchanged {
 		@devActBox(p.Activity, templ.Attributes{"hx-swap-oob": "true"})
+	}
+	if p.Loc != nil && !p.Loc.Unchanged {
+		@locationCard(*p.Loc, templ.Attributes{"hx-swap-oob": "true"})
 	}
 	if p.Ident.Changed {
 		@identityCard(p.Ident)
@@ -273,7 +279,11 @@ templ liveRegion(l liveView) {
 			data-reads-off={ l.ReadsOff }
 		}
 		hx-get={ l.Base + devPath(l.ID, "/live") + "?act=" + l.ActSig }
-		hx-include="#identsig"
+		if l.LocSig {
+			hx-include="#identsig, #locsig"
+		} else {
+			hx-include="#identsig"
+		}
 		hx-trigger={ "sse:devstate-" + devID(l.ID) + " throttle:2s, sse:devjob-" + devID(l.ID) + " throttle:2s, sse:power-" + devID(l.ID) + " throttle:10s, sse:uptime-" + devID(l.ID) + " throttle:10s, sse:resync" }
 		hx-swap="outerHTML"
 	>

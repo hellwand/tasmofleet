@@ -12,11 +12,6 @@ templ locationsPage(lv locationsView) {
 	if lv.Problem != nil {
 		@ui.Banner(locProblemBanner(lv))
 	}
-	for _, l := range lv.Locs {
-		if l.ID == lv.RenameID {
-			@locRenameDialog(lv, l)
-		}
-	}
 	@ui.CardStacks(3) {
 		@ui.CardStack(2) {
 			<section class="ulist loc-list" aria-label="Locations">
@@ -41,15 +36,13 @@ templ locationsPage(lv locationsView) {
 					<li>New devices start in the default location. It can be renamed, never deleted.</li>
 					<li>A location can be deleted once no device is in it.</li>
 					<li>Set a device’s location on its Edit page, or for several devices with Edit… in the device list.</li>
+					<li>A location can say what its devices should have, such as the broker and the IP range. The device page shows what differs.</li>
 					<li>A location is TasmoFleet’s record only. Nothing is sent to a device.</li>
 				</ul>
 			}
 		}
 	}
 	for _, l := range lv.Locs {
-		if l.ID != lv.RenameID {
-			@locRenameDialog(lv, l)
-		}
 		if locDeletable(l) {
 			@locDeleteDialog(lv, l, deleteLocationWords(l.Name))
 		}
@@ -67,8 +60,8 @@ templ locDeleteDialog(lv locationsView, l model.Location, w confirmWords) {
 }
 
 // locRow is one location: its name (the default one marked), the device count as a link to the list filtered by it,
-// and Rename and Delete. The home base has no Delete; a location with devices has the blocked one, whose reason is the
-// line under the name.
+// what it expects of its devices (#1342), and Edit and Delete. The home base has no Delete; a location
+// with devices has the blocked one, whose reason is the line under the name.
 templ locRow(lv locationsView, l model.Location) {
 	<div class="urow">
 		<div class="urow-who">
@@ -92,10 +85,11 @@ templ locRow(lv locationsView, l model.Location) {
 						{ " · " }<span id={ "loc-why-" + locIDText(l.ID) }>{ msgMoveToDelete(l.Devices) }</span>
 					}
 				</span>
+				<span class="urow-sub">{ locExpectLine(l.Expect) }</span>
 			</span>
 		</div>
 		<span class="btn-row">
-			@ui.Button(ui.Btn{Label: "Rename…", Small: true, Href: lv.Base + locationsPath + "?rename=" + locIDText(l.ID), Dialog: "dlg-loc-rename-" + locIDText(l.ID), Aria: "Rename " + l.Name})
+			@ui.Button(ui.Btn{Label: "Edit", Small: true, Href: lv.Base + locationsPath + "?edit=" + locIDText(l.ID), Aria: "Edit " + l.Name})
 			if locDeletable(l) {
 				@ui.Button(ui.Btn{Label: "Delete", Kind: "danger", Small: true, Href: lv.Base + locationsPath + "?delete=" + locIDText(l.ID), Dialog: "dlg-loc-delete-" + locIDText(l.ID), Aria: "Delete " + l.Name})
 			} else if !l.Home {
@@ -103,29 +97,4 @@ templ locRow(lv locationsView, l model.Location) {
 			}
 		</span>
 	</div>
-}
-
-// locRenameDialog is the rename dialog of one row, written by hand: it holds a field, which ui.Dialog has not. A refused
-// rename (or ?rename=<id>) draws it open, and dialog.js turns it into a modal once (data-autoopen). Without JavaScript
-// the open one is a box in the page: it stands right below the header, where a phone shows it, and its Cancel is a link
-// back to the list, because data-close needs the script.
-templ locRenameDialog(lv locationsView, l model.Location) {
-	<dialog id={ "dlg-loc-rename-" + locIDText(l.ID) } class="udlg" aria-labelledby={ "dlg-loc-rename-" + locIDText(l.ID) + "-h" } open?={ lv.RenameID == l.ID } data-autoopen?={ lv.RenameID == l.ID }>
-		<form method="post" action={ templ.SafeURL(lv.Base + locationsPath) } class="udlg-in">
-			<input type="hidden" name="csrf" value={ lv.CSRF }/>
-			<input type="hidden" name="op" value="rename"/>
-			<input type="hidden" name="id" value={ locIDText(l.ID) }/>
-			<h2 id={ "dlg-loc-rename-" + locIDText(l.ID) + "-h" }>Rename { l.Name }</h2>
-			<p class="udlg-body">{ locRenameBody(l) }</p>
-			@ui.Field(ui.FieldData{Label: "Name", Name: "name", Value: locRenameValue(lv, l), Help: "Up to 64 characters.", Error: locRenameError(lv, l), Autofocus: lv.RenameID == l.ID})
-			<div class="udlg-foot">
-				if lv.RenameID == l.ID {
-					@ui.Button(ui.Btn{Label: "Cancel", Href: lv.Base + locationsPath})
-				} else {
-					@ui.Button(ui.Btn{Label: "Cancel", Attrs: templ.Attributes{"data-close": true}})
-				}
-				@ui.Button(ui.Btn{Label: "Rename", Kind: "primary", Type: "submit"})
-			</div>
-		</form>
-	</dialog>
 }

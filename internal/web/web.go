@@ -109,7 +109,7 @@ type Locations interface {
 	ListLocations(ctx context.Context) ([]model.Location, error)
 	GetLocation(ctx context.Context, id model.LocationID) (model.Location, error)
 	CreateLocation(ctx context.Context, actor, name string) (model.LocationID, error)
-	RenameLocation(ctx context.Context, actor string, id model.LocationID, name string) error
+	UpdateLocation(ctx context.Context, actor string, id model.LocationID, name string, expect model.LocationExpect) error
 	DeleteLocation(ctx context.Context, actor string, id model.LocationID) error
 }
 
@@ -490,7 +490,7 @@ var flashes = map[string]string{
 	"profile-added": "Profile added.", "profile-saved": "Profile saved.", "profile-deleted": "Profile deleted.",
 	"restarted": "Restart sent. The device is back in a few seconds.",
 	// the Locations page (#1341)
-	"location-added": "Location added.", "location-renamed": "Location renamed.", "location-deleted": "Location deleted.",
+	"location-added": "Location added.", "location-saved": "Location saved.", "location-deleted": "Location deleted.",
 }
 
 // flashOf is the flash a redirect asked for. The header's Back up (ok=backup-taken) words what the

@@ -1,6 +1,10 @@
 package web
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/hellwand/tasmofleet/internal/locexpect"
+)
 
 // The count messages of the web package: one whole sentence (or phrase) per count form, so a later
 // translation (#1465) gets complete texts, never a noun with an "s" glued on (ground-rules.md, "Text shown
@@ -127,16 +131,6 @@ func msgShowLocationDevices(devices int) string {
 	return fmt.Sprintf("Show its %d devices", devices)
 }
 
-func msgRenameLocation(devices int) string {
-	switch devices {
-	case 0:
-		return "Lists, filters and the audit log show the new name."
-	case 1:
-		return "Lists, filters and the audit log show the new name. Its device stays in it."
-	}
-	return fmt.Sprintf("Lists, filters and the audit log show the new name. Its %d devices stay in it.", devices)
-}
-
 // msgMoveToDelete is why a location that holds devices cannot be deleted, on its row and on its blocked Delete.
 func msgMoveToDelete(devices int) string {
 	if devices == 1 {
@@ -149,12 +143,52 @@ func msgMoveToDelete(devices int) string {
 const (
 	msgLocationNameTaken   = "A location with this name already exists."
 	msgLocationNameInvalid = "Use a name of 1 to 64 printable characters."
-	msgLocationRenameGone  = "Couldn’t rename that location."
+	msgLocationEditGone    = "Couldn’t save that location."
 	msgLocationDeleteGone  = "Couldn’t delete that location."
 	msgLocationGone        = "That location no longer exists. The list below is up to date."
 	msgLocationIsDefault   = "The default location can’t be deleted."
 	msgLocationEmptyNow    = "A device was in it a moment ago. It is empty now, so you can try again."
 )
+
+// msgLocationValueInvalid is the rule of one expected value (#1342) as its input says it, by the fields of locexpect.
+func msgLocationValueInvalid(field string) string {
+	switch field {
+	case locexpect.FieldBroker:
+		return "Enter a host name or an IP address, without a port. The other names need it too."
+	case locexpect.FieldAliases:
+		return "Enter up to 16 host names or IP addresses, separated by commas."
+	case locexpect.FieldRanges:
+		return "Enter up to 16 ranges such as 192.168.40.0/24, separated by commas."
+	case locexpect.FieldGroupTopics:
+		return "Enter up to 4 topics without spaces, slashes, + or #, separated by commas."
+	case locexpect.FieldTimezone:
+		return "Enter 99, or an offset between -13:59 and +13:59 such as +01:00."
+	case locexpect.FieldNTP:
+		return "Enter up to 3 host names or IP addresses, separated by commas."
+	case locexpect.FieldLatitude:
+		return "Enter a number from -90 to 90. Latitude and longitude belong together."
+	case locexpect.FieldLongitude:
+		return "Enter a number from -180 to 180. Latitude and longitude belong together."
+	}
+	return "Enter an address that starts with http:// or https://, without a login."
+}
+
+// The badge and the fold of the Location card of a device (#1342).
+func msgExpectDiffer(n int) string {
+	if n == 1 {
+		return "1 differs"
+	}
+	return fmt.Sprintf("%d differ", n)
+}
+
+func msgExpectOK(n int) string { return fmt.Sprintf("%d as expected", n) }
+
+func msgIPRanges(n int) string {
+	if n == 1 {
+		return "IP range"
+	}
+	return fmt.Sprintf("%d IP ranges", n)
+}
 
 func msgLocationNotDeleted(name string) string {
 	return fmt.Sprintf("Couldn’t delete %s.", name)

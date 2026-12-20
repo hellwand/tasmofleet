@@ -3,7 +3,9 @@ package store
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -57,22 +59,27 @@ type LocationStore interface {
 	// CreateLocation stores a new location (never the home base) and returns its id, which no deleted location
 	// ever had. A name another location has (ignoring case) is ErrConflict. The caller validates the name.
 	CreateLocation(ctx context.Context, name string) (model.LocationID, error)
-	// RenameLocation changes the name; ErrNotFound for an unknown id, ErrConflict for a name in use.
-	RenameLocation(ctx context.Context, id model.LocationID, name string) error
+	// UpdateLocation writes the name and the expected values (#1342); ErrNotFound for an unknown id, ErrConflict for a
+	// name in use. The caller validates both.
+	UpdateLocation(ctx context.Context, id model.LocationID, name string, expect model.LocationExpect) error
 	// DeleteLocation removes a location: ErrHomeLocation for the home base, ErrLocationInUse while a device is in
 	// it, ErrNotFound for an unknown id.
 	DeleteLocation(ctx context.Context, id model.LocationID) error
 }
 
-const locationSelect = `SELECT l.id, l.name, l.home, l.created_at, l.updated_at,
+const locationSelect = `SELECT l.id, l.name, l.home, l.created_at, l.updated_at, l.expected,
 	(SELECT COUNT(*) FROM devices d WHERE d.location_id = l.id) FROM locations l`
 
 func scanLocation(r scanner) (model.Location, error) {
 	var l model.Location
 	var home int
 	var created, updated int64
-	if err := r.Scan(&l.ID, &l.Name, &home, &created, &updated, &l.Devices); err != nil {
+	var expected string
+	if err := r.Scan(&l.ID, &l.Name, &home, &created, &updated, &expected, &l.Devices); err != nil {
 		return model.Location{}, err
+	}
+	if err := json.Unmarshal([]byte(expected), &l.Expect); err != nil {
+		return model.Location{}, fmt.Errorf("store: location %d: expected values: %w", l.ID, err)
 	}
 	l.Home, l.CreatedAt, l.UpdatedAt = home == 1, fromMS(created), fromMS(updated)
 	return l, nil
@@ -123,8 +130,12 @@ func (s *SQLite) CreateLocation(ctx context.Context, name string) (model.Locatio
 	return model.LocationID(id), err
 }
 
-func (s *SQLite) RenameLocation(ctx context.Context, id model.LocationID, name string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE locations SET name = ?, updated_at = ? WHERE id = ?`, name, toMS(s.now()), id))
+func (s *SQLite) UpdateLocation(ctx context.Context, id model.LocationID, name string, expect model.LocationExpect) error {
+	raw, err := json.Marshal(expect)
+	if err != nil {
+		return err
+	}
+	return affected(s.db.ExecContext(ctx, `UPDATE locations SET name = ?, expected = ?, updated_at = ? WHERE id = ?`, name, string(raw), toMS(s.now()), id))
 }
 
 func (s *SQLite) DeleteLocation(ctx context.Context, id model.LocationID) error {

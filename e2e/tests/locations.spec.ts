@@ -3,8 +3,8 @@ import { test, expect } from "../support/fixtures";
 import { expectNoOverflow } from "../support/layout";
 import { App, startApp } from "../support/stack";
 
-// The Locations page, the last Devices tab (#1341): the list with device counts, Add, Rename and Delete through
-// dialogs, and the refusals. A location is TasmoFleet's own record, so no device (and no devenv) is needed; the
+// The Locations page, the last Devices tab (#1341): the list with device counts, Add, Edit (a page, #1342) and Delete
+// through a dialog, and the refusals. A location is TasmoFleet's own record, so no device (and no devenv) is needed; the
 // refused delete places a device with a direct database write, as the other specs seed what the UI cannot.
 const adam = { "X-authentik-username": "adam", "X-authentik-groups": "adm" };
 const olivia = { "X-authentik-username": "olivia", "X-authentik-groups": "ops" };
@@ -54,9 +54,9 @@ async function placeDevice(location: string, deviceID: number, mac: string) {
 }
 
 // Why: the page is how an admin creates the second location, renames it and removes one nobody uses. Each step goes
-// through the dialogs a person uses, ends in a redirect with a flash (a refresh never repeats the write), and the
+// through the form or dialog a person uses, ends in a redirect with a flash (a refresh never repeats the write), and the
 // destructive Delete opens on Cancel like every other destructive dialog.
-test("create, rename and delete an empty location", { tag: "@core" }, async ({ page }) => {
+test("create, edit and delete an empty location", { tag: "@core" }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(app.url + "/devices/locations");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Locations");
@@ -70,13 +70,17 @@ test("create, rename and delete an empty location", { tag: "@core" }, async ({ p
   await expect(page.getByText("Location added.")).toBeVisible();
   await expect(row(page, "Workshop")).toContainText("No devices");
 
-  await page.getByRole("link", { name: "Rename Workshop" }).click();
-  const rename = page.locator("dialog[open]");
-  await expect(rename.getByRole("heading", { name: "Rename Workshop" })).toBeVisible();
-  await expect(rename.locator("input[name=name]")).toHaveValue("Workshop");
-  await rename.locator("input[name=name]").fill("Garage");
-  await rename.getByRole("button", { name: "Rename" }).click();
-  await expect(page.getByText("Location renamed.")).toBeVisible();
+  await page.getByRole("link", { name: "Edit Workshop" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit location");
+  await expect(page.locator("input[name=name]")).toHaveValue("Workshop");
+  await page.locator("input[name=name]").fill("Garage");
+  await page.getByLabel("Broker host").fill("mqtt.garage.example");
+  await page.getByLabel("IP ranges").fill("192.168.40.0/24, 10.8.0.0/24");
+  await expectNoOverflow(page, "Edit location");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Location saved.")).toBeVisible();
+  await expect(row(page, "Garage")).toContainText("Expected: broker, 2 IP ranges");
+  await expect(row(page, "Home base")).toContainText("No expected values");
   await expect(row(page, "Garage")).toBeVisible();
   await expect(row(page, "Workshop")).toHaveCount(0);
 
@@ -91,8 +95,8 @@ test("create, rename and delete an empty location", { tag: "@core" }, async ({ p
 });
 
 // Why: "workshop" next to "Workshop" is the mistake a person makes, so it is the Name field's error in the page's own
-// words (in the Add card, and in the rename dialog, which comes back open), the typed value stays, and nothing is created.
-test("a name another location has is a field error, in Add and in Rename", async ({ page }) => {
+// words (in the Add card, and on the Edit page), the typed value stays, and nothing is created.
+test("a name another location has is a field error, in Add and in Edit", async ({ page }) => {
   await page.goto(app.url + "/devices/locations");
   await page.locator(".loc-add").locator("input[name=name]").fill("Hut");
   await page.getByRole("button", { name: "Add location" }).click();
@@ -105,14 +109,15 @@ test("a name another location has is a field error, in Add and in Rename", async
   await expect(page.getByText("A location with this name already exists.")).toBeVisible();
   await expect(page.locator(".loc-list .urow")).toHaveCount(2);
 
-  await page.getByRole("link", { name: "Rename Hut" }).click();
-  const rename = page.locator("dialog[open]");
-  await rename.locator("input[name=name]").fill("HOME BASE");
-  await rename.getByRole("button", { name: "Rename" }).click();
-  const again = page.locator("dialog[open]");
-  await expect(again.getByText("A location with this name already exists.")).toBeVisible();
-  await expect(again.locator("input[name=name]")).toHaveValue("HOME BASE");
-  await again.getByRole("link", { name: "Cancel" }).click();
+  await page.getByRole("link", { name: "Edit Hut" }).click();
+  await page.locator("input[name=name]").fill("HOME BASE");
+  await page.getByLabel("Broker host").fill("mqtt.hut.example");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("A location with this name already exists.")).toBeVisible();
+  await expect(page.locator("input[name=name]")).toBeFocused();
+  await expect(page.locator("input[name=name]")).toHaveValue("HOME BASE");
+  await expect(page.getByLabel("Broker host")).toHaveValue("mqtt.hut.example"); // nothing typed is lost
+  await page.getByRole("link", { name: "Cancel" }).click();
   await expect(row(page, "Hut")).toBeVisible();
 });
 
@@ -137,6 +142,43 @@ test("a delete refused because a device moved in meanwhile says why and blocks t
   await expect(blocked).toHaveAttribute("aria-disabled", "true");
   await expect(row(page, "Holiday flat")).toContainText("Move the device to another location to delete this one.");
   await expect(row(page, "Holiday flat")).toContainText("1 device");
+});
+
+// Why (#1342): after a move to another place a device still talks to the old broker. Its page must say so beside the value,
+// keep what is right out of the way in a fold, and fit a phone, where the expected value stands under the device's own.
+test("the device page shows what differs from the location", async ({ page }) => {
+  await addLocation(page, "Barn");
+  await placeDevice("Barn", 9343, "aa:bb:cc:00:41:03");
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(app.dataDir, "tasmofleet.db"));
+  db.exec("PRAGMA busy_timeout=5000");
+  db.prepare("UPDATE devices SET mqtt_host = 'mqtt.old.example' WHERE id = 9343").run();
+  db.close();
+  await page.goto(app.url + "/devices/locations");
+  await page.getByRole("link", { name: "Edit Barn" }).click();
+  await page.getByLabel("Broker host").fill("mqtt.barn.example");
+  await page.getByLabel("IP ranges").fill("127.0.0.0/8");
+  await page.getByLabel("Time zone").fill("99");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Location saved.")).toBeVisible();
+
+  const card = page.locator("#devloc");
+  for (const size of [
+    { width: 1280, height: 900 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto(app.url + "/devices/9343");
+    await expect(card.getByRole("heading", { name: "Location: Barn" })).toBeVisible();
+    await expect(card).toContainText("1 differs");
+    await expect(card.getByText("mqtt.old.example:1883")).toBeVisible();
+    await expect(card.getByText("mqtt.barn.example")).toBeVisible();
+    await expect(card).toContainText("Not known yet: time zone.");
+    await expect(card.getByText("IP address")).toBeHidden();
+    await card.getByText("1 as expected").click();
+    await expect(card.getByText("IP address")).toBeVisible();
+    await expectNoOverflow(page, `Device page at ${size.width} px`);
+  }
 });
 
 // Why: only an admin changes the structure of the fleet: an operator has no menu entry and is refused at the address.
@@ -164,14 +206,14 @@ test("phone: the list fits and the blocked reason is on the page", async ({ page
   await expectNoOverflow(page, "Locations on a phone");
 });
 
-// Why: a browser without script must still be able to rename and delete, and to change its mind: Cancel is a link, not a
-// script's button. On a phone the form must be on the screen that opens, with its buttons clear of the fixed status bar,
+// Why: a browser without script must still be able to edit and delete, and to change its mind: Cancel is a link, not a
+// script's button. On a phone the confirmation must be on the screen that opens, with its buttons clear of the fixed status bar,
 // or a tap on Delete looks as if nothing happened.
 for (const size of [
   { width: 1280, height: 900 },
   { width: 375, height: 812 },
 ]) {
-  test(`without JavaScript Rename and Delete work and can be cancelled at ${size.width} px`, async ({ browser }) => {
+  test(`without JavaScript Edit and Delete work and can be cancelled at ${size.width} px`, async ({ browser }) => {
     const ctx = await browser.newContext({ javaScriptEnabled: false, extraHTTPHeaders: adam, viewport: size });
     const name = `Cabin ${size.width}`;
     try {
@@ -184,19 +226,15 @@ for (const size of [
         expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
       };
 
-      await page.getByRole("link", { name: `Rename ${name}` }).click();
-      await expect(page).toHaveURL(/\?rename=\d+$/);
-      const dlg = page.locator("dialog[open]");
-      await onScreen(dlg.getByRole("button", { name: "Rename" }));
-      await onScreen(dlg.getByRole("link", { name: "Cancel" }));
-      await dlg.getByRole("link", { name: "Cancel" }).click();
+      await page.getByRole("link", { name: `Edit ${name}` }).click();
+      await expect(page).toHaveURL(/\?edit=\d+$/);
+      await page.getByRole("link", { name: "Cancel" }).click();
       await expect(page).toHaveURL(/\/devices\/locations$/);
-      await expect(page.locator("dialog[open]")).toHaveCount(0);
 
-      await page.getByRole("link", { name: `Rename ${name}` }).click();
-      await dlg.locator("input[name=name]").fill(`${name} B`);
-      await dlg.getByRole("button", { name: "Rename" }).click();
-      await expect(page.getByText("Location renamed.")).toBeVisible();
+      await page.getByRole("link", { name: `Edit ${name}` }).click();
+      await page.locator("input[name=name]").fill(`${name} B`);
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText("Location saved.")).toBeVisible();
       await expect(row(page, `${name} B`)).toBeVisible();
 
       await page.getByRole("link", { name: `Delete ${name} B` }).click();

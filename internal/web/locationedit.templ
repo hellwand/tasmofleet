@@ -1,0 +1,88 @@
+package web
+
+import (
+	"github.com/hellwand/tasmofleet/internal/locexpect"
+	"github.com/hellwand/tasmofleet/internal/web/ui"
+)
+
+// locationEditPage is the Edit location page (#1342): the name and what the devices of the location should have.
+templ locationEditPage(e locationForm) {
+	@ui.PageHeader("Edit location", e.Stored+" · "+msgLocationDevices(e.Devices))
+	<form class="devform devform-edit" method="post" action={ templ.SafeURL(e.Base + locationsPath) }>
+		<input type="hidden" name="csrf" value={ e.CSRF }/>
+		<input type="hidden" name="op" value="edit"/>
+		<input type="hidden" name="id" value={ locIDText(e.ID) }/>
+		@ui.Field(e.field("name", "Name", "Up to 64 characters.", true))
+		<div class="ufield-wide devform-msg">
+			<h2>Expected values</h2>
+			<p>What the devices in this location should have. The device page shows what differs. TasmoFleet only compares: nothing is sent to a device. An empty field is not checked.</p>
+		</div>
+		@ui.Field(e.field(locexpect.FieldBroker, "Broker host", "The MQTT host the devices there use.", false))
+		@ui.Field(e.field(locexpect.FieldAliases, "Other names of this broker", "Comma separated. These count as right too.", false))
+		@ui.Field(e.field(locexpect.FieldRanges, "IP ranges", "Comma separated. The address has to be in one of them.", false))
+		@ui.Field(e.field(locexpect.FieldGroupTopics, "Group topics", "Comma separated. A device needs all of them and may have more.", false))
+		@ui.Field(e.field(locexpect.FieldTimezone, "Time zone", "As Tasmota’s Timezone: 99 follows the daylight saving rules, or an offset such as +01:00.", false))
+		@ui.Field(e.field(locexpect.FieldNTP, "Time servers", "Comma separated, in any order. A device needs all of them and may have more.", false))
+		@ui.Field(e.field(locexpect.FieldLatitude, "Latitude", "Compared to about 1 km.", false))
+		@ui.Field(e.field(locexpect.FieldLongitude, "Longitude", "", false))
+		@ui.Field(e.field(locexpect.FieldOTABase, "Firmware address", "The beginning of the OTA URL the devices should have.", true))
+		<div class="devform-foot">
+			<span class="devform-sp"></span>
+			@ui.Button(ui.Btn{Label: "Cancel", Href: e.Base + locationsPath})
+			@ui.Button(ui.Btn{Label: "Save changes", Kind: "primary", Type: "submit"})
+		</div>
+	</form>
+}
+
+// locationCard is the Location card of a device (#1342): what differs from the location's expected values first, then
+// what is not known yet, and the rest in a fold. attrs marks the copy the live refresh swaps out of band.
+templ locationCard(c locCard, attrs templ.Attributes) {
+	<section id="devloc" class={ "devcard", "locck", ui.StackRank(2) } aria-labelledby="dc-loc" { attrs... }>
+		<input type="hidden" id="locsig" name="loc" value={ c.Sig }/>
+		<div class="devcard-head">
+			<h2 id="dc-loc">{ "Location: " + c.Name }</h2>
+			@staleLabel(!c.Off)
+			@ui.Badge(c.Tone, c.Badge)
+		</div>
+		<p class="devcard-note">{ "What " + c.Name + " expects, compared with this device. TasmoFleet changes nothing on it." }</p>
+		if len(c.Differ) > 0 {
+			@locRows(c.Differ)
+		}
+		for _, s := range c.Unknown {
+			<p class="devcard-note">{ s }</p>
+		}
+		if len(c.OK) > 0 {
+			<details class="fold" open?={ len(c.Differ) == 0 }>
+				<summary>{ msgExpectOK(len(c.OK)) }</summary>
+				@locRows(c.OK)
+			</details>
+		}
+		if !c.BackupAt.IsZero() {
+			<p class="devcard-note">
+				@ui.StampedText(c.backupLine())
+			</p>
+		}
+	</section>
+}
+
+templ locRows(rows []locRowView) {
+	<dl class="ukv">
+		for _, r := range rows {
+			<div class="ukv-row ukv-wide">
+				<dt>{ r.Key }</dt>
+				<dd class="mono">
+					@ui.Soft(r.Have)
+					if r.Want != "" {
+						{ " " }
+						@ui.Badge(ui.ToneWarn, "Differs")
+						<span class="locck-exp">
+							Expected <span class="mono">
+								@ui.Soft(r.Want)
+							</span>
+						</span>
+					}
+				</dd>
+			</div>
+		}
+	</dl>
+}

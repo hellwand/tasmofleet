@@ -181,7 +181,7 @@
     }
     var off = live.hasAttribute("data-off");
     document
-      .querySelectorAll("#identity [data-stale], #devconn [data-stale]")
+      .querySelectorAll("#identity [data-stale], #devconn [data-stale], #devloc [data-stale]")
       .forEach(function (el) {
         el.hidden = !off;
       });

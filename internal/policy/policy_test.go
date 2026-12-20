@@ -349,3 +349,24 @@ func TestATimezoneRuleMatchesTheFirmwaresForm(t *testing.T) {
 		t.Fatalf("outcomes %+v, want a match", out)
 	}
 }
+
+// Why (#1342): the place is compared with a location's expected values. An unset time server is no server, a device
+// without any is known to have none, and a file that is no decoded backup is "not known", never "has none".
+func TestPlaceFromDecoded(t *testing.T) {
+	p, ok := PlaceFromDecoded([]byte(`{"ntp_server":["192.168.40.1","",""],"latitude":52.520008,"longitude":13.404954,"timezone":99,"timezone_minutes":0}`))
+	if !ok || p.Timezone != "99" || p.Latitude != "52.520008" || p.Longitude != "13.404954" || len(p.NTP) != 1 || p.NTP[0] != "192.168.40.1" {
+		t.Errorf("place = %+v, %v", p, ok)
+	}
+	raw, err := os.ReadFile("testdata/decoded-16.0.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := PlaceFromDecoded(raw); !ok || p.Timezone != "+00:00" || p.Latitude == "" || p.Longitude == "" || p.NTP != nil {
+		t.Errorf("place of the real output = %+v, %v; want a zone, coordinates and no time server", p, ok)
+	}
+	for _, bad := range []string{``, `{}`, `[]`, `{"ntp_server":"x"}`} {
+		if _, ok := PlaceFromDecoded([]byte(bad)); ok {
+			t.Errorf("%q was read as a decoded backup", bad)
+		}
+	}
+}

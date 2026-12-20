@@ -93,17 +93,17 @@ func TestDuplicateLocationNameIgnoringCase(t *testing.T) {
 	if _, err := s.CreateLocation(ctx, "GARAGE"); !errors.Is(err, ErrConflict) {
 		t.Errorf("create 'GARAGE' next to 'Garage': %v, want ErrConflict", err)
 	}
-	if err := s.RenameLocation(ctx, model.HomeLocation, "garage"); !errors.Is(err, ErrConflict) {
+	if err := s.UpdateLocation(ctx, model.HomeLocation, "garage", model.LocationExpect{}); !errors.Is(err, ErrConflict) {
 		t.Errorf("rename the home base to 'garage': %v, want ErrConflict", err)
 	}
 	// Renaming a location to another spelling of its own name is not a conflict.
-	if err := s.RenameLocation(ctx, id, "GARAGE"); err != nil {
+	if err := s.UpdateLocation(ctx, id, "GARAGE", model.LocationExpect{}); err != nil {
 		t.Fatalf("rename 'Garage' to 'GARAGE': %v", err)
 	}
 	if l, _ := s.GetLocation(ctx, id); l.Name != "GARAGE" {
 		t.Fatalf("after the rename the name is %q", l.Name)
 	}
-	if err := s.RenameLocation(ctx, 999, "Nowhere"); !errors.Is(err, ErrNotFound) {
+	if err := s.UpdateLocation(ctx, 999, "Nowhere", model.LocationExpect{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("rename an unknown location: %v, want ErrNotFound", err)
 	}
 }
@@ -121,7 +121,7 @@ func TestListLocationsHomeFirstThenNameWithCounts(t *testing.T) {
 		}
 		ids[n] = id
 	}
-	if err := s.RenameLocation(ctx, model.HomeLocation, "Zuhause"); err != nil {
+	if err := s.UpdateLocation(ctx, model.HomeLocation, "Zuhause", model.LocationExpect{}); err != nil {
 		t.Fatal(err)
 	}
 	for i, loc := range []model.LocationID{ids["cellar"], ids["cellar"], model.HomeLocation} {

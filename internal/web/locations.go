@@ -14,15 +14,16 @@ import (
 )
 
 // The Locations page, a tab of Devices (/devices/locations, #1341): the list of the places devices are in, with Add,
-// Rename and Delete. A location is TasmoFleet's own record and is never sent to a device, so nothing here talks to
-// one (no transport). Admins only, like the Edit page. The rules (a name is 1-64 characters and unique ignoring
+// Edit and Delete. Edit is a page of its own (locationedit.go): the name and the expected values
+// (#1342). A location is TasmoFleet's own record and is never sent to a device, so nothing here talks to one (no
+// transport). Admins only, like the Edit page. The rules (a name is 1-64 characters and unique ignoring
 // case, the home base and a location with devices cannot be deleted) are the service's (Deps.Locations,
 // inventory.Manager); this file only turns its answers into pages.
 //
 // There are two routes and no sub-paths: /devices/locations/{id}/delete would overlap /devices/{id}/backups/delete,
-// which Go's mux refuses at registration. Without JavaScript the links of one row lead to GET ?rename=<id> (the page
-// with that row's dialog drawn open below its header) and ?delete=<id> (the confirmation page); a GET never writes.
-// The POST names its operation (op=add, rename or delete) and the location (id).
+// which Go's mux refuses at registration. GET ?edit=<id> is the Edit page of one location and ?delete=<id> the
+// confirmation page without JavaScript; a GET never writes. The POST names its operation (op=add, edit or delete) and the
+// location (id).
 
 const locationsPath = "/devices/locations"
 
@@ -39,7 +40,7 @@ func (h *handler) registerLocations(route func(string, func(http.Handler) http.H
 }
 
 // locProblem is a refusal that belongs to the page and no input: the banner on top. Kind is "home", "inuse" or "gone";
-// Verb is what was tried ("rename", "delete"). The words are drawn from the fresh list, so the count is the count now.
+// Verb is what was tried ("edit", "delete"). The words are drawn from the fresh list, so the count is the count now.
 type locProblem struct {
 	Kind, Verb string
 	ID         model.LocationID
@@ -53,9 +54,6 @@ type locationsView struct {
 	Problem    *locProblem
 	// AddName and AddErr are the Add form's typed value and its field error.
 	AddName, AddErr string
-	// RenameID is the row whose rename dialog is drawn open (a refused rename, or ?rename=): its typed value and error.
-	RenameID           model.LocationID
-	RenameName, RenErr string
 }
 
 // locID reads a location id from a form or query value; false for anything that is no positive number.
@@ -76,8 +74,16 @@ func locationName(locs []model.Location, id model.LocationID) string {
 
 func (h *handler) locationsGet(w http.ResponseWriter, r *http.Request) {
 	var lv locationsView
-	if id, ok := locID(r.URL.Query().Get("rename")); ok {
-		lv.RenameID = id
+	if id, ok := locID(r.URL.Query().Get("edit")); ok {
+		l, err := h.d.Locations.GetLocation(r.Context(), id)
+		switch {
+		case err == nil:
+			h.renderLocationEdit(w, r, http.StatusOK, locationFormOf(l))
+			return
+		case !errors.Is(err, store.ErrNotFound): // an unknown one is an old link: the list says what there is
+			h.fail(w, r, err)
+			return
+		}
 	}
 	if id, ok := locID(r.URL.Query().Get("delete")); ok {
 		locs, err := h.d.Locations.ListLocations(r.Context())
@@ -99,8 +105,7 @@ func (h *handler) locationsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderLocations draws the page from a fresh read of the list: the counts come from the store on every render, so a
-// device moved meanwhile shows, and a refused delete is followed by the list as it is now. The rename dialog is opened
-// only for a row of the list; a refused rename whose location is gone by now says that instead of its field error.
+// device moved meanwhile shows, and a refused delete is followed by the list as it is now.
 func (h *handler) renderLocations(w http.ResponseWriter, r *http.Request, status int, lv locationsView) {
 	locs, err := h.d.Locations.ListLocations(r.Context())
 	if err != nil {
@@ -109,16 +114,8 @@ func (h *handler) renderLocations(w http.ResponseWriter, r *http.Request, status
 	}
 	v := h.view(r, locationsTitle, "locations", nil)
 	lv.Base, lv.CSRF, lv.Locs = v.Base, v.CSRF, locs
-	renameRow := false
 	for _, l := range locs {
 		lv.Devices += l.Devices
-		renameRow = renameRow || l.ID == lv.RenameID
-	}
-	if !renameRow {
-		if lv.RenErr != "" {
-			lv.Problem, status = &locProblem{Kind: "gone", Verb: "rename", ID: lv.RenameID}, http.StatusNotFound
-		}
-		lv.RenameID, lv.RenameName, lv.RenErr = 0, "", ""
 	}
 	h.show(w, r, status, "locations", v, locationsPage(lv))
 }
@@ -134,7 +131,7 @@ func (h *handler) locationsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	op, name := r.PostFormValue("op"), r.PostFormValue("name")
 	var id model.LocationID
-	if op == "rename" || op == "delete" {
+	if op == "edit" || op == "delete" {
 		var ok bool
 		if id, ok = locID(r.PostFormValue("id")); !ok {
 			http.Error(w, "bad location", http.StatusBadRequest)
@@ -147,9 +144,9 @@ func (h *handler) locationsPost(w http.ResponseWriter, r *http.Request) {
 	case "add":
 		_, err = h.d.Locations.CreateLocation(r.Context(), actor(r), name)
 		done = "location-added"
-	case "rename":
-		err = h.d.Locations.RenameLocation(r.Context(), actor(r), id, name)
-		done = "location-renamed"
+	case "edit":
+		h.locationSave(w, r, id)
+		return
 	case "delete":
 		err = h.d.Locations.DeleteLocation(r.Context(), actor(r), id)
 		done = "location-deleted"
@@ -169,17 +166,10 @@ func (h *handler) locationsPost(w http.ResponseWriter, r *http.Request) {
 // error in the page's own words, and an unknown id is no input's error at all.
 func (h *handler) locationsRefused(w http.ResponseWriter, r *http.Request, op string, id model.LocationID, name string, err error) {
 	var lv locationsView
-	field := func(msg string) {
-		if op == "add" {
-			lv.AddName, lv.AddErr = name, msg
-		} else {
-			lv.RenameID, lv.RenameName, lv.RenErr = id, name, msg
-		}
-	}
 	status := http.StatusUnprocessableEntity
 	switch {
 	case errors.Is(err, inventory.ErrLocationNameTaken) && op != "delete":
-		field(msgLocationNameTaken)
+		lv.AddName, lv.AddErr = name, msgLocationNameTaken
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, inventory.ErrUnknownLocation):
 		lv.Problem, status = &locProblem{Kind: "gone", Verb: op, ID: id}, http.StatusNotFound
 	case errors.Is(err, inventory.ErrHomeLocation):
@@ -187,7 +177,7 @@ func (h *handler) locationsRefused(w http.ResponseWriter, r *http.Request, op st
 	case errors.Is(err, inventory.ErrLocationInUse):
 		lv.Problem, status = &locProblem{Kind: "inuse", Verb: op, ID: id}, http.StatusConflict
 	case errors.Is(err, inventory.ErrInvalid) && op != "delete":
-		field(msgLocationNameInvalid)
+		lv.AddName, lv.AddErr = name, msgLocationNameInvalid
 	default:
 		h.fail(w, r, err)
 		return
@@ -208,8 +198,8 @@ func locProblemBanner(lv locationsView) ui.BannerData {
 	switch {
 	case loc == nil || lv.Problem.Kind == "gone":
 		b.Title, b.Text = msgLocationDeleteGone, msgLocationGone
-		if lv.Problem.Verb == "rename" {
-			b.Title = msgLocationRenameGone
+		if lv.Problem.Verb == "edit" {
+			b.Title = msgLocationEditGone
 		}
 	case lv.Problem.Kind == "home":
 		b.Title, b.Text = msgLocationNotDeleted(loc.Name), msgLocationIsDefault
@@ -235,25 +225,6 @@ func locCount(n int) string { return msgLocationDevices(n) }
 
 // locSubtitle is the page's subtitle.
 func locSubtitle(lv locationsView) string { return msgLocationsSubtitle(len(lv.Locs), lv.Devices) }
-
-// locRenameBody is the sentence of a rename dialog: what changes, and that the devices stay.
-func locRenameBody(l model.Location) string { return msgRenameLocation(l.Devices) }
-
-// locRenameValue is what the rename field of a row holds: what was typed when its rename was refused, else the name.
-func locRenameValue(lv locationsView, l model.Location) string {
-	if lv.RenameID == l.ID && lv.RenErr != "" {
-		return lv.RenameName
-	}
-	return l.Name
-}
-
-// locRenameError is the field error of a row's rename dialog; only the row that was refused has one.
-func locRenameError(lv locationsView, l model.Location) string {
-	if lv.RenameID == l.ID {
-		return lv.RenErr
-	}
-	return ""
-}
 
 // locParam is a location as a filter parameter, "" for All.
 func locParam(id model.LocationID) string {

@@ -29,6 +29,7 @@ var simpleModeViews = []string{
 	"internal/web/dashboard.go: type dashView",              // carries the flag to the template
 	"internal/web/dashboard_templ.go: dashboardPage",        // the empty text, generated from dashboard.templ
 	"internal/web/deviceoverview.go: (*handler).overviewOf", // the Policy tile and the Connection card's path folds
+	"internal/web/devicepage.go: (*handler).identityOf",     // the broker host flag stays where the Location card is left out
 	"internal/web/devices.go: type rowsData",                // carries the flag to the policy badge
 	"internal/web/devices.go: rowsData.devs",                // the policy badge
 	"internal/web/devices.go: (*handler).devicesPageData",   // the Differs from policy chip
