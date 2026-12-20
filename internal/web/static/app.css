@@ -7740,6 +7740,66 @@ td.pcell .pwr {
   border-radius: var(--r-sm);
 }
 /* phone cards: the status badge without its dot (the name carries the dot), MQTT down last */
+/* the location headings of the grouped device list (#1732): a row across the table, an item between the phone cards.
+   A heading is a button that folds its block (tables.js); without the script it is disabled and reads as text. */
+.devtable tr.grp > td {
+  height: 40px;
+  padding: 0;
+  background: var(--color-surface-2);
+}
+.grp-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-8);
+  width: 100%;
+  min-height: 40px;
+  padding: var(--sp-4) var(--sp-16);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 600 var(--fs-ui) var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+}
+.grp-btn:disabled {
+  cursor: default;
+  color: inherit;
+}
+.grp-btn:disabled .grp-car {
+  display: none;
+}
+/* a long name is cut, the count stays whole */
+.grp-btn .grp-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grp-btn .grp-n {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--color-text-2);
+}
+.grp-car {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  transition: transform var(--dur-fast);
+}
+.grp-btn[aria-expanded="false"] .grp-car {
+  transform: rotate(-90deg);
+}
+.dcard-list > .grp-li {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 2;
+  list-style: none;
+  background: var(--color-surface-2);
+  border: var(--hair-w) solid var(--color-border);
+  border-radius: var(--r-card);
+}
 /* the device list's bulk bar is in the flow below the list and sticks to the window's bottom
    edge while the list is in view, as in the prototype (the page grows by the bar); the other
    bars stay fixed (F5) */

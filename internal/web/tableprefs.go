@@ -791,6 +791,11 @@ func rewriteTable(key, tag, body string, prefs map[string]string, sorts map[stri
 	if raw := prefs[prefKeyOf(lead)]; raw != "" {
 		_ = json.Unmarshal([]byte(raw), &pref) // a corrupt row just means defaults
 	}
+	// A column hidden for this view only (data-hidecol, #1732) is drawn as a hidden one, marked ":grp" for the script,
+	// which then saves the person's own state of it (and its width, data-grpw) instead of what is drawn.
+	hideCol := tagAttr(tag, "data-hidecol")
+	hidden := func(cd colDef) bool { return pref.hidden(cd) || (cd.ID != "" && cd.ID == hideCol && !cd.Lock) }
+	grpW := ""
 
 	perm, order := columnOrder(cols, pref)
 	reordered := false
@@ -852,7 +857,13 @@ func rewriteTable(key, tag, body string, prefs map[string]string, sorts map[stri
 		if cd.Fixed {
 			ids[i] += ":fix"
 		}
-		if pref.hidden(cd) {
+		if cd.ID == hideCol && hidden(cd) {
+			ids[i] += ":grp"
+			if !pref.hidden(cd) {
+				grpW = strconv.FormatFloat(colWeight(cd, pref), 'f', -1, 64)
+			}
+		}
+		if hidden(cd) {
 			classes = append(classes, "hc"+strconv.Itoa(i+1))
 			if cd.Off {
 				dropped = append(dropped, i)
@@ -888,7 +899,7 @@ func rewriteTable(key, tag, body string, prefs map[string]string, sorts map[stri
 	for _, i := range order {
 		orderIDs = append(orderIDs, orig[i].ID)
 	}
-	menuB := columnsMenu(orig, order, pref)
+	menuB := columnsMenu(orig, order, pref, hideCol)
 	if custom {
 		classes = append(classes, "tfix")
 		colgroup.WriteString("<colgroup>")
@@ -900,7 +911,7 @@ func rewriteTable(key, tag, body string, prefs map[string]string, sorts map[stri
 				colgroup.WriteString(`<col width="` + strconv.Itoa(selectPx) + `">`)
 			case cd.ID == "":
 				colgroup.WriteString(`<col width="` + pct(selectShare) + `">`)
-			case pref.hidden(cd):
+			case hidden(cd):
 				// no <col>: a hidden cell takes no column
 			case fixedWidth(key, cd):
 				colgroup.WriteString(`<col data-id="` + cd.ID + `" width="` + strconv.Itoa(menuPx) + `">`)
@@ -941,6 +952,17 @@ func rewriteTable(key, tag, body string, prefs map[string]string, sorts map[stri
 	body = decorateHeaders(key, lead, cols, tag, body, empty)
 
 	attrs := ` data-cols="` + strings.Join(ids, ",") + `" data-order="` + strings.Join(orderIDs, ",") + `"`
+	if grpW != "" {
+		attrs += ` data-grpw="` + grpW + `"`
+	}
+	// a heading row of a grouped list (data-span-all) spans every drawn column
+	drawn := 0
+	for _, cd := range cols {
+		if cd.ID == "" || cd.ID == spareID || !hidden(cd) {
+			drawn++
+		}
+	}
+	body = spanAllRe.ReplaceAllString(body, `colspan="`+strconv.Itoa(drawn)+`" data-span-all`)
 	if px {
 		attrs += ` data-px`
 		switch {
@@ -1000,7 +1022,12 @@ func colWeight(cd colDef, p tablePref) float64 {
 // buttons, the help for them and the note on pinned columns. The fold keeps no box of its own (data-colid is looked
 // up in the menu, so a column has one), and a closed fold takes its buttons out of the tab order. Reset to default
 // stays outside it, in reach whatever the fold shows.
-func columnsMenu(cols []colDef, order []int, pref tablePref) string {
+// spanAllRe finds the colspan of a cell that spans the whole row (the headings of a grouped list, #1732).
+var spanAllRe = regexp.MustCompile(`colspan="\d+" data-span-all`)
+
+// columnsMenu is the Columns chooser. hideCol, a column hidden for this view only, cannot be switched here: its box
+// shows the person's own state, disabled, with the reason.
+func columnsMenu(cols []colDef, order []int, pref tablePref, hideCol string) string {
 	var b strings.Builder
 	fixedRow := func(cd colDef) {
 		note := map[string]string{sideLeft: "Pinned left · always", sideRight: "Pinned right · always"}[cd.Side]
@@ -1017,6 +1044,9 @@ func columnsMenu(cols []colDef, order []int, pref tablePref) string {
 		label := html.EscapeString(cd.Label)
 		if cd.Lock {
 			b.WriteString(`<div class="colrow colcheck"><label><input type="checkbox" checked disabled> ` + label + `</label></div>`)
+		} else if cd.ID == hideCol {
+			b.WriteString(`<div class="colrow colcheck is-fixed"><label><input type="checkbox"` + map[bool]string{true: " checked", false: ""}[!pref.hidden(cd)] + ` disabled> ` + label +
+				`</label><span class="colfix">Hidden while grouped</span></div>`)
 		} else {
 			b.WriteString(`<div class="colrow colcheck"><label><input type="checkbox" data-colid="` + cd.ID + `"` + map[bool]string{true: " checked", false: ""}[!pref.hidden(cd)] + `> ` + label + `</label></div>`)
 		}

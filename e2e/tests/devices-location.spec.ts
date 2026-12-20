@@ -149,3 +149,52 @@ test("on a phone the Location select is in the Filters fold, which counts it, an
   await expectNoOverflow(page, "Device backups with the Location filter");
   await shoot(page, "backups");
 });
+
+// Why (#1732): "what is where, and what of it is down" is the question a second place raises. Group by puts each location
+// in a block under its heading, the home base first; a heading folds its block away and the fold survives the list's
+// live reloads; the Location column goes while grouped (the heading says it) and is back in the person's layout after.
+test("Group by location puts each location under a heading that folds it away", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(app.url + "/devices");
+  const group = page.getByRole("combobox", { name: "Group by" });
+  await Promise.all([page.waitForURL(/group=location/), group.selectOption("location")]);
+  const table = page.locator('table[data-table="devices"]');
+  const heads = table.locator("tr.grp .grp-btn");
+  await expect(heads).toHaveCount(2);
+  await expect(heads.first()).toContainText("Home base");
+  await expect(heads.last()).toContainText(place);
+  await expect(heads.last()).toContainText("1 device");
+  await expect(table.locator("thead th.c-loc")).toBeHidden();
+  await expectNoOverflow(page, "devices grouped by location");
+  await shoot(page, "grouped");
+
+  const shed = heads.last();
+  await shed.click();
+  await expect(shed).toHaveAttribute("aria-expanded", "false");
+  await expect(row(page, moved)).toBeHidden();
+  await page.reload();
+  await expect(table.locator("tr.grp .grp-btn").last()).toHaveAttribute("aria-expanded", "false");
+  await expect(row(page, moved)).toBeHidden();
+  await table.locator("tr.grp .grp-btn").last().click();
+  await expect(row(page, moved)).toBeVisible();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const cardHeads = page.locator(".dcard-list > .grp-li .grp-btn");
+  await expect(cardHeads).toHaveCount(2);
+  await expectNoOverflow(page, "phone cards grouped by location");
+  if (shots) {
+    await page.locator(".dcard-list > .grp-li").last().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "grouped-375-view.png") });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await table.locator("tr.grp").last().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "grouped-1280-view.png") });
+    await page.setViewportSize({ width: 375, height: 812 });
+  }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator(".dv-filters").evaluate((d) => ((d as HTMLDetailsElement).open = true));
+  await Promise.all([page.waitForURL((u) => !/group=location/.test(u.search)), group.selectOption("")]);
+  await expect(table.locator("tr.grp")).toHaveCount(0);
+  await expect(table.locator("thead th.c-loc")).toBeVisible();
+});

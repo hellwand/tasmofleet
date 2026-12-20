@@ -256,3 +256,18 @@ const (
 	msgBulkEditDeviceDeleted = "This device was deleted."
 	msgBulkEditLocationGone  = "The chosen location no longer exists. Choose another one."
 )
+
+// msgGroupCount is the count of a location heading of the grouped device list (#1732): "5 devices · 2 offline".
+func msgGroupCount(devices, offline int) string {
+	out := fmt.Sprintf("%d devices", devices)
+	if devices == 1 {
+		out = "1 device"
+	}
+	if offline > 0 {
+		out += fmt.Sprintf(" · %d offline", offline)
+	}
+	return out
+}
+
+// msgGroupLocationGone heads the devices of a location that was deleted while the list was built.
+const msgGroupLocationGone = "Unknown location"

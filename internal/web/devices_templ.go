@@ -120,7 +120,7 @@ func (p devicesPage) bar() listFilter {
 		Q: p.Filter.Q, Family: p.Filter.Family, Tag: p.Filter.Tag, Env: string(p.Filter.Env), Families: p.Families, Tags: p.Tags, Envs: p.Envs,
 		Loc: locParam(p.Filter.Loc), Locs: p.Locs,
 		Hidden: []hiddenParam{{"chip", p.Filter.Chip}, {"health", p.Filter.Health}, {"dir", p.Sort.Dir}},
-		Sorts:  p.sortOptions(), Sort: p.Sort.Key,
+		Sorts:  p.sortOptions(), Sort: p.Sort.Key, Groupable: p.Groupable, Group: p.Filter.Group,
 	}
 }
 

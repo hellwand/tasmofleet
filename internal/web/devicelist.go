@@ -30,6 +30,9 @@ var deviceCols = map[string]ui.TableCol{
 // deviceTableData is the frame of the device table for a page.
 func deviceTableData(p devicesPage) ui.TableData {
 	t := ui.TableData{Key: "devices", Class: "devtable dense", SortBase: p.SortBase, Sort: p.Sort.Key, Dir: p.Sort.Dir}
+	if p.RowsData.Groups != nil {
+		t.HideCol = "location" // the headings say it (#1732)
+	}
 	if p.RowsData.Select {
 		t.Select = "Select all selectable devices"
 	}
@@ -77,7 +80,15 @@ func (h *handler) deviceList(ctx context.Context, p *devicesPage) error {
 		if v := row.Device.Identity.Version; v != "" {
 			meta = append(meta, v)
 		}
-		l.Cards = append(l.Cards, ui.DeviceCardData{
+		var head *ui.GroupData
+		if g, ok := p.RowsData.Groups[i]; ok {
+			head = &g
+		}
+		grp := ""
+		if p.RowsData.Groups != nil {
+			grp = locIDText(row.Device.LocationID)
+		}
+		l.Cards = append(l.Cards, ui.DeviceCardData{Group: head, GroupKey: grp,
 			ID: id, Name: row.Device.Name, Href: p.RowsData.Base + "/devices/" + id, Meta: meta, Select: p.RowsData.Select,
 			UpdateTo: row.UpdateTo, Deviations: p.RowsData.devs(row),
 			Status: h.statusCell(row.Health), Env: envTag(row.Device.Environment), Stability: stabBadge(row.Stab), Uptime: h.uptimeCell(row.Vitals),

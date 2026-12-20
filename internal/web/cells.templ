@@ -165,7 +165,15 @@ templ powerCellView(p powerCell) {
 // deviceRows are the rows of the device table.
 templ (h *handler) deviceRows(d rowsData) {
 	for i, row := range d.Rows {
-		<tr data-id={ devID(row.Device.ID) }>
+		if g, ok := d.Groups[i]; ok {
+			<tr class="grp"><td colspan="1" data-span-all>@ui.GroupButton(g)</td></tr>
+		}
+		<tr
+			data-id={ devID(row.Device.ID) }
+			if d.Groups != nil {
+				data-grp-row={ locIDText(row.Device.LocationID) }
+			}
+		>
 			if d.Select {
 				<td data-label="Select" class="sel"><label class="hit"><input type="checkbox" name="id" value={ devID(row.Device.ID) } aria-label={ "Select " + row.Device.Name }/></label></td>
 			}

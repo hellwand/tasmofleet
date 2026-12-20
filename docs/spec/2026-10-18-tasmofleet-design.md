@@ -1836,6 +1836,18 @@ Location select (a post without it keeps the location, an unknown one is a field
 device list's Location column is optional (off by default, sortable by name). With the home base
 alone only its entry in the Columns menu shows.
 
+The device list can be grouped by location (#1732): "Group by: Nothing / Location" in the filter bar (the phone's Filters
+fold), offered only while more than one location exists, `?group=location` in the address like a filter, so links, sorts and
+the live reload keep it (an old link in a one-location fleet shows the plain list and does not pass it on). Grouping orders,
+it narrows nothing and does not count in "Filters (N)". Each location with a device in the filtered list is one block in the
+order of the Locations page (home base first, then by name), each block in the chosen sort, under a heading with the name and
+"N devices · M offline" (a table row spanning the drawn columns; an item between the phone cards, sticky under the header).
+A heading folds its block (tables.js, kept per tab in `sessionStorage` under `tf-grp-closed`); without the script it is a
+disabled button that reads as text. While grouped the Location column is hidden for that view only (`TableData.HideCol`,
+`data-hidecol`): the table layout draws it hidden and marks it `:grp`, tables.js saves the person's own state and width of
+it (`data-grpw`), and the Columns menu shows its box disabled with "Hidden while grouped". In the table the headings scroll
+with the rows, like the column headers.
+
 ### 11.2 TasmoAdmin import (M1: CLI; M2: web upload)
 
 `tasmofleet import tasmoadmin <dir>` reads `devices.csv` (fputcsv with `\` escape, 7-16

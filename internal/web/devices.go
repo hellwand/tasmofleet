@@ -81,6 +81,9 @@ type rowsData struct {
 	Simple  bool         // Simple mode (#1051): no policy badge; the one rule is devs
 	Filter  deviceFilter // the page's filter and sort, for the links of the Tags and Location columns
 	Sort    tableSort
+	// Groups are the location headings of a list grouped by location (#1732), by the index of the row they stand
+	// before; nil when the list is not grouped.
+	Groups map[int]ui.GroupData
 }
 
 // tagHref is the list narrowed to one tag, from the Tags column: the page's search, selects, chip and sort stay, the
@@ -112,6 +115,18 @@ type deviceFilter struct {
 	Q, Health, Family, Tag, Chip string
 	Env                          model.Environment // #1335: one of model.Environments or "" (envOf)
 	Loc                          model.LocationID  // #1341: 0 for All
+	Group                        string            // #1732: groupByLocation or "" (no grouping); no filter, it orders the rows
+}
+
+// groupByLocation is the one value of ?group=: the list in one block per location (#1732).
+const groupByLocation = "location"
+
+// groupOf reads ?group=: anything but "location" is no grouping.
+func groupOf(s string) string {
+	if s == groupByLocation {
+		return s
+	}
+	return ""
 }
 
 type devicesPage struct {
@@ -128,6 +143,8 @@ type devicesPage struct {
 	Sort     tableSort
 	SortBase string // the page's URL with the filters, without the sort
 	New      int    // discovered devices waiting for an admin (newDeviceCount): the count on Add devices
+	// Groupable offers "Group by" (#1732): there is more than one location.
+	Groupable bool
 	// Table and Cards are the rendered device table and phone cards (devicelist.go).
 	Table, Cards template.HTML
 }
@@ -302,7 +319,7 @@ func filterOf(q url.Values) deviceFilter {
 		chip = ""
 	}
 	b := barFilterOf(q)
-	return deviceFilter{Q: b.Q, Health: q.Get("health"), Family: b.Family, Tag: b.Tag, Env: b.Env, Loc: b.Loc, Chip: chip}
+	return deviceFilter{Q: b.Q, Health: q.Get("health"), Family: b.Family, Tag: b.Tag, Env: b.Env, Loc: b.Loc, Chip: chip, Group: groupOf(q.Get("group"))}
 }
 
 func (f deviceFilter) match(r deviceRow) bool {
@@ -317,7 +334,7 @@ func (f deviceFilter) match(r deviceRow) bool {
 
 func (f deviceFilter) values() url.Values {
 	v := url.Values{}
-	for k, s := range map[string]string{"q": f.Q, "health": f.Health, "family": f.Family, "tag": f.Tag, "environment": string(f.Env), "location": locParam(f.Loc), "chip": f.Chip} {
+	for k, s := range map[string]string{"q": f.Q, "health": f.Health, "family": f.Family, "tag": f.Tag, "environment": string(f.Env), "location": locParam(f.Loc), "chip": f.Chip, "group": f.Group} {
 		if s != "" {
 			v.Set(k, s)
 		}
@@ -337,6 +354,9 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 	}
 	f := filterOf(r.URL.Query())
 	f.Loc = filterLocation(r, locs, f.Loc)
+	if len(locs) < 2 { // one place is no grouping: the select is not offered, and an old link does not travel on
+		f.Group = ""
+	}
 	facts := h.fleetFacts(r.Context(), actor(r))
 	facts.annotate(rows)
 	h.annotateStability(r.Context(), rows)
@@ -354,10 +374,14 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 	}
 	ts := h.sortOf(r, "devices", tableSort{Key: "name", Dir: "asc"})
 	sortDevices(shown, ts)
-	p := devicesPage{
+	var groups map[int]ui.GroupData
+	if f.Group != "" {
+		groups = groupRows(shown, locs)
+	}
+	p := devicesPage{Groupable: len(locs) >= 2,
 		Filter: f, Query: ts.values(f.values()).Encode(), Rows: shown, Sort: ts,
 		RowsData: rowsData{Base: base, Select: h.d.DeviceCmd != nil, Rows: shown,
-			Admin: v.IsAdmin, Console: h.d.DeviceCmd != nil, Simple: v.Simple, Filter: f, Sort: ts},
+			Admin: v.IsAdmin, Console: h.d.DeviceCmd != nil, Simple: v.Simple, Filter: f, Sort: ts, Groups: groups},
 	}
 	p.RowsData.None = len(rows) == 0
 	p.Summary = h.fleetSummaryFor(r.Context(), v, rows, facts)
@@ -833,4 +857,37 @@ func (h *handler) deviceBackupFromList(w http.ResponseWriter, r *http.Request, d
 	setHXTrigger(w, map[string]any{"toast": map[string]string{"text": text, "tone": tone}})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+}
+
+// groupRows orders rows (already sorted) into one block per location, in the order of the Locations page (the home
+// base first, then by name), each block keeping the sort (#1732). It returns the headings by the index of the first row
+// of their block. A location without a row in the list has no heading; a row whose location is gone comes last.
+func groupRows(rows []deviceRow, locs []model.Location) map[int]ui.GroupData {
+	place := make(map[model.LocationID]int, len(locs))
+	for i, l := range locs {
+		place[l.ID] = i
+	}
+	rank := func(r deviceRow) int {
+		if i, ok := place[r.Device.LocationID]; ok {
+			return i
+		}
+		return len(locs)
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rank(rows[i]) < rank(rows[j]) })
+	out := map[int]ui.GroupData{}
+	for i := 0; i < len(rows); {
+		j, off := i, 0
+		for ; j < len(rows) && rows[j].Device.LocationID == rows[i].Device.LocationID; j++ {
+			if rows[j].Health.State == model.HealthOffline {
+				off++
+			}
+		}
+		name := rows[i].Location
+		if name == "" {
+			name = msgGroupLocationGone
+		}
+		out[i] = ui.GroupData{Key: locIDText(rows[i].Device.LocationID), Name: name, Count: msgGroupCount(j-i, off)}
+		i = j
+	}
+	return out
 }

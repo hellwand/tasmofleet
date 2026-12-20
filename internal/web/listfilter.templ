@@ -29,6 +29,8 @@ type listFilter struct {
 	Hidden         []hiddenParam // sent as they stand; an empty value is left out
 	Sorts          []sortOption  // the Sort select; none draws none
 	Sort           string
+	Groupable      bool   // the Group by select (#1732); false draws none
+	Group          string // its value: groupByLocation or ""
 }
 
 // activeFilters counts the filters the Filters fold holds that are on: the Chip, Environment, Location and Tag pickers. Sort is no
@@ -107,6 +109,16 @@ templ listFilterBar(f listFilter) {
 						}
 					</select>
 				</label>
+				if f.Groupable {
+					// Group by orders the list, it narrows nothing: no "on" mark, and the Filters count leaves it out
+					<label class="dv-pick">
+						Group by
+						<select name="group" aria-label="Group by" data-autosubmit if f.Form != "" { form={ f.Form } }>
+							<option value="">Nothing</option>
+							<option value={ groupByLocation } selected?={ f.Group == groupByLocation }>Location</option>
+						</select>
+					</label>
+				}
 				if len(f.Sorts) > 0 {
 					<label class="dv-sort">
 						Sort

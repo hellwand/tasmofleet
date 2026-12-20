@@ -135,6 +135,8 @@
         off: p.indexOf("off", 2) > 0,
         side: p.indexOf("l", 2) > 0 ? "l" : p.indexOf("r", 2) > 0 ? "r" : "",
         fix: p.indexOf("fix", 2) > 0,
+        // hidden for this view only (the device list's Location while grouped, #1732): not the person's choice
+        grp: p.indexOf("grp", 2) > 0,
       };
     });
   }
@@ -294,6 +296,13 @@
       old.remove();
     }
     table.insertBefore(cg, table.firstChild);
+    // the headings of a grouped list span every drawn column (#1732)
+    var drawn = c.filter(function (col, i) {
+      return !hidden[i];
+    }).length;
+    table.querySelectorAll("td[data-span-all]").forEach(function (td) {
+      td.colSpan = drawn;
+    });
     fitPinned(table);
     stick(table);
     refreshHandles(table);
@@ -1224,9 +1233,18 @@
         ? Math.min(MAX_PCT, Math.max(MIN_PCT, px[id] / 10)) // tenths of the pixels
         : Math.max(MIN_PCT, Math.round((drawn[id] / sum) * 1000) / 10);
     });
-    var v = [];
+    var v = [],
+      grpw = parseFloat(table.getAttribute("data-grpw")) || 0;
     c.forEach(function (col, i) {
       if (col.id === "" || col.spare) {
+        return;
+      }
+      if (col.grp && grpw) {
+        // shown in the person's layout, hidden only while the list is grouped: save it as shown, with its width
+        w[col.id] = grpw;
+        if (col.off) {
+          v.push(col.id);
+        }
         return;
       }
       if (col.off) {
@@ -2591,8 +2609,54 @@
       });
   }
 
+  // The location headings of a grouped device list (#1732) fold their block away. Which ones are folded is kept for the
+  // tab (sessionStorage), so the list's live reloads and a sort keep it; the headings are buttons only with this script.
+  var GROUPS_KEY = "tf-grp-closed";
+  function closedGroups() {
+    try {
+      return JSON.parse(window.sessionStorage.getItem(GROUPS_KEY) || "[]");
+    } catch (e) {
+      return [];
+    }
+  }
+  function applyGroups() {
+    var closed = closedGroups();
+    document.querySelectorAll("button.grp-btn[data-grp]").forEach(function (b) {
+      b.disabled = false;
+      b.setAttribute("aria-expanded", String(closed.indexOf(b.getAttribute("data-grp")) < 0));
+    });
+    document.querySelectorAll("[data-grp-row]").forEach(function (r) {
+      r.hidden = closed.indexOf(r.getAttribute("data-grp-row")) >= 0;
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target instanceof Element ? e.target.closest("button.grp-btn[data-grp]") : null;
+    if (!b) {
+      return;
+    }
+    var k = b.getAttribute("data-grp"),
+      closed = closedGroups(),
+      at = closed.indexOf(k);
+    if (at >= 0) {
+      closed.splice(at, 1);
+    } else {
+      closed.push(k);
+    }
+    try {
+      window.sessionStorage.setItem(GROUPS_KEY, JSON.stringify(closed));
+    } catch (err) {
+      /* no storage: the fold lasts until the next reload of the list */
+    }
+    applyGroups();
+    if (at < 0) {
+      // the table's heading and the card's heading are two buttons; keep the focus on the one that was pressed
+      b.focus();
+    }
+  });
+
   function enhance() {
     markEmptyCells();
+    applyGroups();
     document
       .querySelectorAll("table[data-table][data-cols]")
       .forEach(function (t) {

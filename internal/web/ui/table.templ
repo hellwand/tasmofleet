@@ -36,6 +36,9 @@ type TableData struct {
 	Cols   []TableCol
 	// SortBase is the URL the sort links extend (filters kept); Sort and Dir the current sort.
 	SortBase, Sort, Dir string
+	// HideCol is a column id that is hidden for this view only, whatever the person's layout says (the device list's
+	// Location while it is grouped by location, #1732): the table layout keeps the saved state of the column.
+	HideCol string
 }
 
 // Table renders the frame of a data table: caption, colgroup, header and the rows given as children.
@@ -47,6 +50,9 @@ templ Table(t TableData) {
 		}
 		if t.Key != "" {
 			data-table={ t.Key }
+		}
+		if t.HideCol != "" {
+			data-hidecol={ t.HideCol }
 		}
 		if t.SortBase != "" {
 			data-sortbase={ t.SortBase }
@@ -188,6 +194,24 @@ type DeviceCardData struct {
 	Stability templ.Component
 	// Env is the environment tag (#1335), right after the status badge; nil draws none.
 	Env templ.Component
+	// Group is the heading drawn before the card in a list grouped by location (#1732), nil for none; GroupKey is the
+	// group the card belongs to ("" when the list is not grouped): its heading folds it away.
+	Group    *GroupData
+	GroupKey string
+}
+
+// GroupData is the heading of a block of a grouped list (#1732): its key, its name and what it holds ("5 devices ·
+// 2 offline").
+type GroupData struct{ Key, Name, Count string }
+
+// GroupButton is that heading: a button that folds the block away (tables.js). It is disabled until the script
+// runs, so without it the heading is plain text and no button that cannot act.
+templ GroupButton(g GroupData) {
+	<button type="button" class="grp-btn" data-grp={ g.Key } aria-expanded="true" disabled>
+		<svg class="grp-car" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+		<span class="grp-name">{ g.Name }</span>
+		<span class="grp-n">{ g.Count }</span>
+	</button>
 }
 
 // DeviceListData is the phone card list: one card per device. "Select all N" is a button of the bulk bar (#1133),
@@ -201,6 +225,9 @@ templ DeviceCards(l DeviceListData) {
 	<div class="dcards">
 		<ul class="dcard-list" role="list">
 			for _, c := range l.Cards {
+				if c.Group != nil {
+					<li class="grp-li">@GroupButton(*c.Group)</li>
+				}
 				@DeviceCard(c)
 			}
 		</ul>
@@ -212,7 +239,13 @@ templ DeviceCards(l DeviceListData) {
 // the row actions. The name is the link (its accessible name is the device name); CSS
 // stretches its hit area over the card's text block, as the prototype opens the device there.
 templ DeviceCard(c DeviceCardData) {
-	<li class="dcard" data-id={ c.ID }>
+	<li
+		class="dcard"
+		data-id={ c.ID }
+		if c.GroupKey != "" {
+			data-grp-row={ c.GroupKey }
+		}
+	>
 		if c.Select {
 			<label class="dcard-sel"><input type="checkbox" name="id" value={ c.ID } aria-label={ "Select " + c.Name }/></label>
 		}
