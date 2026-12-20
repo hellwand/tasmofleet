@@ -140,6 +140,9 @@ later. The app and its documentation are in
 > that is every client of the broker. A ready, tested rule set is in the [broker ACL guide](docs/mqtt-broker-acl.md);
 > note that the Mosquitto app of Home Assistant currently does not enforce an `acl_file` (the guide says what to do).
 
+TasmoFleet connects to one broker. Devices that report to a second one, at another site for example, come in over a
+[bridge between the two brokers](docs/mqtt-bridge.md).
+
 ## Backing up TasmoFleet
 
 Back up the whole data directory (the `/data` volume): it holds the database and the device
@@ -152,6 +155,7 @@ hides the menu entry, the page still opens by its address), and scheduled snapsh
 - [Installing](docs/installation.md), [upgrading](docs/upgrading.md), [configuration](docs/configuration.md)
   (every environment variable, TLS, time zone, Home Assistant app)
 - [Broker ACL guide](docs/mqtt-broker-acl.md): who may read what on your MQTT broker (read this before MQTT)
+- [Bridging a second broker](docs/mqtt-bridge.md): manage devices that report to another MQTT broker
 - [Backing up TasmoFleet](docs/backing-up.md) and [emergency access](docs/runbooks/emergency-access.md)
 - [What TasmoFleet changes on your devices](docs/device-changes.md), including the two roles
 - Reverse proxy, OIDC ([Authentik](deploy/authentik/README.md), [Keycloak](deploy/keycloak/README.md)), Prometheus, Grafana and Unraid examples: [deploy/](deploy/)

@@ -639,7 +639,11 @@ templ sysIngressRow() {
 templ sysBroker(p sysPage, row sysRow) {
 	@brokerFields(brokerFieldsData{Host: p.MQTT.Host, Port: p.MQTT.Port, TLS: p.MQTT.TLS, Err: row.Err, CanReset: row.Source == "stored", Attrs: sysDescribe(row),
 		HasStored: true, StoredHost: p.MQTT.StoredHost, StoredPort: p.MQTT.StoredPort, StoredTLS: p.MQTT.StoredTLS})
+	<small class="ufield-help">Devices on a second broker? <a href={ templ.SafeURL(brokerBridgeDocURL) } target="_blank" rel="noopener noreferrer">Bridge it to this one<span class="sr-only">{ " (opens in a new tab)" }</span></a></small>
 }
+
+// brokerBridgeDocURL is the guide for devices that report to another broker (#1349): TasmoFleet connects to one.
+const brokerBridgeDocURL = "https://github.com/hellwand/tasmofleet/blob/main/docs/mqtt-bridge.md"
 
 // sysKeepStored is the option to keep the stored broker password when the broker or its CA changed. It sits under the
 // CA certificate, where the choice is made (the broker row and the CA are one target), and is shown by sysform.js only

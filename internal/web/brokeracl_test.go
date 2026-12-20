@@ -800,3 +800,21 @@ func TestBrokerACLBoxIsNotOfferedWithoutAValidBroker(t *testing.T) {
 		t.Error("with a broker URL that cannot be split the page still offers the box, or does not say to save a valid broker")
 	}
 }
+
+// Why (#1349): TasmoFleet connects to one broker, and the person who has a second one looks for a second field on the
+// Broker card. The line there leads to the guide that says how to do it without one, and the guide must exist.
+func TestBrokerCardLinksTheBridgeGuide(t *testing.T) {
+	e, _ := brokerWithOwnDevice(t)
+	_, page := e.do(t, "GET", "/settings/system?tab=mqtt", "admin", nil)
+	host, link := strings.Index(page, `name="mqtt.host"`), strings.Index(page, `href="`+brokerBridgeDocURL+`"`)
+	if host < 0 || link < host {
+		t.Errorf("the Broker card does not link the bridge guide after the broker fields (field %d, link %d)", host, link)
+	}
+	_, file, ok := strings.Cut(brokerBridgeDocURL, "/blob/main/")
+	if !ok {
+		t.Fatalf("not a link to a file on main: %s", brokerBridgeDocURL)
+	}
+	if _, err := os.Stat("../../" + file); err != nil {
+		t.Errorf("the linked guide is not in the repository: %v", err)
+	}
+}
