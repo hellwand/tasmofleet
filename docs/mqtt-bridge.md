@@ -14,6 +14,8 @@ Mosquitto 2.1.4 brokers.
   same command. Tasmota's own default (`tasmota_` and the end of the MAC) is unique; check the ones you named yourself.
 - **The topic prefixes stay `cmnd`, `stat` and `tele`**, with the FullTopic `%prefix%/%topic%/`, on both sides. Do not add
   a prefix in the bridge: TasmoFleet would not recognise the topics.
+- **TasmoFleet must know the remote network.** It only offers devices whose address lies in its device networks. Add the
+  remote site's network (for example `192.168.40.0/24`) under System, Network & discovery, Device networks.
 - **One TasmoFleet per broker.** Do not let two TasmoFleet instances manage the same devices, whether on one broker or
   through a bridge: each applies its own policy, schedules and updates, and neither knows what the other one does. If a
   TasmoFleet already runs at the remote site, do not bridge its devices into this one.
@@ -83,20 +85,28 @@ needs no open port.
    mosquitto_sub -h broker.example.org -p 8883 --cafile main-ca.crt -u tasmofleet -P '...' -t 'tele/+/LWT' -v
    ```
 
-2. In TasmoFleet, open Devices, Add devices: the remote devices are listed under Discovered. A device has to have Tasmota's discovery
-   on (`SetOption19 0`, the default) for this.
+2. In TasmoFleet, open Devices, Add devices: the remote devices are listed under Discovered. With Tasmota's discovery on
+   (`SetOption19 0`, the default) that is quick; without it TasmoFleet asks each new topic for its address, which takes
+   longer. A device listed under "Seen on MQTT, not identified yet" says why it cannot be added, for example because its
+   address is outside the device networks.
 3. Add one and open its Console. A harmless `Status 2` answers with its firmware version.
 
 If the device is listed but the command gets no answer, the way back is missing: check the `topic cmnd/# in` line and the
-bridge login's right to read `cmnd/#`. If nothing is listed, the remote broker's log says why the bridge does not connect.
+bridge login's right to read `cmnd/#`. If nothing is listed in either place and
+the `mosquitto_sub` above shows nothing either, the remote broker's log says why the bridge does not connect.
 
 ## What to expect
 
 - **TasmoFleet never sees the remote broker.** It shows no state for it and does not notice when the bridge is down. The
   main broker keeps the last `Online` of every device behind it, so such a device looks online until it has been silent
-  for a while (by default eleven minutes), and commands to it get no answer in that time.
-- **The device's settings name the other broker.** A device shows the remote broker as its MQTT host. That is right:
-  do not "correct" it. TasmoFleet uses MQTT for it as soon as it has heard it on the main broker.
+  for a while (by default eleven minutes), and longer if TasmoFleet reaches it over HTTP. Commands over MQTT get no
+  answer until the bridge is back.
+- **The device's settings name the other broker.** A device shows the remote broker as its MQTT host, with the
+  note "Differs from broker host". That is right: do not "correct" it. If you use the policy rule "Use one MQTT broker",
+  leave these devices out under its Applies to: Make compliant would point them at the main broker, and a device that cannot reach
+  that one is gone from MQTT.
+- **TasmoFleet reads over MQTT as soon as it has heard the device on the main broker.** For changes, backups and restores
+  the [usual conditions](security/mqtt-transport.md) apply, as for any device.
 - **Not everything goes over MQTT.** Where TasmoFleet cannot reach the device's own address, what needs HTTP does not
   work ([what uses HTTP](security/mqtt-transport.md)), and for an update the device itself must reach the firmware
   address in its OtaUrl.
