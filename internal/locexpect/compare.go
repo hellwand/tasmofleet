@@ -2,6 +2,7 @@ package locexpect
 
 import (
 	"math"
+	"net"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -15,6 +16,7 @@ import (
 // device was asked and has none.
 type Facts struct {
 	MQTTHost string
+	MQTTPort int // 0: not reported, read as Tasmota's default port
 	IP       string
 	// GroupTopics are the ones known so far; AllTopicsRead says that all four were read.
 	GroupTopics   []string
@@ -75,8 +77,13 @@ func Compare(e model.LocationExpect, f Facts) []Check {
 		out = append(out, c)
 	}
 	if e.Broker != "" {
-		ok := slices.ContainsFunc(append([]string{e.Broker}, e.Aliases...), func(h string) bool { return sameHost(h, f.MQTTHost) })
-		add(Broker, f.MQTTHost != "", ok, f.MQTTHost, e.Broker)
+		host, port := BrokerHostPort(e.Broker)
+		ok := slices.ContainsFunc(append([]string{host}, e.Aliases...), func(h string) bool { return sameHost(h, f.MQTTHost) })
+		have := f.MQTTPort
+		if have == 0 {
+			have = DefaultMQTTPort
+		}
+		add(Broker, f.MQTTHost != "", ok && have == port, f.MQTTHost, e.Broker)
 	}
 	if len(e.Ranges) > 0 {
 		ip, err := netip.ParseAddr(f.IP)
@@ -100,6 +107,20 @@ func Compare(e model.LocationExpect, f Facts) []Check {
 		add(OTABase, f.OTAURL != "" || f.OTARead, underBase(f.OTAURL, e.OTABase), f.OTAURL, e.OTABase)
 	}
 	return out
+}
+
+// DefaultMQTTPort is the port a broker without one means: Tasmota's default.
+const DefaultMQTTPort = 1883
+
+// BrokerHostPort splits the expected broker into its host and port (DefaultMQTTPort when it names none). The value is
+// one Clean accepted: a host name, an IPv4 address or a bracketed IPv6 address with ":port", or a bare host or address.
+func BrokerHostPort(s string) (string, int) {
+	if h, p, err := net.SplitHostPort(s); err == nil {
+		if n, err := strconv.Atoi(p); err == nil {
+			return h, n
+		}
+	}
+	return strings.Trim(s, "[]"), DefaultMQTTPort
 }
 
 // containsAll reports whether every one of want is in have: a device may have more.

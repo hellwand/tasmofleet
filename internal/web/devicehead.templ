@@ -223,6 +223,8 @@ templ deviceOverviewPage(p deviceOverview) {
 		@ui.CardStack(1) {
 			if p.Loc != nil {
 				@locationCard(*p.Loc, nil)
+			} else {
+				@locationSlot(nil)
 			}
 			@identityCard(p.Ident)
 			@devActBox(p.Activity, nil)
@@ -243,6 +245,8 @@ templ deviceLiveParts(p deviceOverview) {
 	}
 	if p.Loc != nil && !p.Loc.Unchanged {
 		@locationCard(*p.Loc, templ.Attributes{"hx-swap-oob": "true"})
+	} else if p.Loc == nil && p.LocGone {
+		@locationSlot(templ.Attributes{"hx-swap-oob": "true"})
 	}
 	if p.Ident.Changed {
 		@identityCard(p.Ident)

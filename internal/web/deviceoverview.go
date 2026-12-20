@@ -732,6 +732,8 @@ func (h *handler) deviceLive(w http.ResponseWriter, r *http.Request) {
 	p.Ident.Changed = p.Ident.Sig != r.URL.Query().Get("ident")
 	if p.Loc != nil {
 		p.Loc.Unchanged = p.Loc.Sig == r.URL.Query().Get("loc")
+	} else {
+		p.LocGone = r.URL.Query().Get("loc") != ""
 	}
 	h.component(w, r, http.StatusOK, deviceLiveParts(p))
 }

@@ -27,6 +27,11 @@ func TestCompare(t *testing.T) {
 		{"broker by another name", broker, Facts{MQTTHost: "192.168.40.2"}, Broker, OK},
 		{"another broker", broker, Facts{MQTTHost: "mqtt.other"}, Broker, Differs},
 		{"broker never read", broker, Facts{}, Broker, Unknown},
+		// the right host on another port is another broker (or no broker at all)
+		{"broker on another port", broker, Facts{MQTTHost: "mqtt.example", MQTTPort: 8883}, Broker, Differs},
+		{"broker on the default port", broker, Facts{MQTTHost: "mqtt.example", MQTTPort: 1883}, Broker, OK},
+		{"broker with its port", model.LocationExpect{Broker: "mqtt.example:8883"}, Facts{MQTTHost: "mqtt.example", MQTTPort: 8883}, Broker, OK},
+		{"broker with its port, default used", model.LocationExpect{Broker: "[fe80::1]:8883"}, Facts{MQTTHost: "fe80::1", MQTTPort: 1883}, Broker, Differs},
 
 		{"IP in the second range", ranges, Facts{IP: "10.8.0.7"}, IPRange, OK},
 		{"IP outside", ranges, Facts{IP: "192.168.41.7"}, IPRange, Differs},

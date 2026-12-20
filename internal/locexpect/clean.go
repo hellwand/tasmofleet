@@ -6,6 +6,7 @@ package locexpect
 import (
 	"fmt"
 	"math"
+	"net"
 	"net/netip"
 	"net/url"
 	"reflect"
@@ -56,8 +57,8 @@ var (
 func Clean(e model.LocationExpect) (model.LocationExpect, error) {
 	out := model.LocationExpect{Broker: strings.TrimSpace(e.Broker)}
 	var err error
-	if out.Broker != "" && !validHost(out.Broker) {
-		return out, refuse(FieldBroker, "not a host name or an IP address")
+	if out.Broker != "" && !validBroker(out.Broker) {
+		return out, refuse(FieldBroker, "not a host name or an IP address, with an optional :port")
 	}
 	if out.Aliases, err = cleanList(FieldAliases, e.Aliases, maxList, hostEntry); err != nil {
 		return out, err
@@ -136,6 +137,17 @@ func topicEntry(s string) (string, bool) {
 }
 
 // validHost is an IP address or a host name, without scheme, port or path.
+// validBroker accepts a host as validHost does, optionally with ":port" (1 to 65535; an IPv6 address takes brackets
+// then).
+func validBroker(s string) bool {
+	h, p, err := net.SplitHostPort(s)
+	if err != nil {
+		return validHost(s)
+	}
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535 && p == strconv.Itoa(n) && validHost(h)
+}
+
 func validHost(s string) bool {
 	if a, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
 		return a.Zone() == ""
@@ -152,7 +164,8 @@ func validHost(s string) bool {
 	return true
 }
 
-// cleanTimezone writes the value the way a device reports it: "99" or "+01:00" (Tasmota takes -13 to +13).
+// cleanTimezone writes the value the way a device reports it: "99" or "+01:00". It takes what Tasmota parses, the rule of
+// settings' timezoneV: hours -13 to +14, and no "-00:30", whose sign the device loses (it reports +00:30).
 func cleanTimezone(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" || s == "99" {
@@ -163,12 +176,15 @@ func cleanTimezone(s string) (string, error) {
 		return "", refuse(FieldTimezone, "not 99 and no offset such as +01:00")
 	}
 	hours, _ := strconv.Atoi(m[2]) // one or two digits (timezoneRe)
-	if hours > 13 {
-		return "", refuse(FieldTimezone, "an offset is between -13:59 and +13:59")
-	}
 	minutes := m[3]
 	if minutes == "" {
 		minutes = "00"
+	}
+	switch {
+	case hours > 14 || (m[1] == "-" && hours == 14):
+		return "", refuse(FieldTimezone, "the hours of an offset are -13 to +14")
+	case m[1] == "-" && hours == 0 && minutes != "00":
+		return "", refuse(FieldTimezone, "Tasmota cannot take a negative offset under an hour")
 	}
 	sign := "+"
 	if m[1] == "-" && (hours != 0 || minutes != "00") {

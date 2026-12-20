@@ -39,6 +39,7 @@ type deviceOverview struct {
 	Stab     *stabCard // nil without the stability store
 	Ident    identCard
 	Loc      *locCard // what the device's location expects (#1342); nil when it expects nothing
+	LocGone  bool     // live refresh: the page shows a Location card that is no longer wanted, so its slot goes back empty
 	Conn     connCard
 	// Addr is the top of the Connection card: the address TasmoFleet uses and the IP the device reports. Shown even
 	// when the paths could not be read (Paths nil).

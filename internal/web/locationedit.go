@@ -168,7 +168,7 @@ func (h *handler) locCardOf(ctx context.Context, d model.Device, off bool) *locC
 		return nil
 	}
 	f := locexpect.Facts{
-		MQTTHost: d.MQTTHost, IP: d.Net.IP, GroupTopics: d.GroupTopics(), AllTopicsRead: !d.GroupTopicsReadAt().IsZero(),
+		MQTTHost: d.MQTTHost, MQTTPort: d.MQTTPort, IP: d.Net.IP, GroupTopics: d.GroupTopics(), AllTopicsRead: !d.GroupTopicsReadAt().IsZero(),
 		OTAURL: d.OTAURL, OTARead: !d.OTAURLReadAt.IsZero(),
 	}
 	if d.Net.ReadAt.IsZero() || f.IP == "" {

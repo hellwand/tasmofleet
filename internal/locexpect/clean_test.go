@@ -41,7 +41,11 @@ func TestCleanRefusesValuesNoDeviceCanHave(t *testing.T) {
 		name, field string
 		e           model.LocationExpect
 	}{
-		{"host with a port", FieldBroker, model.LocationExpect{Broker: "mqtt.example:1883"}},
+		{"a port out of range", FieldBroker, model.LocationExpect{Broker: "mqtt.example:70000"}},
+		{"IPv6 with a port without brackets", FieldBroker, model.LocationExpect{Broker: "fe80::1:1883:x"}},
+		{"offset +15", FieldTimezone, model.LocationExpect{Timezone: "+15"}},
+		{"offset -14", FieldTimezone, model.LocationExpect{Timezone: "-14:00"}},
+		{"a negative offset under an hour", FieldTimezone, model.LocationExpect{Timezone: "-0:30"}},
 		{"host with a scheme", FieldBroker, model.LocationExpect{Broker: "mqtt://mqtt.example"}},
 		{"other names without the broker", FieldBroker, model.LocationExpect{Aliases: []string{"mqtt.example"}}},
 		{"a bad other name", FieldAliases, model.LocationExpect{Broker: "a", Aliases: []string{"b c"}}},

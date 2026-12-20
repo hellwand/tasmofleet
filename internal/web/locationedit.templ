@@ -17,11 +17,11 @@ templ locationEditPage(e locationForm) {
 			<h2>Expected values</h2>
 			<p>What the devices in this location should have. The device page shows what differs. TasmoFleet only compares: nothing is sent to a device. An empty field is not checked.</p>
 		</div>
-		@ui.Field(e.field(locexpect.FieldBroker, "Broker host", "The MQTT host the devices there use.", false))
+		@ui.Field(e.field(locexpect.FieldBroker, "Broker host", "The MQTT host the devices there use, with :port when it is not 1883.", false))
 		@ui.Field(e.field(locexpect.FieldAliases, "Other names of this broker", "Comma separated. These count as right too.", false))
 		@ui.Field(e.field(locexpect.FieldRanges, "IP ranges", "Comma separated. The address has to be in one of them.", false))
 		@ui.Field(e.field(locexpect.FieldGroupTopics, "Group topics", "Comma separated. A device needs all of them and may have more.", false))
-		@ui.Field(e.field(locexpect.FieldTimezone, "Time zone", "As Tasmota’s Timezone: 99 follows the daylight saving rules, or an offset such as +01:00.", false))
+		@ui.Field(e.field(locexpect.FieldTimezone, "Time zone", "As Tasmota’s Timezone: 99 follows the daylight saving rules, or an offset from -13:00 to +14:00 such as +01:00.", false))
 		@ui.Field(e.field(locexpect.FieldNTP, "Time servers", "Comma separated, in any order. A device needs all of them and may have more.", false))
 		@ui.Field(e.field(locexpect.FieldLatitude, "Latitude", "Compared to about 1 km.", false))
 		@ui.Field(e.field(locexpect.FieldLongitude, "Longitude", "", false))
@@ -36,6 +36,12 @@ templ locationEditPage(e locationForm) {
 
 // locationCard is the Location card of a device (#1342): what differs from the location's expected values first, then
 // what is not known yet, and the rest in a fold. attrs marks the copy the live refresh swaps out of band.
+// locationSlot holds the Location card's place while the location expects nothing, so a live refresh can put the card
+// there when values are added, and take it away again when they are cleared.
+templ locationSlot(attrs templ.Attributes) {
+	<section id="devloc" hidden { attrs... }></section>
+}
+
 templ locationCard(c locCard, attrs templ.Attributes) {
 	<section id="devloc" class={ "devcard", "locck", ui.StackRank(2) } aria-labelledby="dc-loc" { attrs... }>
 		<input type="hidden" id="locsig" name="loc" value={ c.Sig }/>

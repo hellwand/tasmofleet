@@ -82,11 +82,12 @@ func locDevice(d *model.Device) func(*Deps) {
 	return func(deps *Deps) { deps.Inventory.(*fakeInv).devs[1] = *d }
 }
 
-// locCardText is the Location card of device 1 as text without the soft line breaks, "" when the page has none.
+// locCardText is the Location card of device 1 as text without the soft line breaks, "" when the page has none (only
+// the card's empty slot).
 func locCardText(t *testing.T, e *env, role string) string {
 	t.Helper()
 	_, body := e.do(t, "GET", "/devices/1", role, nil)
-	i := strings.Index(body, `<section id="devloc"`)
+	i := strings.Index(body, `<section id="devloc" class=`)
 	if i < 0 {
 		return ""
 	}
@@ -189,8 +190,9 @@ func TestLocationBrokerReplacesTheBrokerHostFlag(t *testing.T) {
 // leave an unchanged card alone, or a fold a person opened would close under their eyes.
 func TestLiveRefreshCarriesTheLocationCardOnlyWhenItChanged(t *testing.T) {
 	d1 := model.Device{ID: 1, Name: "kitchen", Address: "10.0.0.1", LocationID: 2, MQTTHost: "old.example"}
+	f := expectingWorkshop(model.LocationExpect{Broker: "new.example"})
 	e := setupWith(t, func(d *Deps) {
-		d.Locations = expectingWorkshop(model.LocationExpect{Broker: "new.example"})
+		d.Locations = f
 		locDevice(&d1)(d)
 	})
 	card := locCardText(t, e, "admin")
@@ -210,5 +212,20 @@ func TestLiveRefreshCarriesTheLocationCardOnlyWhenItChanged(t *testing.T) {
 	e.inv.devs[1] = d1
 	if body := live(); !strings.Contains(body, `id="devloc"`) || !strings.Contains(body, "As expected") || !strings.Contains(body, `hx-swap-oob="true"`) {
 		t.Error("the device moved to the expected broker, but an open page keeps the difference")
+	}
+	// Values cleared: the open card goes. A page that had none gets one when values are added: its slot is there.
+	if _, body := e.do(t, "GET", "/devices/1/live", "admin", nil); !strings.Contains(body, `id="devloc"`) || strings.Contains(body, `<section id="devloc" hidden`) {
+		t.Error("a page without the card does not get it")
+	}
+	f.mu.Lock()
+	for i := range f.locs {
+		f.locs[i].Expect = model.LocationExpect{}
+	}
+	f.mu.Unlock()
+	if _, body := e.do(t, "GET", fmt.Sprintf("/devices/1/live?loc=%s", sig), "admin", nil); !strings.Contains(body, `<section id="devloc" hidden hx-swap-oob="true">`) {
+		t.Error("cleared values leave the card on an open page")
+	}
+	if _, page := e.do(t, "GET", "/devices/1", "admin", nil); !strings.Contains(page, `<section id="devloc" hidden></section>`) {
+		t.Error("a page without the card has no slot for it")
 	}
 }

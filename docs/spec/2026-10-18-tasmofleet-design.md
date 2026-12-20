@@ -1846,17 +1846,17 @@ rules are the pure package `internal/locexpect` (`Clean`, `Compare`):
 
 | Value | Input rule | As expected when |
 | ----- | ---------- | ---------------- |
-| Broker host, other names | host name or IP, no port or scheme; up to 16 other names, only with a broker | the device's MQTT host is the broker or one of the other names; case, a trailing dot and IPv6 brackets do not count, names are not resolved, the port is not compared |
+| Broker host, other names | host name or IP with an optional `:port` (IPv6 in brackets then), no scheme; up to 16 other names, only with a broker | the device's MQTT host is the broker or one of the other names and its port is the broker's (1883 when none is given); case, a trailing dot and IPv6 brackets do not count, names are not resolved |
 | IP ranges | up to 16 CIDR prefixes (a single IP is a range of one) | the device's IP (Status 5, else the stored address when it is an IP) is in one of them |
 | Group topics | up to 4 plain topics | the device listens on all of them; it may have more. A missing one is unknown until all four were read |
-| Time zone | 99 or an offset up to ±13:59, stored as Tasmota reports it | it is the same (decoded backup) |
+| Time zone | 99 or an offset with hours -13 to +14 (the rule of the Timezone setting: no `-00:MM`, whose sign Tasmota loses), stored as Tasmota reports it | it is the same (decoded backup) |
 | Latitude, longitude | decimal degrees, both or neither | it is at most 1 km away (decoded backup) |
 | Time servers | up to 3 hosts | the device has all of them, in any order; it may have more (decoded backup) |
 | Firmware address | http or https without a login, query or fragment | the OTA URL has the same scheme, host and port and lies in that folder |
 
 A value TasmoFleet has not read is "not known yet", never a difference. The device page shows the result on the Location
 card (design-system.md), for every role, not in Simple mode. Where the location names its broker, that card judges the
-MQTT host and the Identity card's "Differs from broker host" (#1330) is left out. A refused value is a
+MQTT host and its port, and the Identity card's "Differs from broker host" (#1330) is left out. A refused value is a
 `locexpect.FieldError` inside `ErrInvalid`: the error of that input. The audit names the changed fields, not their values.
 
 ### 11.2 TasmoAdmin import (M1: CLI; M2: web upload)
