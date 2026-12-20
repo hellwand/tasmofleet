@@ -120,3 +120,33 @@ test("the device list shows the new state when the answer to a toggle is lost", 
   await expect(sw, "the state the device has now").not.toHaveAttribute("aria-checked", state!, { timeout: 2_000 });
   await expect(sw).toBeEnabled();
 });
+
+test("the lost answer of one relay leaves the other relay's switch alone while that one is out", async ({ page }) => {
+  const id = await openList(page);
+  const cell = page.locator(`#devtable tr[data-id="${id}"] td.pcell`);
+  // the development devices have one relay each: give the cell a second one, as the server draws it
+  await cell.evaluate((c) => {
+    const b = c.querySelector("button")!.cloneNode(true) as HTMLElement;
+    b.setAttribute("hx-post", b.getAttribute("hx-post")!.replace(/1$/, "2"));
+    c.append(b);
+    (window as unknown as { htmx: { process(e: Element): void } }).htmx.process(b);
+  });
+  const [one, two] = [cell.locator("button").nth(0), cell.locator("button").nth(1)];
+  let lose = () => {};
+  const lost = new Promise<void>((r) => (lose = r));
+  let calls = 0;
+  await page.route("**/devices/*/power/*", async (route) => {
+    if (++calls === 1) {
+      await lost;
+      await route.abort("connectionreset");
+    } // the second one stays out
+  });
+  await one.click();
+  await two.click();
+  await expect.poll(() => calls).toBe(2);
+  // a state event of the device, held back by both
+  await cell.evaluate((c) => c.dispatchEvent(new CustomEvent("htmx:sseBeforeMessage", { bubbles: true, cancelable: true, detail: { data: "<button>fresh</button>" } })));
+  lose();
+  await expect(one, "the toggle without an answer is over").toBeEnabled();
+  await expect(two, "the other one is not").toBeDisabled();
+});

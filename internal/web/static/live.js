@@ -214,6 +214,9 @@
       }
       var cell = t.closest(".pcell");
       if (cell && cellHeld.has(cell)) {
+        if (cell.querySelector(".htmx-request")) {
+          return; // another relay of the device is still out: its end brings the cell up to date
+        }
         var data = cellHeld.get(cell);
         cellHeld.delete(cell);
         cellSent.set(cell, data);
@@ -221,7 +224,10 @@
       } else if (t.closest("#devlive .dev-relay")) {
         // not by its trigger: the throttle of the event held back a moment ago would swallow it
         var live = document.getElementById("devlive");
-        htmx.ajax("GET", live.getAttribute("hx-get"), { source: live });
+        htmx.trigger(live, "htmx:abort"); // a refresh from before the press would be shown, and this one dropped
+        htmx
+          .ajax("GET", live.getAttribute("hx-get"), { source: live })
+          .catch(function () {}); // still no connection: the stream's resync refreshes the page
       }
     });
   });
