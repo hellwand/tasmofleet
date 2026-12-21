@@ -204,6 +204,46 @@
     }
   });
 
+  // The answer to a toggle brings the whole cell, or the whole live region of the device page. While another relay of the
+  // device is still out, only the switch that was pressed takes its new state: the rest would put an enabled switch in
+  // the place of the one in flight, and a second press would turn that relay back (#1749). The last answer brings it all.
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    var d = e.detail,
+      sw = d && d.requestConfig && d.requestConfig.elt,
+      box = d && d.shouldSwap && sw instanceof Element && sw.closest(".pcell, #devlive .dev-box"),
+      post = sw instanceof Element && sw.getAttribute("hx-post");
+    if (!box || !post || !/\/power\/\d+$/.test(post)) {
+      return;
+    }
+    var out = Array.prototype.some.call(box.querySelectorAll(".htmx-request"), function (el) {
+      return el !== sw && !sw.contains(el);
+    });
+    if (!out) {
+      return;
+    }
+    var doc = new DOMParser().parseFromString(d.serverResponse, "text/html");
+    var fresh = Array.prototype.find.call(doc.querySelectorAll("[hx-post]"), function (el) {
+      return el.getAttribute("hx-post") === post;
+    });
+    if (!fresh) {
+      return;
+    }
+    if (box.matches(".pcell")) {
+      cellHeld.set(box, d.serverResponse); // the newest there is, should the other toggle get no answer
+    }
+    var old = box.querySelector(".error[role=alert]"),
+      err = doc.querySelector(".dev-box .error[role=alert], body > .error[role=alert]");
+    if (old) {
+      old.remove();
+    }
+    if (err) {
+      box.append(err);
+    }
+    d.target = sw;
+    d.swapOverride = "outerHTML";
+    d.serverResponse = fresh.outerHTML;
+  });
+
   // A toggle that ends without an answer (the connection dropped) swaps nothing, yet the device may have switched:
   // what was held back meanwhile is shown now, or the switch would offer the old state for minutes.
   ["htmx:sendError", "htmx:sendAbort", "htmx:timeout"].forEach(function (name) {

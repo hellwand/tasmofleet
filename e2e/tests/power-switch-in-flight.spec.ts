@@ -11,7 +11,7 @@ let app: App;
 let env: Devenv;
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  env = await startDevenv();
+  env = await startDevenv(["-overview-shapes"]);
   app = await startApp({
     env: { TASMOFLEET_AUTH_MODE: "header", TASMOFLEET_TRUSTED_PROXIES: "127.0.0.1/32", TASMOFLEET_ADMIN_GROUPS: "adm" },
   });
@@ -149,4 +149,58 @@ test("the lost answer of one relay leaves the other relay's switch alone while t
   lose();
   await expect(one, "the toggle without an answer is over").toBeEnabled();
   await expect(two, "the other one is not").toBeDisabled();
+});
+
+// Why (#1749): the answer for one relay draws the switches of all relays. An enabled switch in the place of one whose
+// toggle is still out would let a second press turn that relay back, so only the pressed one may change.
+for (const where of ["list", "page"] as const) {
+  test(`the answer for one relay leaves the other relay's switch in flight (${where})`, async ({ page }) => {
+    await openList(page);
+    const row = page.locator("#devtable tbody tr").filter({ hasText: "ov-double-switch" });
+    await expect(row.locator("td.pcell button:enabled")).toHaveCount(2, { timeout: 30_000 });
+    const id = (await row.getAttribute("data-id"))!;
+    if (where === "page") await page.goto(`${app.url}/devices/${id}`);
+    const sw = page.locator(where === "list" ? `#devtable tr[data-id="${id}"] td.pcell button` : "#devlive .dev-relay button");
+    await expect(sw).toHaveCount(2);
+    const [one, two] = [sw.nth(0), sw.nth(1)];
+    const [was1, was2] = [await one.getAttribute("aria-checked"), await two.getAttribute("aria-checked")];
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    await page.route(`**/devices/${id}/power/*`, async (route) => {
+      calls++;
+      if (route.request().url().endsWith("/power/2")) await held;
+      else await expect.poll(() => calls).toBe(2); // the first answer comes after the second press
+      await route.continue();
+    });
+    await one.click();
+    await two.click();
+    await expect(one, "the first relay shows its new state").not.toHaveAttribute("aria-checked", was1!, { timeout: 20_000 });
+    await expect(one, "and can be used again").toBeEnabled();
+    await expect(two, "the second one is still out").toBeDisabled();
+    await expect(two).toHaveAttribute("aria-checked", was2!);
+    release();
+    await expect(two, "its own answer brings its state").not.toHaveAttribute("aria-checked", was2!, { timeout: 20_000 });
+    await expect(two).toBeEnabled();
+    await expect(one, "and leaves the first where it was").not.toHaveAttribute("aria-checked", was1!);
+    expect(calls).toBe(2);
+  });
+}
+
+// Why (#1749): a refusal for one relay must be readable although the cell is not drawn again.
+test("the error of one relay is shown while the other relay is still out", async ({ page }) => {
+  await openList(page);
+  const cell = page.locator("#devtable tbody tr").filter({ hasText: "ov-double-switch" }).locator("td.pcell");
+  await expect(cell.locator("button:enabled")).toHaveCount(2, { timeout: 30_000 });
+  const html = await cell.innerHTML();
+  await page.route("**/devices/*/power/*", async (route) => {
+    if (route.request().url().endsWith("/power/2")) return; // stays out
+    await page.waitForTimeout(300);
+    await route.fulfill({ status: 502, contentType: "text/html", body: html + ' <small class="error" role="alert">The device is unreachable.</small>' });
+  });
+  await cell.locator("button").nth(0).click();
+  await cell.locator("button").nth(1).click();
+  await expect(cell.getByRole("alert")).toHaveText("The device is unreachable.");
+  await expect(cell.locator("button").nth(0)).toBeEnabled();
+  await expect(cell.locator("button").nth(1)).toBeDisabled();
 });
