@@ -128,6 +128,8 @@ if (args[0] === "exec" && args.includes("curl")) {
   if (line.includes(":8080/readyz")) ok(fs.existsSync(state + "/direct-port") || failure === "direct-port-open" ? "200" : "000");
   ok("200");
 }
+if (args[0] === "exec" && args.includes("tail")) ok("fake line of " + args.at(-1) + "\\n");
+if (args[0] === "exec" && args.includes("pgrep")) bad("");
 if (args[0] === "rm" || (args[0] === "volume" && args[1] === "rm")) ok();
 // everything else the script asks the devcontainer's own Docker: run, info, inspect, tag, push, load, ps, logs
 if (["run", "save", "exec"].includes(args[0])) {
@@ -165,6 +167,7 @@ function setup(opts) {
     TMPDIR: tmp,
     // the watchdog window is 270 s in a real run; the fakes need none (the knob of the script exists for this)
     DEVC_WATCHDOG_WINDOW: opts.window ?? "0",
+    DEVC_SUPERVISOR_LIMIT: opts.supervisorLimit ?? "600",
   };
   const file = (n) =>
     existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "";
@@ -251,6 +254,18 @@ test("a set -e exit without fail() is reported too: the failing secret.key hash 
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.doesNotMatch(r.stderr, /FAIL:/);
   assert.deepEqual(phaseLines(r), ["ha-app-devcontainer-test: FAILED in phase healthz"]);
+});
+
+// Why this matters (#1291): the Supervisor's container was never created and the log said only that, so the cause (an
+// image pull, the inner Docker, the bootstrap) stayed unknown. The logs of what should have created it must be printed.
+test("a Supervisor that never comes up shows the bootstrap and supervisor_run logs", () => {
+  const r = run({ slug: "a1b2c3d4", fail: "no-supervisor", supervisorLimit: "0" });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /FAIL: the Supervisor did not come up within 0 s/);
+  assert.match(r.stderr, /fake line of \/tmp\/devcontainer_bootstrap\.log/);
+  assert.match(r.stderr, /fake line of \/tmp\/supervisor_run\.log/);
+  assert.match(r.stderr, /supervisor_run is not running any more/);
+  assert.match(r.docker, /bash -c devcontainer_bootstrap > \/tmp\/devcontainer_bootstrap\.log/);
 });
 
 // TERM hits the script in one of two places: while the retry loop sleeps between two attempts, or while a retried
