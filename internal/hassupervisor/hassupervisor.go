@@ -28,6 +28,7 @@ const MinVersion = "2026.10.4"
 const (
 	askTimeout = 5 * time.Second
 	askEvery   = 10 * time.Second // while the answer is no: an updated Supervisor is noticed without a restart
+	askAgain   = time.Hour        // after a yes: a Supervisor can be put back to an older version while the app runs
 	maxAnswer  = 64 << 10
 )
 
@@ -111,7 +112,8 @@ func parse(s string) (v [3]int, ok bool) {
 }
 
 // Gate says whether the Supervisor in front of the ingress listener is new enough. It asks on demand, at most every
-// 10 seconds while the answer is no, and keeps a yes for the life of the process.
+// 10 seconds while the answer is no and once an hour after a yes. No answer does not end a yes: a Supervisor that
+// restarts must not lock the administrators out.
 type Gate struct {
 	c     *Client
 	clock clock.Clock
@@ -126,16 +128,31 @@ type Gate struct {
 // NewGate returns a gate that has not asked yet.
 func NewGate(c *Client, clk clock.Clock) *Gate { return &Gate{c: c, clock: clk} }
 
-// Check returns whether the Supervisor is new enough, its version, and why the version is unknown.
-func (g *Gate) Check(ctx context.Context) (ok bool, version string, err error) {
+// Answer is what a Check found. Fresh is true for the one request that asked the Supervisor.
+type Answer struct {
+	OK      bool
+	Version string
+	Err     error // why the version is unknown
+	Fresh   bool
+}
+
+// Check returns the current answer and asks the Supervisor when it is due.
+func (g *Gate) Check(ctx context.Context) Answer {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.ok || !g.asked.IsZero() && g.clock.Now().Sub(g.asked) < askEvery {
-		return g.ok, g.version, g.err
+	wait := askEvery
+	if g.ok {
+		wait = askAgain
+	}
+	if !g.asked.IsZero() && g.clock.Now().Sub(g.asked) < wait {
+		return Answer{OK: g.ok, Version: g.version, Err: g.err}
 	}
 	// The answer is shared by every request that waits here, so one that is given up must not end it for all.
-	g.version, g.err = g.c.Version(context.WithoutCancel(ctx))
+	version, err := g.c.Version(context.WithoutCancel(ctx))
 	g.asked = g.clock.Now()
-	g.ok = g.err == nil && AtLeast(g.version, MinVersion)
-	return g.ok, g.version, g.err
+	if err == nil || !g.ok {
+		g.version, g.err = version, err
+		g.ok = err == nil && AtLeast(version, MinVersion)
+	}
+	return Answer{OK: g.ok, Version: g.version, Err: g.err, Fresh: true}
 }

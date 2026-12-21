@@ -1,6 +1,7 @@
 package hassupervisor
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -88,22 +89,43 @@ func TestGateNoticesAnUpdateAndAsksRarely(t *testing.T) {
 	f := newFake(t, `{"data":{"supervisor":"2026.9.1"}}`)
 	clk := &testClock{now: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
 	g := NewGate(New(f.URL, "tok"), clk)
-	for range 3 {
-		if ok, v, err := g.Check(t.Context()); ok || v != "2026.9.1" || err != nil {
-			t.Fatalf("an old Supervisor: %v %q %v", ok, v, err)
+	for i := range 3 {
+		ctx, cancel := context.WithCancel(t.Context())
+		if i == 0 {
+			cancel() // the tab that asks first is closed: its answer must still be good for everybody
 		}
+		if a := g.Check(ctx); a.OK || a.Version != "2026.9.1" || a.Err != nil || a.Fresh != (i == 0) {
+			t.Fatalf("an old Supervisor, request %d: %+v", i, a)
+		}
+		cancel()
 	}
 	if n := f.asked.Load(); n != 1 {
 		t.Errorf("asked %d times within 10 seconds", n)
 	}
 	f.body.Store(`{"data":{"supervisor":"2026.12.0"}}`)
 	clk.now = clk.now.Add(askEvery)
-	if ok, _, _ := g.Check(t.Context()); !ok {
-		t.Error("the update is not noticed")
+	if a := g.Check(t.Context()); !a.OK {
+		t.Errorf("the update is not noticed: %+v", a)
 	}
-	f.Close() // a yes stays: a Supervisor that restarts must not lock the administrators out
-	clk.now = clk.now.Add(time.Hour)
-	if ok, _, err := g.Check(t.Context()); !ok || err != nil {
-		t.Errorf("a yes was forgotten: %v", err)
+	f.body.Store("restarting")
+	clk.now = clk.now.Add(askAgain)
+	if a := g.Check(t.Context()); !a.OK || a.Err != nil {
+		t.Errorf("a Supervisor that restarts locks the administrators out: %+v", a)
+	}
+	f.body.Store(`{"data":{"supervisor":"2026.9.1"}}`)
+	clk.now = clk.now.Add(askAgain)
+	if a := g.Check(t.Context()); a.OK {
+		t.Error("a Supervisor put back to an old version is still believed")
+	}
+}
+
+// Why: the request carries the app's token. A redirect must not take it anywhere, nor may what stands there answer.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	f := newFake(t, `{"data":{"supervisor":"2026.12.0"}}`)
+	away := httptest.NewServer(http.RedirectHandler(f.URL+"/info", http.StatusFound))
+	defer away.Close()
+	if v, err := New(away.URL, "tok").Version(t.Context()); err == nil || f.asked.Load() != 0 {
+		t.Errorf("%q, %v, the other server was asked %d times", v, err, f.asked.Load())
 	}
 }

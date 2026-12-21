@@ -34,7 +34,7 @@ func TestAnOldSupervisorLetsNobodyIn(t *testing.T) {
 	defer func() { supervisorURL = old }()
 
 	for _, tc := range []struct{ version, want string }{
-		{"", "Home Assistant Supervisor not reachable"},
+		{"", "Home Assistant Supervisor did not answer"},
 		{"2026.9.1", "This one is 2026.9.1"},
 		{"2026.12.0", ""},
 	} {
@@ -65,8 +65,9 @@ func TestAnOldSupervisorLetsNobodyIn(t *testing.T) {
 				t.Fatalf("%q: /healthz is not 200", tc.version)
 			}
 		}
-		r := call(t, supervisor, http.MethodGet, "http://"+ingress+"/users", nil, haHeaders)
-		if tc.want == "" && r.code == http.StatusServiceUnavailable || tc.want != "" && (r.code != http.StatusServiceUnavailable || !strings.Contains(r.body, tc.want)) {
+		// Behind a new Supervisor the first administrator of a new installation is sent to the setup.
+		r := call(t, supervisor, http.MethodGet, "http://"+ingress+"/", nil, haHeaders)
+		if tc.want == "" && r.code != http.StatusSeeOther || tc.want != "" && (r.code != http.StatusServiceUnavailable || !strings.Contains(r.body, tc.want)) {
 			t.Errorf("Supervisor %q: %d %s", tc.version, r.code, r.body)
 		}
 		stop()

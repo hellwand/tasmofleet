@@ -2898,7 +2898,7 @@ direct one, for the Home Assistant sidebar. Off unless set; the Home Assistant p
   So in the Home Assistant profile the listener asks the Supervisor for its version (`GET http://supervisor/info`,
   no permission needed in `config.yaml`; `internal/hassupervisor`) on the first request, and while the answer is an
   older one, unreadable or missing it answers every user with 503 and a page that says what to do, asking again
-  at most every 10 s. A yes is kept until the process ends. `/healthz` stays open, so the watchdog does not
+  at most every 10 s. After a yes it asks once an hour; no answer then keeps the yes, an older version ends it. `/healthz` stays open, so the watchdog does not
   restart the app for it. `INGRESS_LISTEN` set by hand outside an app has no gate.
   `X-Remote-User-Id` and `X-Remote-User-Groups` (comma separated) are required, else 403 with a page that
   says to open TasmoFleet from the sidebar or update the Supervisor. The name is
@@ -3404,7 +3404,7 @@ Done (#443):
 
 Open (#444):
 
-- the Supervisor client and an app repository (a published app image `tasmofleet-ha`, `version` rendered by the publish job);
+- an app repository and more of the Supervisor client than the version question (a published app image `tasmofleet-ha`, `version` rendered by the publish job);
 - `map: [addon_config]` in `config.yaml`. The app options stay bootstrap settings only (`/data/options.json`, §16).
   Operational settings (device networks, MQTT, firmware, backups, policy) are set on the System settings page; the first
   start can be preseeded with `tasmofleet settings import` from the app's config directory;

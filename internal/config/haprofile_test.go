@@ -70,8 +70,8 @@ func TestHAProfileDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.HAProfile {
-		t.Fatal("HAProfile is off with SUPERVISOR_TOKEN set")
+	if !c.HAProfile || c.SupervisorToken == "" { // without the token the version gate keeps the sidebar shut
+		t.Fatal("HAProfile or SupervisorToken is not set with SUPERVISOR_TOKEN set")
 	}
 	if c.LogFormat != "text" || c.Listen != ":8080" || c.FWListen != ":80" || c.DataDir != dir {
 		t.Errorf("profile defaults wrong: format %q listen %q firmware %q data %q", c.LogFormat, c.Listen, c.FWListen, c.DataDir)
