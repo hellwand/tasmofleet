@@ -31,6 +31,8 @@ func TestADecoderInTheDataFolderReplacesTheBuiltInOne(t *testing.T) {
 		{name: "a file a later release overtook", own: script("16.2.0.0"), mode: 0o755, builtIn: "16.10.0.0", version: "16.2.0.0", used: true, problem: "16.10.0.0 is newer"},
 		{name: "not executable", own: script("16.2.0.0"), mode: 0o644, builtIn: "16.1.0.0", version: "16.1.0.0", problem: "not executable"},
 		{name: "not a program for this machine", own: "\x7fELFnot really", mode: 0o755, builtIn: "16.1.0.0", version: "16.1.0.0", problem: "does not run here"},
+		{name: "a program that is no decoder", own: "#!/bin/sh\necho hello\n", mode: 0o755, builtIn: "16.1.0.0", version: "16.1.0.0", problem: "does not run here"},
+		{name: "a bad file and no built-in one", own: script("16.2.0.0"), mode: 0o644, problem: "not executable"},
 		{name: "a folder", own: "dir", builtIn: "16.1.0.0", version: "16.1.0.0", problem: "not a file"},
 		{name: "decoding is turned off", own: script("16.2.0.0"), mode: 0o755, off: true},
 	} {
@@ -72,5 +74,14 @@ func TestADecoderInTheDataFolderReplacesTheBuiltInOne(t *testing.T) {
 				t.Errorf("no warning in the log: %s", logs.String())
 			}
 		})
+	}
+}
+
+// Why (#1777): what setupDecoder found is only worth something on the About page; without the wiring the page would call
+// a person's own file "built in" and hide why it is not used.
+func TestTheDecoderFindingsReachTheUI(t *testing.T) {
+	a := &runtime{svc: &Services{}, decoder: "16.2.0.0", decoderOwn: true, decoderProblem: "why"}
+	if d := a.webDeps(nil); d.DecoderVersion != "16.2.0.0" || !d.DecoderOwn || d.DecoderProblem != "why" {
+		t.Errorf("version %q, own %v, problem %q", d.DecoderVersion, d.DecoderOwn, d.DecoderProblem)
 	}
 }

@@ -34,17 +34,23 @@ func (a *runtime) setupDecoder(ctx context.Context) error {
 		return d, v, err
 	}
 
-	own := filepath.Join(a.cfg.DataDir, ownDecoderName)
+	own, err := filepath.Abs(filepath.Join(a.cfg.DataDir, ownDecoderName)) // the decoder runs in a folder of its own
+	if err != nil {
+		return fmt.Errorf("decoder path: %w", err)
+	}
 	switch why, err := decoderFileProblem(own); {
 	case errors.Is(err, fs.ErrNotExist): // the usual case: none
 	case why != "":
 		a.decoderProblem = why
-		a.log.Warn("the decode-config in the data folder cannot be used; using the built-in one", "path", own, "why", why, "err", err)
+		a.log.Warn("the decode-config in the data folder cannot be used", "path", own, "why", why, "err", err)
 	default:
 		d, v, err := try(own)
 		if err != nil {
-			a.decoderProblem = "it does not run here (another processor architecture, or a data folder mounted noexec?)"
-			a.log.Warn("the decode-config in the data folder cannot be used; using the built-in one", "path", own, "why", a.decoderProblem, "err", err)
+			a.decoderProblem = "it does not run here (is it for another processor architecture?)"
+			if errors.Is(err, fs.ErrPermission) {
+				a.decoderProblem = "TasmoFleet may not run it (chmod 755)"
+			}
+			a.log.Warn("the decode-config in the data folder cannot be used", "path", own, "why", a.decoderProblem, "err", err)
 			break
 		}
 		a.decoder, a.dec, a.decoderOwn = v, d, true

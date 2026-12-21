@@ -269,6 +269,7 @@ File layout under `/data`:
 /data/tasmofleet.db.pre-<N>      copy before pending migrations, newest 3 kept
 /data/tmp/                       decoder scratch (PyInstaller extraction), created at start, not cleaned
 /data/tasmofleet.env             optional config file
+/data/decode-config              optional, a decoder of the person's own (§12.2)
 /data/csrf.key                   32 random bytes, 0600 (CSRF, device cookies, session signing)
 /data/tls/                       generated self-signed certificate (§15.3a)
 /data/initial-admin-password     only until the first admin has changed it (§15.1)
@@ -3123,7 +3124,7 @@ keys are not in them. The complete list, with defaults, is `docs/configuration.m
 | `INITIAL_ADMIN_PASSWORD(_FILE)`                                                                               | random, in `<DATA_DIR>/initial-admin-password`                                                                                                        | first local admin, must change at first login; never logged; the log names the file and a setup link |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE`, `ALLOW_INSECURE_HTTP`                                                        | —, —, `false`                                              | §15.3a; with none of them and no `TRUSTED_PROXIES` a self-signed certificate is served |
 | `TLS_SANS`                                                                                                    | —                                                          | extra DNS names/IPs for the self-signed certificate                                    |
-| `DECODER_PATH`                                                                                                | `/usr/local/bin/decode-config`                             | empty disables backup decoding                                                         |
+| `DECODER_PATH`                                                                                                | `/usr/local/bin/decode-config`                             | empty disables backup decoding; `<DATA_DIR>/decode-config` goes first (§12.2)          |
 | `FIRMWARE_UPSTREAM_OVERRIDE`                                                                                  | —                                                          | tests and development only                                                             |
 | `LOG_FORMAT`                                                                                                  | `json`                                                     |                                                                                        |
 
