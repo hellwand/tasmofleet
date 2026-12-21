@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/datalock"
+	"github.com/hellwand/tasmofleet/internal/snapshot"
+	"github.com/hellwand/tasmofleet/internal/store"
 )
 
 // Why (#444): Home Assistant calls these commands around a backup of the running app, so they must work while the server
@@ -56,7 +58,10 @@ func TestDBSnapshotRoundTripBesideTheServer(t *testing.T) {
 			t.Fatal("serve did not take the copy")
 		}
 	}
-	mustCLI(t, dir, "", "db", "snapshot") // a backup that never ends
+	// A backup that never ends. Not through run(): it sets app.Version, which the server is reading.
+	if err := snapshot.BeginHotBackup(t.Context(), dir, store.CopyDatabase); err != nil {
+		t.Fatal(err)
+	}
 	cancel()
 	if err := <-served; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
