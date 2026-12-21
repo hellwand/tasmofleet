@@ -29,7 +29,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/tasmofleet-builder ./cmd/tasmofleet-builder
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/tasmofleet-builder-probe ./cmd/tasmofleet-builder/probe
 
-FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM docker.io/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 ARG PLATFORMIO_VERSION
 # git clones the Tasmota tag (internal/builderd/source.go); nice comes with the base image (coreutils).
 RUN apt-get update \
