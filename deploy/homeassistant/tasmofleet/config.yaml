@@ -39,10 +39,15 @@ ports:
 # HTTP, asked by the Supervisor from its own address: /healthz on the ingress listener answers
 # nobody else, so this proves the handler and the peer check, which a tcp check would not.
 watchdog: "http://[HOST]:[PORT:8099]/healthz"
-# Cold: the app stops while the backup is made, so the SQLite database and its write-ahead log are
-# copied consistently. A running update is resumed after the restart (it never re-sends the upgrade
-# command). A hot backup with a database snapshot follows in #444.
-backup: cold
+# Hot: the app keeps running, so a backup never interrupts a firmware update. The Supervisor has the app write a
+# consistent copy of its database into /data/ha-backup before it packs /data, and remove it afterwards. The next start
+# after a restore uses that copy instead of the live files, which were packed while they were written. It knows a
+# restored /data by the marker that is left out of the backup (internal/snapshot/hotbackup.go).
+backup: hot
+backup_pre: /usr/local/bin/tasmofleet db snapshot
+backup_post: /usr/local/bin/tasmofleet db snapshot --remove
+backup_exclude:
+  - "*/ha-backup/not-in-the-backup"
 # /data is always mapped. Options are bootstrap settings only; everything else is set in the app's
 # System settings page and lives in the database.
 options: {}

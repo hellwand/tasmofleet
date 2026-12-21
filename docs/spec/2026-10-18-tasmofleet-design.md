@@ -3388,7 +3388,7 @@ component, device, job, batch, request_id, remote, user`. No secrets (redactor),
 Phase 1 (#442) is in the tree: `deploy/homeassistant/tasmofleet/` (`config.yaml` with ingress on
 `ingress_port: 8099` and `panel_admin: true`, the direct UI port `8080/tcp` off by default (`null`; switched on in the app's
 Network tab for local sign-in with a self-signed certificate), `80/tcp` mapped to host 8081 for the firmware server, a watchdog
-on `/healthz` of the ingress listener, `backup: cold`, `stage: experimental`, no `webui` key; `DOCS.md`, icons, translations),
+on `/healthz` of the ingress listener, `backup: hot` with a database copy (below), `stage: experimental`, no `webui` key; `DOCS.md`, icons, translations),
 the profile in §16 and the runbook `docs/runbooks/home-assistant-app.md`.
 
 The design is ingress-ready from M1: base path from `X-Ingress-Path` (trusted proxy
@@ -3410,7 +3410,15 @@ Open (#444):
   start can be preseeded with `tasmofleet settings import` from the app's config directory;
 - MQTT broker and credentials from the Supervisor services API (`mqtt` service discovery): offered
   as the suggestion in the setup instead of being typed;
-- a hot backup with a database snapshot (`backup: cold` until then).
+- the hot backup measured on a real installation (#1626).
+
+**Hot backup (#444).** The Supervisor runs `backup_pre: tasmofleet db snapshot` in the running app, packs `/data`, then runs
+`backup_post: tasmofleet db snapshot --remove`. The first writes a marker and then a `VACUUM INTO` copy into `/data/ha-backup`;
+`backup_exclude` keeps the marker out of the backup. `serve` looks there before it opens the database: a copy without the
+marker means the directory was restored, and the copy replaces `tasmofleet.db` (its `-wal` and `-shm` are deleted
+first); a copy with the marker means the process ended in the middle of a backup, and the live database stays. The live files
+are in the backup too, because the Supervisor runs no `backup_pre` for a stopped app, whose files are consistent as they
+are. A copy that fails `quick_check` stops the start with an error. A failing `backup_pre` fails the app's backup.
 
 ---
 

@@ -18,7 +18,8 @@
 #      Supervisor token is refused by the Supervisor with 403 (panel_admin)
 #   6. the direct port is off by default and the documented opt-in (the Network option 8080/tcp) opens it:
 #      /readyz is 200 on it
-#   7. backup, uninstall, install, start (a new secret.key), restore: secret.key is the original again, /healthz is 200
+#   7. backup, uninstall, install, start (a new secret.key), restore: secret.key is the original again, /healthz is 200; the app is not restarted for the backup and starts
+#      with the backup's database copy after the restore
 # Every wait is bounded. No secrets: the passwords below are fake and the container is deleted at the end. Core's own
 # Supervisor token is only used inside the Core container (tools/ha-app-ingress-check.py), never printed or written.
 # A failed run ends with one line "ha-app-devcontainer-test: FAILED in phase <name>" (also when `set -e`, the
@@ -240,10 +241,15 @@ step "7. backup, uninstall, install, restore"
 # --raw-json: the CLI's YAML output quotes a string that YAML would read as a number (a slug like 03148410 or
 # 123456e7), so scraping "slug:" handed the restore a slug with literal quotes: "Backup does not exist" (#833).
 # stderr stays out of the JSON and is only shown on failure.
+running_since=$(started_at)
 out=$(ha backups new --app local_tasmofleet --name ci-roundtrip --raw-json 2>"$work/backup.err") ||
 	fail "backup failed: $out $(cat "$work/backup.err")"
 slug=$(jq -er .data.slug <<<"$out") || fail "no backup slug in: $out"
 [ -n "$slug" ] || fail "no backup slug in: $out"
+# hot (#444): the app was not stopped, and backup_post removed the database copy
+[ "$(started_at)" = "$running_since" ] || fail "the app was restarted for the backup"
+left=$(docker exec "$name" ls -d "$data/ha-backup" 2>/dev/null || true)
+[ -z "$left" ] || fail "the database copy is still there after the backup: $left"
 ha apps uninstall local_tasmofleet >/dev/null || fail "uninstall failed"
 phase reinstall
 retry 300 ha apps install local_tasmofleet || fail "second install failed"
@@ -263,4 +269,6 @@ after=$(keyhash)
 echo "secret.key sha256 fresh: $fresh"
 echo "secret.key sha256 after restore: $after"
 [ "$after" = "$before" ] || fail "restore did not bring back the original secret.key"
-echo "ok: config accepted, install, option applied, ingress and watchdog, owner and non-administrator, direct port opt-in, backup/restore round trip"
+ha apps logs local_tasmofleet >"$work/restored.log" 2>&1 || true
+grep -q 'restored from a Home Assistant backup' "$work/restored.log" || fail "the app did not start with the database copy of the backup"
+echo "ok: config accepted, install, option applied, ingress and watchdog, owner and non-administrator, direct port opt-in, hot backup/restore round trip"

@@ -72,7 +72,6 @@ Settings live in TasmoFleet's own database (System settings page), not in this a
 ## What is still manual
 
 - The device networks, the firmware base URL and the MQTT broker (see First setup above) are entered by hand.
-- Backups of the app are cold (below); a database snapshot while the app runs follows with the Supervisor integration.
 - The app is not published: install it from a local folder (a copy of this folder next to your other local apps).
 
 ## Configuration
@@ -89,10 +88,9 @@ TasmoFleet itself. The full variable reference is in
 ## Data and backups
 
 All data (database, encryption key, firmware cache, device backups) is in the app's private `/data`
-and is part of every Home Assistant backup. The app backup is **cold**: the app is stopped while the
-backup runs, so the database is copied consistently. If a firmware update is running at that moment it
-is interrupted and picked up again after the restart; TasmoFleet checks the device before it acts and
-never repeats the upgrade command blindly. Avoid starting a backup while an update runs.
+and is part of every Home Assistant backup. TasmoFleet keeps running while the backup is made: it writes a
+consistent copy of its database for the backup first and removes it afterwards, so a firmware update that runs at
+that moment goes on. After a restore the first start uses that copy.
 
 Restoring a backup restores the encryption key with the database, so stored device passwords keep
 working.

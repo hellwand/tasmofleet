@@ -5,6 +5,7 @@
 //	tasmofleet import tasmoadmin [--dry-run] <dir> import devices.csv + MyConfig.json
 //	tasmofleet settings export|import <file>      operational settings and policy rules as JSON (automated setups)
 //	tasmofleet sessions revoke [--user <name>]    end every web session, or one user's
+//	tasmofleet db snapshot [--remove]             consistent database copy for a Home Assistant backup (backup_pre, backup_post)
 //	tasmofleet healthcheck                        GET /healthz on the local listener (container HEALTHCHECK)
 //	tasmofleet version [--full]                   the version; --full adds the build stamp (commit)
 //
@@ -21,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -28,6 +30,8 @@ import (
 	"github.com/hellwand/tasmofleet/internal/app"
 	"github.com/hellwand/tasmofleet/internal/config"
 	"github.com/hellwand/tasmofleet/internal/datalock"
+	"github.com/hellwand/tasmofleet/internal/snapshot"
+	"github.com/hellwand/tasmofleet/internal/store"
 )
 
 // version is set by the build (-ldflags "-X main.version=...").
@@ -70,6 +74,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		return importCmd(ctx, args, stdout)
 	case "settings":
 		return settingsCmd(ctx, args, stdin, stdout)
+	case "db":
+		return dbCmd(ctx, args, stdout)
 	case "sessions":
 		return sessionsCmd(ctx, args, stdout)
 	default:
@@ -96,7 +102,35 @@ func serve(ctx context.Context, cfg config.Config) error {
 		log, _ := app.NewLogger(cfg)
 		log.Warn("the data dir's file system does not support locking; a second server on it will not be refused", "dir", cfg.DataDir)
 	}
+	restored, err := snapshot.FinishHotBackup(ctx, cfg.DataDir, store.CheckDatabase)
+	if err != nil {
+		return err
+	}
+	if restored {
+		log, _ := app.NewLogger(cfg)
+		log.Info("restored from a Home Assistant backup: the database copy made for the backup is in use now")
+	}
 	return app.Run(ctx, cfg)
+}
+
+// dbCmd is what Home Assistant's Supervisor calls around a backup of the running app (config.yaml, #444).
+func dbCmd(ctx context.Context, args []string, stdout io.Writer) error {
+	usage := errors.New("usage: tasmofleet db snapshot [--remove]")
+	if len(args) == 0 || args[0] != "snapshot" || len(args) > 2 || len(args) == 2 && args[1] != "--remove" {
+		return usage
+	}
+	cfg, err := config.Load(os.Environ())
+	if err != nil {
+		return err
+	}
+	if len(args) == 2 {
+		return snapshot.EndHotBackup(cfg.DataDir)
+	}
+	if err := snapshot.BeginHotBackup(ctx, cfg.DataDir, store.CopyDatabase); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, "database copy written to", filepath.Join(cfg.DataDir, snapshot.HotDirName))
+	return nil
 }
 
 // openServices loads the configuration and opens the data directory, like
