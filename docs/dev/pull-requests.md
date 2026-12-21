@@ -60,7 +60,7 @@ A merge train lands several PRs with one `required` run and one fast-forward pus
   on the tip; that run is what the ruleset checks when the maintainer pushes the tip to `main`.
 - **Closing the members:** after the push GitHub marks as merged every PR whose head commit is now in `main` (stacked members
   and the tip). A member whose commits were cherry-picked got new commit ids and stays open: the maintainer closes it with a
-  link to the tip PR, and `tools/wt.sh done` still recognises its branch by patch (see below).
+  link to the tip PR and deletes its branch on origin (GitHub deletes only the branches of merged PRs), and `tools/wt.sh done` still recognises its branch by patch (see below).
 - **The release commit** is not a member: it goes into its own release PR after the train has landed ([releasing](releasing.md)).
 
 ## Security alerts and advisories
@@ -75,6 +75,23 @@ is in [releasing](releasing.md).
 
 ## Branches and worktrees
 
+### Names
+
+A branch name says what the branch is for, and its worktree has the same name: `.claude/worktrees/<branch>`.
+
+| Branch | For | Example |
+| --- | --- | --- |
+| `<type>-<issue>-<slug>` | a change; type is `feat`, `fix`, `docs`, `ci`, `chore`, `refactor` or `test`. Without an issue the number is left out | `feat-1732-group-by-location`, `fix-nightly-0620` |
+| `train-<NNNN>` | the merge train of a version, digits without dots | `train-0660` for 0.66.0 |
+| `release-<NNNN>` | the release PR of a version | `release-0660` |
+| `renovate/<group>` | made by Renovate, name left as it is | `renovate/go-modules` |
+| `claude/<name>` | made by the Claude app for a session, name left as it is. A session that starts a change of its own makes a branch with `tools/wt.sh new` | `claude/project-thread-3hmxpr` |
+
+Lower case letters, digits and hyphens; no slash, no dot. `tools/wt.sh new` refuses any other name for a new branch.
+Outside contributors name the branches of their forks as they like. Tags stay `v<version>`.
+
+### Cleaning up
+
 After a pull request is merged into `main`, its branch is deleted on origin and the
 local worktree and branch are removed. Before deleting, check containment:
 `git cherry origin/main <branch>` shows only `-` lines, or the branch's diff against
@@ -82,7 +99,7 @@ local worktree and branch are removed. Before deleting, check containment:
 deleted silently.
 
 **The script:** `tools/wt.sh` (#775) does this, so it is not retyped in every brief. `tools/wt.sh new <topic> [base]` fetches and creates
-`.claude/worktrees/<topic>` (inside the main clone, git-ignored) on a new branch `<topic>` from `origin/main` (or `base`), without upstream; `tools/wt.sh list` shows every worktree with
+`.claude/worktrees/<topic>` (inside the main clone, git-ignored) on a new branch `<topic>` from `origin/main` (or `base`), without upstream, and takes only a name of the scheme above; `tools/wt.sh list` shows every worktree with
 branch, head and whether its branch is contained in `origin/main`; `tools/wt.sh done <topic>` removes the worktree and the local branch only when
 the tree is clean (untracked files count) and every commit of the branch has its patch on `origin/main` (`git cherry`, so a rebase or a
 cherry-picked merge train counts although the commit ids differ, where `git branch -d` refuses). Otherwise it lists what is missing and removes

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Create, list and remove the git worktree of a change (#775).
 #
-#   tools/wt.sh new <topic> [base]   .claude/worktrees/<topic> on a new branch <topic> from base (default origin/main), after a fetch
+#   tools/wt.sh new <topic> [base]   .claude/worktrees/<topic> on a new branch <topic> from base (default origin/main), after a fetch;
+#                                    <topic> follows the naming scheme of docs/dev/pull-requests.md ("Names")
 #   tools/wt.sh list                 every worktree with its branch, head and whether the branch is contained in origin/main
 #   tools/wt.sh done <topic>         remove the worktree and the local branch <topic>, only when it is safe
 #
@@ -53,6 +54,12 @@ valid_topic() {
 	[[ $1 =~ ^[a-z0-9][a-z0-9._-]*$ ]] && git check-ref-format --branch "$1" >/dev/null 2>&1
 }
 
+# The naming scheme for new branches (docs/dev/pull-requests.md, "Names"). Only `new` asks for it: `done` must still
+# remove a branch from before the scheme.
+in_scheme() {
+	[[ $1 =~ ^(feat|fix|docs|ci|chore|refactor|test)(-[0-9]+)?-[a-z][a-z0-9]*(-[a-z0-9]+)*$ || $1 =~ ^(train|release)-[0-9]{4,}$ ]]
+}
+
 # Commits of $1 (a commit id) that are not on origin/main, one "<short sha> <subject>" per line.
 # git cherry marks a commit "-" when a commit with the same patch id is on origin/main (rebase, cherry-pick),
 # "+" when none is. Empty output: everything is contained (also for a branch without commits of its own).
@@ -75,6 +82,10 @@ cmd_new() {
 	[ $# -ge 1 ] && [ $# -le 2 ] || usage
 	valid_topic "$topic" || {
 		echo "wt: invalid topic '$topic' (lower case letters, digits, . _ -; a valid branch name)" >&2
+		exit 2
+	}
+	in_scheme "$topic" || {
+		echo "wt: '$topic' is not in the naming scheme: <type>-<issue>-<slug> (type: feat fix docs ci chore refactor test; leave the issue out when there is none), train-<NNNN> or release-<NNNN> (0.66.0 is 0660)" >&2
 		exit 2
 	}
 	local path
