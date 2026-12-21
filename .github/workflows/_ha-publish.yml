@@ -84,6 +84,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: ha-apps
+    # One release at a time writes; tools/ha-app-render.sh refuses to go back to an older version.
+    concurrency:
+      group: ha-apps
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:

@@ -14,6 +14,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 src=$root/deploy/homeassistant
 [ "$(grep -c '^version: "dev"$' "$src/tasmofleet/config.yaml")" = 1 ] || { echo "config.yaml has no line version: \"dev\"" >&2; exit 1; }
 grep -q "^## ${version//./\\.}\( \|$\)" "$root/CHANGELOG.md" || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+# Running the job of an older release again must not offer everybody a downgrade.
+there=$(sed -n 's/^version: "\([0-9.]*\)"$/\1/p' "$dest/tasmofleet/config.yaml" 2>/dev/null || true)
+if [ -n "$there" ] && [ "$there" != "$version" ] && [ "$(printf '%s\n' "$there" "$version" | sort -V | tail -n 1)" = "$there" ]; then
+  echo "the app repository already has $there, which is newer than $version" >&2
+  exit 1
+fi
 
 rm -rf "$dest/tasmofleet"
 cp -R "$src/tasmofleet" "$dest/tasmofleet"
