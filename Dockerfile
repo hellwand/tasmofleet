@@ -18,7 +18,7 @@
 
 ARG GO_VERSION=1.27
 ARG DECODER_PLATFORM=linux/amd64
-ARG DECODER_VERSION=v16.0.0
+ARG DECODER_VERSION=v16.1.0
 ARG DECODER_SHA256=b92b8465fec5a940306cb24becb1365c0b4e56fd6695445a890ff4aec6287d6c
 ARG DECODER_ARM64_URL=https://github.com/nofuturekid/tasmota-decode-config/releases/download/v16.0.0-arm64/decode-config-ubuntu-24.04-arm64.tar.gz
 ARG DECODER_ARM64_SHA256=c07905137556a9fdb7eb3443d216ec92f549a8115ada0723a5ce42d1d3efdee1

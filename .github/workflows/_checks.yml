@@ -101,7 +101,7 @@ jobs:
           mtimes: "true"
       - name: install decode-config (pinned, verified)
         env:
-          DECODER_VERSION: v16.0.0
+          DECODER_VERSION: v16.1.0
           DECODER_SHA256: b92b8465fec5a940306cb24becb1365c0b4e56fd6695445a890ff4aec6287d6c
         run: |
           set -eu
