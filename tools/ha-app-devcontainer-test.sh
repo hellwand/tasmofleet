@@ -62,18 +62,19 @@ fail() {
 
 dump() {
 	echo "---- diagnostics (last lines) ----" >&2
-	docker exec "$name" docker ps -a --format '{{.Names}} {{.Status}}' 2>&1 | tail -15 >&2 || true
 	# When the Supervisor's container was never created (#1291) only these say why: the images that arrived, whether
 	# supervisor_run still runs, and what it and the bootstrap printed. A run past that phase does not need them.
 	if [ "$current_phase" = "Supervisor ready" ]; then
-		docker exec "$name" docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' 2>&1 | tail -15 >&2 || true
-		docker exec "$name" pgrep -af supervisor_run >&2 || echo "supervisor_run is not running any more" >&2
 		for f in devcontainer_bootstrap supervisor_run; do
 			echo "-- $f" >&2
-			docker exec "$name" tail -n 60 "/tmp/$f.log" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' >&2 || true
+			timeout 20 docker exec "$name" tail -n 60 "/tmp/$f.log" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' >&2 || true
 		done
+		timeout 20 docker exec "$name" pgrep -af supervisor_run >&2 || echo "supervisor_run was not found" >&2
+		# last: these hang when the inner Docker does
+		timeout 20 docker exec "$name" docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' 2>&1 | tail -15 >&2 || true
 	fi
-	docker exec "$name" docker logs --tail 40 hassio_supervisor 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -40 >&2 || true
+	timeout 20 docker exec "$name" docker ps -a --format '{{.Names}} {{.Status}}' 2>&1 | tail -15 >&2 || true
+	timeout 20 docker exec "$name" docker logs --tail 40 hassio_supervisor 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -40 >&2 || true
 	ha apps logs local_tasmofleet 2>&1 | tail -25 >&2 || true
 }
 
@@ -140,7 +141,8 @@ docker run -d --name "$name" --privileged \
 	--tmpfs /tmp "$devimage" >/dev/null
 retry 120 docker exec "$name" docker info || fail "the inner Docker did not start within 120 s"
 phase "Supervisor ready"
-docker exec -u vscode -e WORKSPACE_DIRECTORY=/mnt/supervisor/apps/local/ws "$name" bash -c 'devcontainer_bootstrap > /tmp/devcontainer_bootstrap.log 2>&1' || echo "devcontainer_bootstrap failed, going on" >&2
+# through bash: the file has no exec bit
+docker exec -u vscode -e WORKSPACE_DIRECTORY=/mnt/supervisor/apps/local/ws "$name" bash -c 'bash devcontainer_bootstrap > /tmp/devcontainer_bootstrap.log 2>&1' || echo "devcontainer_bootstrap failed, going on" >&2
 docker exec -d -u vscode -e WORKSPACE_DIRECTORY=/mnt/supervisor/apps/local/ws -e SUPERVISOR_CHANNEL="$channel" \
 	"$name" bash -c 'timeout 1500 supervisor_run > /tmp/supervisor_run.log 2>&1'
 retry "$supervisor_limit" ha store reload || fail "the Supervisor did not come up within $supervisor_limit s"

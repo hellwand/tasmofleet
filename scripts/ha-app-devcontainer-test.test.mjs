@@ -264,8 +264,8 @@ test("a Supervisor that never comes up shows the bootstrap and supervisor_run lo
   assert.match(r.stderr, /FAIL: the Supervisor did not come up within 0 s/);
   assert.match(r.stderr, /fake line of \/tmp\/devcontainer_bootstrap\.log/);
   assert.match(r.stderr, /fake line of \/tmp\/supervisor_run\.log/);
-  assert.match(r.stderr, /supervisor_run is not running any more/);
-  assert.match(r.docker, /bash -c devcontainer_bootstrap > \/tmp\/devcontainer_bootstrap\.log/);
+  assert.match(r.stderr, /supervisor_run was not found/);
+  assert.match(r.docker, /bash -c bash devcontainer_bootstrap > \/tmp\/devcontainer_bootstrap\.log/);
 });
 
 // TERM hits the script in one of two places: while the retry loop sleeps between two attempts, or while a retried
