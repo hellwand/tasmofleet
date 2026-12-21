@@ -132,4 +132,9 @@ func TestDeviceListShowsWhatTheLocationTileCounts(t *testing.T) {
 	if res, _ := e.do(t, "GET", "/devices?chip=raised", "operator", nil); res.StatusCode == 200 {
 		t.Error("a status that cannot be read shows an empty list, as if all were well")
 	}
+	fs.err = nil
+	e = setupWith(t, func(d *Deps) { d.FleetStatus = fs; d.Policy = &policyReadFails{err: errors.New("disk")} })
+	if res, _ := e.do(t, "GET", "/devices?chip=raised", "operator", nil); res.StatusCode == 200 {
+		t.Error("without the policy report a device off policy is missing from the filter, and nothing says so")
+	}
 }

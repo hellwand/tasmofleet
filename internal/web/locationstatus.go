@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -66,6 +67,9 @@ func (h *handler) locationTiles(ctx context.Context, base string, rows []deviceR
 func (h *handler) annotateStatus(ctx context.Context, rows []deviceRow, locs []model.Location, f fleetFacts) error {
 	if h.d.FleetStatus == nil {
 		return nil
+	}
+	if h.d.Policy != nil && !f.HasPolicy { // as in locationTiles
+		return errors.New("the policy report cannot be read")
 	}
 	devs := make([]model.Device, len(rows))
 	for i, r := range rows {

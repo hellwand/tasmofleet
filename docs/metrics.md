@@ -41,7 +41,7 @@ Exported only while **Device names in the metrics** is on, because they carry th
 | `tasmofleet_location_status{location,id,status}`  | 1 for the status of the location, 0 for the others                                     |
 | `tasmofleet_location_devices{location,id,status}` | how many of its production devices have that status; development and lab are left out  |
 
-A location without a production device has no series. `id` stays when a location is renamed.
+As for `tasmofleet_status`, a device with an available firmware update and nothing else is `ok`. A location without a production device has no series. `id` stays when a location is renamed.
 
 ```promql
 # A location is critical
