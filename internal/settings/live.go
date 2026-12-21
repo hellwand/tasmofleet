@@ -55,8 +55,8 @@ func curatedKey(k string) (string, bool) {
 
 // ParseReply extracts policy-relevant settings from an MQTT message payload
 // the device published on its own: stat/<topic>/STATUS (the Status object),
-// STATUS3, and RESULT messages that answer a single setting command, whoever
-// sent it. Anything else yields nil. Values are normalised like Read.
+// STATUS3, and RESULT messages (with SetOption4 1: stat/<topic>/<COMMAND>) that
+// answer a single setting command, whoever sent it. Anything else yields nil. Values are normalised like Read.
 func ParseReply(payload []byte) map[string]string {
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(payload, &obj) != nil || len(obj) != 1 {
