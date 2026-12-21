@@ -624,7 +624,7 @@ func TestNewsDotOnlyWithNews(t *testing.T) {
 // status bar carries it on every page (#307, it left the top bar); the drawer keeps its own.
 func TestShellShowsTheVersionAsChangelogLink(t *testing.T) {
 	d := admin()
-	d.Base, d.Version = "/tf", "0.15.2+edge (0123456789ab)"
+	d.Base, d.Version = "/tf", "0.15.2-edge (0123456789ab)"
 	got := render(t, d)
 	if n := strings.Count(got, `<a class="sb-i sb-ver" href="/tf/whats-new"`); n != 1 {
 		t.Fatalf("version links in the status bar = %d, want 1", n)
@@ -632,7 +632,7 @@ func TestShellShowsTheVersionAsChangelogLink(t *testing.T) {
 	if n := strings.Count(got, `<a class="ver" href="/tf/whats-new"`); n != 1 || strings.Contains(between(got, `<header class="top">`, `</header>`), `class="ver"`) {
 		t.Fatalf("version links in the drawer = %d, want 1 (and none in the top bar)", n)
 	}
-	if !strings.Contains(got, ">0.15.2+edge (0123456789ab)</a>") || strings.Contains(got, `href="/tf/whats-new" target`) {
+	if !strings.Contains(got, ">0.15.2-edge (0123456789ab)</a>") || strings.Contains(got, `href="/tf/whats-new" target`) {
 		t.Error("the link must carry the version and stay in the same tab")
 	}
 	d.Version = ""

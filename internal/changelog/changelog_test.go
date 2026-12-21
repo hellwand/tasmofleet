@@ -174,7 +174,7 @@ func TestNewSince(t *testing.T) {
 	}
 }
 
-// Why: a build that is not a release tag must still say which release it is based on, so a bug
+// Why: a build that is not a release tag must still say which release it belongs to, so a bug
 // report with "edge" or "dev" can be placed. The base is the newest released heading of the
 // embedded changelog (Unreleased never counts); builds that already carry a base stay as they are.
 func TestDisplayVersion(t *testing.T) {
@@ -183,9 +183,10 @@ func TestDisplayVersion(t *testing.T) {
 		{"release tag build, nothing to add", "v0.15.2", "v0.15.2"},
 		{"image stamped from a tag has no v", "0.10.1", "0.10.1"},
 		// #436: GitHub shows 7 characters, so the UI and the log do too; the image tag keeps its 12
-		{"CI edge image: base plus the 7-character commit", "edge-0123456789ab", "0.10.1+edge (0123456)"},
-		{"CI pull request image", "pr-0123456789ab", "0.10.1+pr (0123456)"},
-		{"a hash that is already short stays as it is", "edge-0123456", "0.10.1+edge (0123456)"},
+		// #1787: an edge image after 0.64.0 said "0.64.0+edge" and was taken for the old release
+		{"CI edge image: pre-release of the next minor with the 7-character commit", "edge-0123456789ab", "0.11.0-edge (0123456)"},
+		{"CI pull request image", "pr-0123456789ab", "0.11.0-pr (0123456)"},
+		{"a hash that is already short stays as it is", "edge-0123456", "0.11.0-edge (0123456)"},
 		{"git describe between releases already has base and hash", "v0.10.1-3-gabc1234", "v0.10.1-3-gabc1234"},
 		{"git describe of a dirty tree", "v0.10.1-3-gabc1234-dirty", "v0.10.1-3-gabc1234-dirty"},
 		{"plain docker build has no git history", "dev", "0.10.1+dev"},

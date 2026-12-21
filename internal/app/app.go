@@ -84,7 +84,7 @@ func (a *runtime) tlsConfig(ctx context.Context) (*tls.Config, error) {
 var Version = "dev"
 
 // DisplayVersion is Version as the UI (header, About) and the startup log show it: a build
-// without a release tag gets the release it is based on (changelog.DisplayVersion).
+// without a release tag names the release it belongs to (changelog.DisplayVersion).
 func DisplayVersion() string { return changelog.DisplayVersion(Version, changelog.Embedded()) }
 
 // shutdownGrace bounds the wait for in-flight requests.

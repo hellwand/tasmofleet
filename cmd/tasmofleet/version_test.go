@@ -35,8 +35,8 @@ func TestVersionFullPrintsTheBuildStamp(t *testing.T) {
 	if err := run(context.Background(), []string{"version", "--full"}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
-	want := changelog.Latest(changelog.Embedded()) + "+edge (0123456)\nbuild edge-0123456789ab\n"
-	if out.String() != want {
+	want := changelog.DisplayVersion(version, changelog.Embedded()) + "\nbuild edge-0123456789ab\n"
+	if out.String() != want || !strings.Contains(want, "-edge (0123456)") {
 		t.Fatalf("version --full printed %q, want %q", out.String(), want)
 	}
 }

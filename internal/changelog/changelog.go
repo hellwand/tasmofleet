@@ -5,6 +5,7 @@
 package changelog
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -201,17 +202,20 @@ var ciBuild = regexp.MustCompile(`^(edge|pr)-([0-9a-f]{7,40})$`)
 
 // DisplayVersion is the version as the UI and the log show it. A release build (v0.15.2, 0.15.2)
 // and a git describe string (v0.15.2-3-gabc1234) already name their release and stay as they
-// are. Builds without one get the newest released heading of rels as base: the CI images
-// edge-<sha> and pr-<sha> become "0.15.2+edge (<sha7>)" (the commit abbreviated to 7 characters, as
-// GitHub shows it; the stamp itself keeps its length), and "dev" (a plain docker build without
-// git history) "0.15.2+dev". Anything else, and a changelog without a release, is shown as given.
+// are. The CI images edge-<sha> and pr-<sha> are built from what comes after the newest released
+// heading of rels, so they read as a pre-release of the next minor version: "0.16.0-edge (<sha7>)"
+// (#1787; the commit abbreviated to 7 characters, as GitHub shows it; the stamp itself keeps its
+// length). "dev" (a plain docker build without git history, which can also be a release's source
+// archive) names the release it is based on: "0.15.2+dev". Anything else, and a changelog without a
+// release, is shown as given.
 func DisplayVersion(raw string, rels []Release) string {
 	base := Latest(rels)
-	if base == "" {
+	v, ok := parse(base)
+	if !ok {
 		return raw
 	}
 	if m := ciBuild.FindStringSubmatch(raw); m != nil {
-		return base + "+" + m[1] + " (" + m[2][:7] + ")" // 7 characters, like GitHub (#436)
+		return fmt.Sprintf("%d.%d.0-%s (%s)", v[0], v[1]+1, m[1], m[2][:7]) // 7 characters, like GitHub (#436)
 	}
 	if raw == "dev" {
 		return base + "+dev"
