@@ -436,10 +436,26 @@ func mqttComp(state string) aboutComp {
 	return aboutComp{Name: "MQTT broker", Detail: "Not configured · devices are polled over HTTP", State: "Off", Tone: "neutral"}
 }
 
-// decoderComp is the backup decoder row: without decode-config backups keep only the raw file.
-func decoderComp(version string) aboutComp {
-	if version == "" {
-		return aboutComp{Name: "Backup decoder", Detail: "Not available · backups keep the raw .dmp file only: no decoded JSON, no comparison", State: "Missing", Tone: "warn"}
+// decoderComp is the backup decoder row: without decode-config backups keep only the raw file. own: it is the
+// person's file in the data folder; problem is what is wrong with that file (#1777).
+func decoderComp(version string, own bool, problem string) aboutComp {
+	c := aboutComp{Name: "Backup decoder", Detail: "decode-config " + version + " · built in", State: "Healthy", Tone: "ok"}
+	switch {
+	case version == "":
+		c.Detail, c.State, c.Tone = "Not available · backups keep the raw .dmp file only: no decoded JSON, no comparison", "Missing", "warn"
+	case own:
+		c.Detail = "decode-config " + version + " · your own file in the data folder"
 	}
-	return aboutComp{Name: "Backup decoder", Detail: "decode-config " + version + " available", State: "Healthy", Tone: "ok"}
+	switch {
+	case problem == "":
+		return c
+	case own:
+		c.Detail += " · " + problem
+	default:
+		c.Detail += " · your own file in the data folder is not used: " + problem
+	}
+	if version != "" {
+		c.State, c.Tone = "Check", "warn"
+	}
+	return c
 }

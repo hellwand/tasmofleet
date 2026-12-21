@@ -21,7 +21,7 @@ type DBInfoer interface {
 // does not have are left out. Every row comes from state the services already hold; nothing
 // here contacts a device or upstream.
 func (h *handler) aboutComps(r *http.Request) []aboutComp {
-	comps := []aboutComp{mqttComp(h.d.MQTT()), decoderComp(h.d.DecoderVersion)}
+	comps := []aboutComp{mqttComp(h.d.MQTT()), decoderComp(h.d.DecoderVersion, h.d.DecoderOwn, h.d.DecoderProblem)}
 	now := h.d.Clock.Now()
 	if sr, ok := h.d.Firmware.(firmware.StatusReporter); ok {
 		comps = append(comps, feedComp(sr.IndexStatus(), now))

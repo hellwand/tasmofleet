@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -152,6 +151,8 @@ type runtime struct {
 	buildLinks      buildLinker     // which build profile a device runs (#897); nil in tests that do not need it
 	devLocks        *devlock.Locks
 	decoder         string // decode-config version, "" if unavailable
+	decoderOwn      bool   // it is the person's own file in the data folder (setupDecoder)
+	decoderProblem  string // why that file is not used, or should not be; "" when all is well
 	dec             backup.Decoder
 	authSvc         *auth.Service
 	pages           *web.Pages // sign-in and account pages; Handler attaches the app shell
@@ -497,29 +498,6 @@ func (a *runtime) onMQTTSeen(id model.DeviceID, topic string) {
 	a.log.Warn("record MQTT capability: the device kept changing, not recorded", "device", id)
 }
 
-// setupDecoder finds out whether decode-config is usable and which version it is.
-func (a *runtime) setupDecoder(ctx context.Context) error {
-	cfg := a.cfg
-	if cfg.DecoderPath == "" {
-		return nil
-	}
-	if _, err := os.Stat(cfg.DecoderPath); err != nil {
-		a.log.Info("decode-config not found; backups keep the raw dump only", "path", cfg.DecoderPath)
-		return nil //nolint:nilerr // a missing decoder is optional, not an error
-	}
-	tmp := filepath.Join(cfg.DataDir, "tmp")
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		return fmt.Errorf("decoder temp dir: %w", err)
-	}
-	d := backup.NewExecDecoder(cfg.DecoderPath, tmp)
-	if v, err := d.Version(ctx); err == nil {
-		a.decoder, a.dec = v, d
-	} else {
-		a.log.Warn("decode-config is not usable; backups keep the raw dump only", "path", cfg.DecoderPath, "err", err)
-	}
-	return nil
-}
-
 // logStarting is the first info line: the running version, readable without the image tag (#73).
 func (a *runtime) logStarting() {
 	dec := a.decoder
@@ -844,7 +822,7 @@ func (a *runtime) webDeps(guard web.Guard) web.Deps {
 	deps := web.Deps{
 		Guard: guard, Inventory: a.svc.Inventory, Locations: a.svc.Inventory, Health: a.tracker, ProbeHTTP: a.probeHTTP, Stability: a.svc.Store, Backups: a.backups,
 		Prober: a.svc.Prober, DeviceNames: a.svc.Store, BuildMemory: a.svc.Store, BuildLinks: a.svc.Store, FWReach: a.fwReach, MQTTPasswords: a.svc.Store, History: a.svc.Store, Audit: a.svc.Store, Recorder: a.svc.Audit,
-		Jobs: a.svc.Store, Batches: a.svc.Store, Artifacts: a.svc.Store, Prefs: a.svc.Store, Principals: a.svc.Store, Database: a.svc.Store, Hub: a.svc.Hub, Version: DisplayVersion(), DecoderVersion: a.decoder, MQTT: mqttState,
+		Jobs: a.svc.Store, Batches: a.svc.Store, Artifacts: a.svc.Store, Prefs: a.svc.Store, Principals: a.svc.Store, Database: a.svc.Store, Hub: a.svc.Hub, Version: DisplayVersion(), DecoderVersion: a.decoder, DecoderOwn: a.decoderOwn, DecoderProblem: a.decoderProblem, MQTT: mqttState,
 		Pages: a.pages, FirmwareSource: a.fwSource, FirmwareFeed: a.fwFeed,
 	}
 	if a.brokerHost != nil {

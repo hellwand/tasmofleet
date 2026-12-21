@@ -2145,6 +2145,11 @@ of the announced size, whichever is longer.
   `--build-arg WITH_DECODER=false` builds a slim image.
 - Two decoder versions name and size some settings differently. The check after a restore compares a fresh backup with
   the restored one; when another decoder version made the stored copy, the restored dump is decoded again first (#1774).
+- A person's own decoder (#1777): an executable `<DATA_DIR>/decode-config` is used instead of `TASMOFLEET_DECODER_PATH`, so a new
+  Tasmota version need not wait for a release. It is looked for once, at the start. One that cannot run leaves the
+  built-in one in use; that, and a built-in one that is newer, is said in the log and in the About row. An empty
+  `TASMOFLEET_DECODER_PATH` disables both. There is no upload in the web UI: it would let every admin account run any program
+  in the container, while whoever writes the data folder already holds the database and `secret.key`.
 - Invocation: `decode-config --source <tmpfile.dmp> --output-format json` (exact flags are
   pinned by a test against the real binary in integration tests; CI installs the pinned binary
   and sets `REQUIRE_DECODER=1`, so these tests cannot silently skip). Timeout 20 s, `TMPDIR=/data/tmp`,

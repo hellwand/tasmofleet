@@ -123,6 +123,44 @@ daemon-reload`, `sudo userdel tasmofleet`. `/var/lib/tasmofleet` stays on purpos
   device credentials, `secret.key` and the backups. Delete it (`sudo rm -rf /var/lib/tasmofleet`) as a separate step,
   once you no longer need them.
 
+### Your own backup decoder
+
+TasmoFleet reads backups with [decode-config](https://github.com/tasmota/decode-config). A new Tasmota version can bring
+settings the built-in decode-config does not know yet; its backups are then kept but not decoded ("decoder outdated"). You
+need not wait for the next TasmoFleet release: put a newer decode-config into the data folder, and TasmoFleet uses it
+instead of the built-in one.
+
+1. Download the file for your machine from the
+   [decode-config releases](https://github.com/tasmota/decode-config/releases): `decode-config-ubuntu-24.04.tar.gz` on
+   amd64, `decode-config-ubuntu-24.04-arm64.tar.gz` on arm64. The macOS and Windows files do not run here.
+2. Unpack it and put the program into the data folder (the folder you mapped to `/data`; on a native install
+   `/var/lib/tasmofleet`) under the name `decode-config`, readable and executable for TasmoFleet:
+
+   ```sh
+   tar -xzf decode-config-ubuntu-24.04.tar.gz decode-config
+   sudo install -m 0755 decode-config "<data folder>/decode-config"
+   ```
+
+   With a Docker volume instead of a folder: `chmod 755 decode-config`, then
+   `docker cp decode-config tasmofleet:/data/decode-config`.
+
+3. Restart TasmoFleet. It looks for the file only at the start, so restart it after every change of the file too.
+4. Open **System, About**. The row "Backup decoder" names the version in use and says "your own file in the data folder" or
+   "built in". The start log says the same.
+
+When the file cannot be used (not executable, for another architecture, a data folder mounted `noexec`), TasmoFleet goes on
+with the built-in decoder, and the About page and the log say why. **To go back**, delete the file and restart. Your file
+stays in use after an update of TasmoFleet; when the update brings a newer decoder, the About page tells you to
+remove yours. Backups that were made before are not decoded again.
+
+**Why there is no upload in the web UI.** The decoder is a program that runs inside TasmoFleet, next to the database, the
+encryption key and the device passwords. With an upload, every admin account, or whoever takes one over, could run any
+program there. Whoever can write into the data folder can read all of that anyway, so the file gives nobody new rights. Take
+it only from the releases linked above.
+
+An empty `TASMOFLEET_DECODER_PATH` turns decoding off, also for your own file. The Home Assistant app keeps its data in
+a folder that Home Assistant does not open to you, so it uses the built-in decoder.
+
 ### Backup decoder for a native install
 
 The archive does not contain [decode-config](https://github.com/tasmota/decode-config), the program the image uses to

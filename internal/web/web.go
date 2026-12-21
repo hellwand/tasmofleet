@@ -250,6 +250,10 @@ type Deps struct {
 
 	Version        string
 	DecoderVersion string
+	// DecoderOwn: the decoder in use is the person's own file in the data folder, not the built-in one (#1777).
+	// DecoderProblem says why that file is not in use, or that the built-in one is newer.
+	DecoderOwn     bool
+	DecoderProblem string
 	MQTT           func() string // "connected", "disconnected" or "disabled"
 	// MQTTConnectError is why the live MQTT client could not connect, for the Broker card of the settings page (#856): the
 	// classified reason of its latest failed attempt (mqttbus.ErrCertUntrusted, mqttbus.ErrCertName, ...), nil while
