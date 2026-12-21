@@ -196,6 +196,10 @@ templ (h *handler) deviceRows(d rowsData) {
 					{ " " }
 					@ui.BadgeOf(ui.BadgeData{Tone: ui.ToneWarn, Label: ui.OffPolicy(n), Class: "dv-devs", Title: "Settings of this device that differ from the policy"})
 				}
+				for _, b := range d.badges(row) {
+					{ " " }
+					@ui.BadgeOf(b)
+				}
 			</td>
 			<td data-label="Environment" class="nowrap c-env m-hide">
 				@envTag(row.Device.Environment)

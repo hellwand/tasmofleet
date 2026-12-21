@@ -248,13 +248,18 @@ test("Group by location puts each location under a heading that folds it away", 
 // Why (#1343): the dashboard answers "is everything fine out there" per place, and a click must land on that place's devices.
 test("the dashboard has a tile per location that opens its devices", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  // the device talks to another broker than its location expects: a warning with a reason (#1768)
+  await page.goto(app.url + "/devices/locations");
+  await page.getByRole("link", { name: "Edit " + place }).click();
+  await page.getByLabel("Broker host").fill("mqtt.shed.example");
+  await Promise.all([page.waitForURL(/ok=/), page.getByRole("button", { name: "Save changes" }).click()]);
   await page.goto(app.url + "/");
   const tiles = page.locator(".dash-locs .stat-tile");
   await expect(tiles).toHaveCount(2);
   await expect(tiles.first().locator(".stat-label"), "the home base first").toHaveText("Home base");
   const tile = tiles.filter({ hasText: place });
-  await expect(tile.locator(".stat-value")).toHaveText(/^(OK|Warning|Critical|Unknown)$/);
-  await expect(tile.locator(".stat-hint")).toHaveText(/^1 /);
+  await expect(tile.locator(".stat-value")).toHaveText("Warning");
+  await expect(tile.locator(".stat-hint")).toContainText("1 differs from the location");
   for (const width of [1280, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await expectNoOverflow(page, `dashboard with locations at ${width}`);
@@ -262,7 +267,14 @@ test("the dashboard has a tile per location that opens its devices", async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 });
   await shoot(page, "dashboard");
   await tile.click();
-  await expect(page).toHaveURL(/\/devices\?location=\d+$/);
+  await expect(page).toHaveURL(/\/devices\?location=\d+&chip=raised$/);
   await expect(page.locator('table[data-table="devices"] tbody tr')).toHaveCount(1);
-  await expect(row(page, moved)).toBeVisible();
+  await expect(row(page, moved)).toContainText("Off location");
+  await expect(page.locator(".dv-chips").getByRole("link", { name: /Critical or warning/ }), "the narrowed list says why it is short").toBeVisible();
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoOverflow(page, `the devices a tile counts at ${width}`); // not expectLayout: with one row it opens the row menu by script, before tables.js places it
+    await expectTableGuards(page, `the devices a tile counts at ${width}`);
+  }
+  await shoot(page, "raised");
 });

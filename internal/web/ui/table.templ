@@ -188,6 +188,8 @@ type DeviceCardData struct {
 	// badge ("1 off policy"): the words are on screen, not in a title (#1073).
 	UpdateTo   string
 	Deviations int
+	// Badges are further warnings, after the policy badge (#1768).
+	Badges []BadgeData
 	// Status (badges), Uptime and Wifi (last line), Power (the relay buttons) and Menu (row actions).
 	Status, Uptime, Wifi, Power, Menu templ.Component
 	// Stability is the "Boot loop" / "Weak Wi-Fi" badge (nil for a stable device), beside the status.
@@ -270,6 +272,9 @@ templ DeviceCard(c DeviceCardData) {
 				}
 				if c.Deviations > 0 {
 					<span class="bdg t-warn">{ OffPolicy(c.Deviations) }</span>
+				}
+				for _, b := range c.Badges {
+					@BadgeOf(b)
 				}
 			</span>
 			// the prototype's last line: "Up 19d 1h · -60 dBm", "Last seen 3h ago" (the uptime part

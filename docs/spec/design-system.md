@@ -387,7 +387,8 @@ A tile is a link to the filtered list: dot and label (`500 12.5px`), the value (
 Location tiles (#1343) are stat tiles whose value is a word: OK, Warning, Critical or Unknown in the text colour, the dot carries
 the tone, "–" where no production device is. They stand under the health bar in their own section "Locations"
 (`.dash-locs`, `.loc-grid`): columns of at least 230 px, one column on a phone and compact there like the tiles above, the value in `--fs-title-sm`, the counters as the
-hint. A long name wraps.
+hint. A long name wraps. A tile that counts a warning links to `?chip=raised`; its chip "Critical or warning" is in the list only while
+that filter is on (#1768).
 
 An info tile (device overview, rule page) is `ui.InfoTile(InfoTileData{Key, Label, Value, Tone, Word, Mask, Bar,
 BarTone, Hint, ...})`. It is not a link: label, value, hint and optionally a bar, a note beside the label ("Last

@@ -90,7 +90,7 @@ func (h *handler) deviceList(ctx context.Context, p *devicesPage) error {
 		}
 		l.Cards = append(l.Cards, ui.DeviceCardData{Group: head, GroupKey: grp,
 			ID: id, Name: row.Device.Name, Href: p.RowsData.Base + "/devices/" + id, Meta: meta, Select: p.RowsData.Select,
-			UpdateTo: row.UpdateTo, Deviations: p.RowsData.devs(row),
+			UpdateTo: row.UpdateTo, Deviations: p.RowsData.devs(row), Badges: p.RowsData.badges(row),
 			Status: h.statusCell(row.Health), Env: envTag(row.Device.Environment), Stability: stabBadge(row.Stab), Uptime: h.uptimeCell(row.Vitals),
 			Wifi: wifiCell(row.Vitals), Power: powerCellView(row.Power),
 			Menu: deviceMenu(p.RowsData.Menu(i)),

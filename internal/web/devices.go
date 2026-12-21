@@ -16,6 +16,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/auth"
 	"github.com/hellwand/tasmofleet/internal/backup"
+	"github.com/hellwand/tasmofleet/internal/fleetstatus"
 	"github.com/hellwand/tasmofleet/internal/httpx"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/restore"
@@ -66,6 +67,8 @@ type deviceRow struct {
 	NoBackup   bool   // no backup run (set by annotateBackups on the device list only)
 	// Stab is the stability verdict of an online device (annotateStability); nil = not judged.
 	Stab *stability.Result
+	// Status is what the tile of its location counts the device as (#1768), set on the device list only.
+	Status fleetstatus.Status
 	// Location is the name of the device's location (#1341), set on the device list only (devicesPageData).
 	Location string
 }
@@ -100,6 +103,14 @@ func (d rowsData) locationHref(id model.LocationID) string {
 	f := d.Filter
 	f.Loc = id
 	return d.Base + "/devices?" + d.Sort.values(f.values()).Encode()
+}
+
+// badges are the reasons of a warning beside the policy badge (#1768), none in Simple mode.
+func (d rowsData) badges(r deviceRow) []ui.BadgeData {
+	if d.Simple {
+		return nil
+	}
+	return statusBadges(r.Status)
 }
 
 // devs is how many policy deviations the row's badge counts: none in Simple mode (#1051), which leaves the badge out
@@ -366,6 +377,14 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 	if err := h.annotateBackups(r.Context(), rows); err != nil {
 		return devicesPage{}, err
 	}
+	if !v.Simple || f.Chip == chipRaised {
+		if err := h.annotateStatus(r.Context(), rows, locs, facts); err != nil {
+			if f.Chip == chipRaised { // the filter would show an empty list, as if all were well
+				return devicesPage{}, err
+			}
+			h.log.WarnContext(r.Context(), "device list: status", "err", err)
+		}
+	}
 	count := newFacetCount()
 	var shown []deviceRow
 	for _, row := range rows {
@@ -390,6 +409,9 @@ func (h *handler) devicesPageData(r *http.Request, v view) (devicesPage, error) 
 	p.Summary = h.fleetSummaryFor(r.Context(), v, rows, facts)
 	if _, ok := h.d.Backups.(BackupStorage); !ok { // nothing to filter on: no chip that is always 0
 		p.Summary.Chips = slices.DeleteFunc(p.Summary.Chips, func(c chipCount) bool { return c.Key == chipNoBackup })
+	}
+	if p.Filter.Chip != chipRaised { // reached from a location tile: offered only while it is on, so the narrowed list has a visible reason
+		p.Summary.Chips = slices.DeleteFunc(p.Summary.Chips, func(c chipCount) bool { return c.Key == chipRaised })
 	}
 	if v.Simple { // the chip's filter still works by its address (?chip=noncompliant); it is only not offered (#1051), unless it is on: then it stays, Current, so the narrowed list has a visible reason (All clears it)
 		p.Summary.Chips = slices.DeleteFunc(p.Summary.Chips, func(c chipCount) bool { return c.Key == chipNonCompliant && p.Filter.Chip != chipNonCompliant })

@@ -32,6 +32,7 @@ var simpleModeViews = []string{
 	"internal/web/devicepage.go: (*handler).identityOf",     // the broker host flag stays where the Location card is left out
 	"internal/web/devices.go: type rowsData",                // carries the flag to the policy badge
 	"internal/web/devices.go: rowsData.devs",                // the policy badge
+	"internal/web/devices.go: rowsData.badges",              // the location and backup badges (#1768)
 	"internal/web/devices.go: (*handler).devicesPageData",   // the Differs from policy chip
 	"internal/web/settings.go: (*handler).policyWants",      // the "Policy expects" hint
 	"internal/web/misc.go: (*handler).about",                // About's link to Advanced's container table

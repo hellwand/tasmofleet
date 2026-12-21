@@ -3,6 +3,7 @@
 package fleetstatus
 
 import (
+	"slices"
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/model"
@@ -52,8 +53,8 @@ const (
 	Stale
 	LocationDiffers
 	PolicyDiffers
-	Outdated
 	BackupFailed
+	Reasons // how many there are
 )
 
 // Facts is what is known of one device. A fact that is not known is false: it is no warning.
@@ -68,20 +69,30 @@ type Facts struct {
 
 	LocationDiffers bool // differs from an expected value of its location (locexpect)
 	PolicyDiffers   bool // at least one policy deviation
-	Outdated        bool // a newer stable release exists
+	Outdated        bool // a newer stable release exists: worth knowing, no reason to be anything but ok (#1768)
 	BackupFailed    bool // the newest backup attempt failed
 }
 
 // Status is the judgement of one device.
 type Status struct {
-	Level   Level
-	Reasons []Reason
-	Offline bool // offline by the rule of Critical, whatever the environment
+	Production bool // Facts.Production: only such a device counts in the level of a Group
+	Level      Level
+	Reasons    []Reason
+	Offline    bool // offline by the rule of Critical, whatever the environment
+	// Outdated is counted beside the status. One Tasmota release makes nearly every device outdated at once, and a warning
+	// for each would hide the devices that need a person (#1768).
+	Outdated bool
 }
+
+// Has says whether r is one of the reasons.
+func (s Status) Has(r Reason) bool { return slices.Contains(s.Reasons, r) }
+
+// Raises says whether the device is counted as a warning or worse at its location.
+func (s Status) Raises() bool { return s.Production && s.Level >= Warning }
 
 // Device judges one device.
 func Device(now time.Time, f Facts) Status {
-	var s Status
+	s := Status{Production: f.Production, Outdated: f.Outdated}
 	add := func(on bool, l Level, r Reason) {
 		if on {
 			s.Level = max(s.Level, l)
@@ -101,7 +112,6 @@ func Device(now time.Time, f Facts) Status {
 	add(f.State == model.HealthStale && !f.Held, Warning, Stale)
 	add(f.LocationDiffers, Warning, LocationDiffers)
 	add(f.PolicyDiffers, Warning, PolicyDiffers)
-	add(f.Outdated, Warning, Outdated)
 	add(f.BackupFailed, Warning, BackupFailed)
 	return s
 }
@@ -112,12 +122,14 @@ type Group struct {
 	Level                          Level
 	Production                     int // = OK + Warning + Critical + Unknown
 	OK, Warning, Critical, Unknown int
-	Other, OtherOffline            int // development and lab devices, and how many of them are offline
+	By                             [Reasons]int // production devices per reason; a device with two reasons counts in both
+	Outdated                       int          // production devices with a newer stable release
+	Other, OtherOffline            int          // development and lab devices, and how many of them are offline
 }
 
 // Add counts one device.
-func (g *Group) Add(production bool, s Status) {
-	if !production {
+func (g *Group) Add(s Status) {
+	if !s.Production {
 		g.Other++
 		if s.Offline {
 			g.OtherOffline++
@@ -125,6 +137,12 @@ func (g *Group) Add(production bool, s Status) {
 		return
 	}
 	g.Production++
+	if s.Outdated {
+		g.Outdated++
+	}
+	for _, r := range s.Reasons {
+		g.By[r]++
+	}
 	switch s.Level {
 	case OK:
 		g.OK++
@@ -152,7 +170,7 @@ func Top(gs []Group) Level {
 	var all Group
 	for _, g := range gs {
 		if g.Production > 0 {
-			all.Add(true, Status{Level: g.Level})
+			all.Add(Status{Production: true, Level: g.Level})
 		}
 	}
 	return all.Level

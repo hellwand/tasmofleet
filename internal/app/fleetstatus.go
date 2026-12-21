@@ -55,6 +55,26 @@ func (s *fleetStatus) Locations(ctx context.Context, devs []model.Device, deviat
 	if err != nil {
 		return nil, err
 	}
+	out := make([]locationStatus, len(locs))
+	at := map[model.LocationID]int{}
+	for i, l := range locs {
+		out[i].Location, at[l.ID] = l, i
+	}
+	judged, err := s.Devices(ctx, devs, locs, deviations)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range devs {
+		if st, ok := judged[d.ID]; ok {
+			out[at[d.LocationID]].Status.Add(st)
+		}
+	}
+	return out, nil
+}
+
+// Devices returns the status of every device in one of locs. A device of another location (deleted or added between the
+// caller's two reads) is left out: the next call has it.
+func (s *fleetStatus) Devices(ctx context.Context, devs []model.Device, locs []model.Location, deviations map[model.DeviceID]int) (map[model.DeviceID]fleetstatus.Status, error) {
 	jobs, err := s.store.ActiveJobs(ctx)
 	if err != nil {
 		return nil, err
@@ -69,19 +89,19 @@ func (s *fleetStatus) Locations(ctx context.Context, devs []model.Device, deviat
 	if s.releases != nil {
 		latest = firmware.Latest(s.releases())
 	}
-	out := make([]locationStatus, len(locs))
-	at := map[model.LocationID]int{}
-	for i, l := range locs {
-		out[i].Location, at[l.ID] = l, i
+	expect := map[model.LocationID]model.LocationExpect{}
+	for _, l := range locs {
+		expect[l.ID] = l.Expect
 	}
+	out := make(map[model.DeviceID]fleetstatus.Status, len(devs))
 	all, now := s.health(), s.now()
 	for _, d := range devs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		i, ok := at[d.LocationID]
+		want, ok := expect[d.LocationID]
 		if !ok {
-			continue // deleted or added between the two reads: the next call has it
+			continue
 		}
 		hl, ok := all[d.ID]
 		if !ok {
@@ -96,11 +116,11 @@ func (s *fleetStatus) Locations(ctx context.Context, devs []model.Device, deviat
 		f := fleetstatus.Facts{
 			Production: d.Environment != model.EnvDevelopment && d.Environment != model.EnvLab,
 			State:      hl.State, Since: hl.Since, Heard: heard, Held: busy[d.ID] || s.held(d.ID),
-			PolicyDiffers: deviations[d.ID] > 0, Outdated: !d.OTAExcluded && firmware.UpdateAvailable(latest, d.Identity),
-			LocationDiffers: s.differs(ctx, out[i].Location.Expect, d, list),
+			PolicyDiffers: deviations[d.ID] > 0, Outdated: firmware.UpdateAvailable(latest, d.Identity),
+			LocationDiffers: s.differs(ctx, want, d, list),
 			BackupFailed:    err == nil && s.backupFailed(ctx, d.ID, list),
 		}
-		out[i].Status.Add(f.Production, fleetstatus.Device(now, f))
+		out[d.ID] = fleetstatus.Device(now, f)
 	}
 	return out, nil
 }

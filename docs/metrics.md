@@ -29,7 +29,8 @@ time() - tasmofleet_backup_last_success_timestamp_seconds > 7 * 86400
 
 `tasmofleet_status{status}` is the status of the fleet: 1 for the one that holds, 0 for the others, with `status` one of
 `ok`, `warning`, `critical` and `unknown`. It is the worst status of the locations, by the rules of the dashboard's location
-tiles: only production devices count, and a device is critical once it has been offline for 5 minutes.
+tiles: only production devices count, and a device is critical once it has been offline for 5 minutes. An available
+firmware update changes no status.
 
 ## Per-location gauges
 

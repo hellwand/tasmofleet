@@ -58,7 +58,12 @@ func TestFleetStatusCollectsFacts(t *testing.T) {
 	justOff := model.Health{DeviceID: 1, State: model.HealthOffline, Since: now.Add(-time.Minute), LastSeen: now.Add(-4 * time.Minute)}
 	tenMinutes := model.Health{DeviceID: 1, State: model.HealthOffline, Since: now.Add(-10 * time.Minute), LastSeen: now.Add(-10 * time.Minute)}
 	critical := fleetstatus.Group{Level: fleetstatus.Critical, Production: 1, Critical: 1}
-	warning := fleetstatus.Group{Level: fleetstatus.Warning, Production: 1, Warning: 1}
+	critical.By[fleetstatus.Offline] = 1
+	warning := func(r fleetstatus.Reason) fleetstatus.Group {
+		g := fleetstatus.Group{Level: fleetstatus.Warning, Production: 1, Warning: 1}
+		g.By[r] = 1
+		return g
+	}
 	ok := fleetstatus.Group{Level: fleetstatus.OK, Production: 1, OK: 1}
 	unknown := fleetstatus.Group{Level: fleetstatus.Unknown, Production: 1, Unknown: 1}
 	decoded := model.Backup{ID: 9, DeviceID: 1, Kind: model.BackupDecoded, TakenAt: now.Add(-time.Hour)}
@@ -94,22 +99,19 @@ func TestFleetStatusCollectsFacts(t *testing.T) {
 			s.health = healthOf(model.Health{DeviceID: 1, State: model.HealthOffline, Since: now.Add(-time.Hour)})
 		}, unknown},
 		{"nothing heard since the start", nil, func(_ *statusFake, s *fleetStatus) { s.health = healthOf() }, unknown},
-		{"another broker than its location says", func(d *model.Device) { d.MQTTHost = "old.lan" }, nil, warning},
+		{"another broker than its location says", func(d *model.Device) { d.MQTTHost = "old.lan" }, nil, warning(fleetstatus.LocationDiffers)},
 		{"the broker is not read yet", func(d *model.Device) { d.MQTTHost = "" }, nil, ok},
 		{"a time server from the backup", nil, func(f *statusFake, _ *fleetStatus) {
 			f.locs[1].Expect.NTP, f.doc = []string{"ntp.lan"}, `{"ntp_server":["other.lan"]}`
 			f.backups = map[model.DeviceID][]model.Backup{1: {decoded}}
-		}, warning},
-		{"a newer release", nil, func(_ *statusFake, s *fleetStatus) {
+		}, warning(fleetstatus.LocationDiffers)},
+		{"a newer release is counted and changes nothing", nil, func(_ *statusFake, s *fleetStatus) {
 			s.releases = func() []firmware.Release { return []firmware.Release{{Version: "16.2.0"}} }
-		}, warning},
-		{"a newer release for a device excluded from updates: nobody could clear the warning", func(d *model.Device) { d.OTAExcluded = true }, func(_ *statusFake, s *fleetStatus) {
-			s.releases = func() []firmware.Release { return []firmware.Release{{Version: "16.2.0"}} }
-		}, ok},
+		}, fleetstatus.Group{Level: fleetstatus.OK, Production: 1, OK: 1, Outdated: 1}},
 		{"its newest backup failed", nil, func(f *statusFake, _ *fleetStatus) {
 			f.attempts = map[model.DeviceID][]model.BackupAttempt{1: {{DeviceID: 1, At: now}}}
 			f.backups = map[model.DeviceID][]model.Backup{1: {{ID: 8, DeviceID: 1, Kind: model.BackupConfigDump, TakenAt: now.Add(-time.Hour)}}}
-		}, warning},
+		}, warning(fleetstatus.BackupFailed)},
 		{"a newer backup settled the failed one", nil, func(f *statusFake, _ *fleetStatus) {
 			f.attempts = map[model.DeviceID][]model.BackupAttempt{1: {{DeviceID: 1, At: now.Add(-2 * time.Hour)}}}
 			f.backups = map[model.DeviceID][]model.Backup{1: {{ID: 8, DeviceID: 1, Kind: model.BackupConfigDump, TakenAt: now.Add(-time.Hour)}}}

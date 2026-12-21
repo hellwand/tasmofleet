@@ -51,9 +51,9 @@ func TestDevice(t *testing.T) {
 		{"a refused sign-in needs a person", with(func(f *Facts) { f.State = model.HealthAuthFailed }), Warning, []Reason{AuthFailed}},
 		{"differs from its location", with(func(f *Facts) { f.LocationDiffers = true }), Warning, []Reason{LocationDiffers}},
 		{"differs from a policy rule", with(func(f *Facts) { f.PolicyDiffers = true }), Warning, []Reason{PolicyDiffers}},
-		{"outdated firmware", with(func(f *Facts) { f.Outdated = true }), Warning, []Reason{Outdated}},
+		{"a newer release makes the whole fleet outdated at once: no warning (#1768)", with(func(f *Facts) { f.Outdated = true }), OK, nil},
 		{"failed backup", with(func(f *Facts) { f.BackupFailed = true }), Warning, []Reason{BackupFailed}},
-		{"a warning does not hide that the device is offline", off(time.Hour, func(f *Facts) { f.Outdated = true }), Critical, []Reason{Offline, Outdated}},
+		{"a warning does not hide that the device is offline", off(time.Hour, func(f *Facts) { f.PolicyDiffers = true }), Critical, []Reason{Offline, PolicyDiffers}},
 		{"a warning is known also for a device that is silent since the start", with(func(f *Facts) { f.State, f.PolicyDiffers = model.HealthUnknown, true }), Warning, []Reason{PolicyDiffers}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,9 +70,17 @@ func TestRollUp(t *testing.T) {
 	offline := func(production bool) Facts {
 		return with(func(f *Facts) { f.State, f.Since, f.Production = model.HealthOffline, now.Add(-time.Hour), production })
 	}
-	warn := with(func(f *Facts) { f.Outdated = true })
+	warn := with(func(f *Facts) { f.PolicyDiffers = true })
+	outdated := with(func(f *Facts) { f.Outdated = true })
+	both := with(func(f *Facts) { f.PolicyDiffers, f.BackupFailed, f.Outdated = true, true, true })
+	by := func(rs ...Reason) (n [Reasons]int) {
+		for _, r := range rs {
+			n[r]++
+		}
+		return n
+	}
 	unknown := with(func(f *Facts) { f.State = model.HealthUnknown })
-	labWarn := with(func(f *Facts) { f.Outdated, f.Production = true, false })
+	labWarn := with(func(f *Facts) { f.PolicyDiffers, f.Outdated, f.Production = true, true, false })
 	for _, tc := range []struct {
 		name string
 		in   []Facts
@@ -80,17 +88,19 @@ func TestRollUp(t *testing.T) {
 	}{
 		{"no device: nothing is known, so not ok", nil, Group{Level: Unknown}},
 		{"all ok", []Facts{online(), online()}, Group{Level: OK, Production: 2, OK: 2}},
-		{"the worst production device decides", []Facts{online(), warn, offline(true)}, Group{Level: Critical, Production: 3, OK: 1, Warning: 1, Critical: 1}},
+		{"the worst production device decides", []Facts{online(), warn, offline(true)}, Group{Level: Critical, Production: 3, OK: 1, Warning: 1, Critical: 1, By: by(PolicyDiffers, Offline)}},
+		{"an update for every device leaves the location ok", []Facts{outdated, outdated}, Group{Level: OK, Production: 2, OK: 2, Outdated: 2}},
+		{"a device with two reasons is one device", []Facts{both, warn}, Group{Level: Warning, Production: 2, Warning: 2, Outdated: 1, By: by(PolicyDiffers, PolicyDiffers, BackupFailed)}},
 		{"lab offline is counted, not raised", []Facts{online(), offline(false)}, Group{Level: OK, Production: 1, OK: 1, Other: 1, OtherOffline: 1}},
 		{"lab warning is not raised", []Facts{online(), labWarn}, Group{Level: OK, Production: 1, OK: 1, Other: 1}},
 		{"only lab devices: nothing here counts as production", []Facts{offline(false)}, Group{Level: Unknown, Other: 1, OtherOffline: 1}},
 		{"one unknown device beside good ones is not a green light", []Facts{online(), unknown}, Group{Level: Unknown, Production: 2, OK: 1, Unknown: 1}},
-		{"a warning outranks unknown", []Facts{unknown, warn}, Group{Level: Warning, Production: 2, Warning: 1, Unknown: 1}},
+		{"a warning outranks unknown", []Facts{unknown, warn}, Group{Level: Warning, Production: 2, Warning: 1, Unknown: 1, By: by(PolicyDiffers)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var g Group
 			for _, f := range tc.in {
-				g.Add(f.Production, Device(now, f))
+				g.Add(Device(now, f))
 			}
 			if g != tc.want {
 				t.Errorf("Group = %+v, want %+v", g, tc.want)

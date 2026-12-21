@@ -20,6 +20,7 @@ import (
 const (
 	chipOutdated     = "outdated"     // a newer stable release exists
 	chipNonCompliant = "noncompliant" // at least one policy deviation
+	chipRaised       = "raised"       // counted as a warning or worse at its location (#1768)
 	chipNoBackup     = "nobackup"     // no backup run yet (#381; the Devices, Backups tile)
 )
 
@@ -215,6 +216,8 @@ func chipMatch(chip string, r deviceRow) bool {
 		return r.Deviations > 0
 	case chipNoBackup:
 		return r.NoBackup
+	case chipRaised:
+		return r.Status.Raises()
 	}
 	return true
 }
@@ -224,6 +227,7 @@ var deviceChips = []chipCount{
 	{Key: chipOutdated, Label: wordUpdateAvailable},
 	{Key: chipNonCompliant, Label: wordDiffersFromPolicy},
 	{Key: chipNoBackup, Label: "No backup"},
+	{Key: chipRaised, Label: "Critical or warning"},
 }
 
 // summarize counts annotated rows in one pass. props are the visible
