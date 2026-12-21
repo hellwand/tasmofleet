@@ -61,7 +61,8 @@ func Load(environ []string) (Config, error) {
 		return Config{}, fmt.Errorf("config file %s: %w", file, err)
 	}
 
-	haProfile := inHomeAssistant(environ)
+	supervisorToken := supervisorToken(environ)
+	haProfile := supervisorToken != ""
 	if haProfile {
 		if err := applyHAProfile(env); err != nil {
 			return Config{}, err
@@ -69,7 +70,7 @@ func Load(environ []string) (Config, error) {
 	}
 
 	var c Config
-	c.HAProfile = haProfile
+	c.HAProfile, c.SupervisorToken = haProfile, supervisorToken
 	c.Legacy = map[string]string{}
 	c.Locked = map[string]bool{}
 	rv := reflect.ValueOf(&c).Elem()

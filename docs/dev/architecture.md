@@ -50,6 +50,7 @@ internal/changelog        CHANGELOG.md parser for the What's new page
 internal/netaddr          the one place that formats network addresses and redacts URLs (RedactURL, URLHost)
 internal/audit            audit recorder
 internal/auth             OIDC, trusted headers, local break-glass, sessions, roles
+internal/hassupervisor    the Home Assistant Supervisor's API and the version gate of the ingress listener (#444)
 internal/httpx            proxy/base-path/public-URL handling, security headers, CSRF
 internal/web              templ + HTMX UI, SSE endpoint
 internal/web/ui           templ components (page shell, design system components)
@@ -94,7 +95,8 @@ internal/notify              webhook, SMTP and Web Push notifications for finish
   details in `docs/security/web-push.md`), OIDC discovery and the SSO connection test in
   `auth` are the configured exceptions, and so is the firmware builder client in `builder` (#896: only to the
   `BUILDER_URL` an admin set with step-up, no proxy, no redirects, plain http only to a local host; spec 8.7), and so is the `healthcheck` client in `cmd/tasmofleet`,
-  which only calls the service's own loopback address).
+  which only calls the service's own loopback address), and so is `hassupervisor` (#444: only inside a Home Assistant app, only
+  to the fixed host `supervisor` with the app's own token, no proxy, no redirects).
 
 ## Generated code: templ
 

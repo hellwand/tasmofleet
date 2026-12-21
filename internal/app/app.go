@@ -34,6 +34,7 @@ import (
 	"github.com/hellwand/tasmofleet/internal/discovery"
 	"github.com/hellwand/tasmofleet/internal/firmware"
 	"github.com/hellwand/tasmofleet/internal/fwselect"
+	"github.com/hellwand/tasmofleet/internal/hassupervisor"
 	"github.com/hellwand/tasmofleet/internal/health"
 	"github.com/hellwand/tasmofleet/internal/httpx"
 	"github.com/hellwand/tasmofleet/internal/inventory"
@@ -609,6 +610,10 @@ func (a *runtime) setupAuth(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var ingressGate func(context.Context) (string, string)
+	if cfg.HAProfile {
+		ingressGate = supervisorGate(hassupervisor.NewGate(hassupervisor.New(supervisorURL, cfg.SupervisorToken), clock.Real{}), a.log)
+	}
 	s, err := auth.New(auth.Options{
 		SecretKey: key, DataDir: cfg.DataDir, Recheck: cfg.OIDCRecheck,
 		Mode:  cfg.AuthMode,
@@ -627,7 +632,7 @@ func (a *runtime) setupAuth(ctx context.Context) error {
 		LocalLogin: cfg.LocalLogin,
 		Sessions:   a.svc.Store, LocalUsers: a.svc.Store, Directory: a.svc.Store, Audit: a.svc.Audit, AuditLog: a.svc.Store,
 		Idle: cfg.SessionIdle, Max: cfg.SessionMax,
-		Pages: a.pages,
+		Pages: a.pages, IngressGate: ingressGate,
 	})
 	if err != nil {
 		return err

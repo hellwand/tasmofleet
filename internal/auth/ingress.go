@@ -87,8 +87,8 @@ func (s *Service) IngressMountPaths() []string {
 //     prevents, the row keeps the admin role (in practice indefinitely), as for single sign-on and header
 //     users whose proxy refuses them;
 //   - a Supervisor older than 2026.10.2 forwards an X-Remote-User-Groups that the client sent and has no
-//     panel_admin check, so a non-admin can claim system-admin; 2026.10.4 strips and sets the header. The
-//     minimum version is not checked here: ingress must not be offered in a published app before it is;
+//     panel_admin check, so a non-admin can claim system-admin; 2026.10.4 strips and sets the header.
+//     Options.IngressGate refuses every user with 503 until the Supervisor said it is new enough;
 //   - an administrator is a TasmoFleet admin with subject "ha:<id>"; the CSRF token is derived from it.
 //
 // Session cookies, the pre-session login cookie and header-mode identity headers are never read, not even
@@ -107,6 +107,12 @@ func (s *Service) Ingress(peer netip.Addr, anonymous ...string) func(http.Handle
 				ctx := context.WithValue(r.Context(), infoKey{}, ctxInfo{err: ErrUnauthenticated, ingress: true})
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
+			}
+			if s.o.IngressGate != nil {
+				if title, text := s.o.IngressGate(r.Context()); title != "" {
+					s.o.Pages.Message(w, r, http.StatusServiceUnavailable, MessageData{BasePath: base, Title: title, Text: text})
+					return
+				}
 			}
 			p, ok := s.ingressPrincipal(r)
 			if !ok {

@@ -11,10 +11,8 @@ Supervisor that is **not** your real Home Assistant. Never test on the household
   default (`8080/tcp: null`); the opt-in is the Network tab of the app, see its `DOCS.md`.
 - **Minimum Supervisor 2026.10.4.** A Supervisor older than 2026.10.2 forwards an `X-Remote-User-Groups` that the
   client sent and has no `panel_admin` check, so a non-administrator could claim `system-admin`; 2026.10.4 strips
-  and sets the header. `config.yaml` has no key for a minimum Supervisor and the app does not read the version, so
-  this is a **blocker for publishing the app (0.66.0, ROADMAP)**: the published description and the store
-  entry must name it, and nothing may offer the app to an older Supervisor. Until then the app is installed from a
-  local folder, and its `DOCS.md` says so.
+  and sets the header. `config.yaml` has no key for a minimum Supervisor, so the app asks the Supervisor for its
+  version and lets nobody in through the sidebar behind an older one (#444); `DOCS.md` names the minimum too.
 - Two switches belong to the installed app and are off after the install, because `config.yaml` cannot set them: **Show
   in sidebar** (`ingress_panel`; without it the app opens only from its own page, "Open web UI") and **Watchdog**
   (`watchdog`; without it the Supervisor never calls `/healthz`). `DOCS.md` tells the user to turn both on, and the

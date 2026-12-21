@@ -95,6 +95,9 @@ type Options struct {
 	// <DATA_DIR>/csrf.key, separate from secret.key) signs device cookies and header-mode CSRF tokens. Without
 	// it a random per-process key is used: both then end at restart.
 	SecretKey []byte
+	// IngressGate (optional) refuses the whole ingress listener while it returns a title: the Supervisor in front of
+	// it cannot be trusted to name the user (too old, or its version is unknown).
+	IngressGate func(context.Context) (title, text string)
 }
 
 // Service implements Authenticator for both modes plus the break-glass

@@ -43,6 +43,9 @@ type Config struct {
 	// HAProfile is true inside a Home Assistant app (SUPERVISOR_TOKEN is set): Load then reads
 	// /data/options.json and applies the app defaults (haprofile.go). It has no env tag.
 	HAProfile bool
+	// SupervisorToken is the app's own token for the Supervisor's API (SUPERVISOR_TOKEN), a secret. No env tag: only
+	// the Supervisor sets it.
+	SupervisorToken string `json:"-"`
 	// Warnings are start-up notices Load collected (for example removed
 	// settings that are still set). They have no env tag; the caller logs them.
 	Warnings []string

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -491,5 +492,32 @@ func TestStoredSessionsWithAReservedSubjectEnd(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: CookieInsecure, Value: "raw-ok"})
 	if p, err := e.svc.Principal(r); err != nil || p.Subject != "sub-alice" {
 		t.Errorf("ordinary SSO session: %+v %v, want sub-alice", p, err)
+	}
+}
+
+// Why (#444): while the Supervisor in front cannot be trusted to name the user, not even a request that says "admin"
+// may pass, and nothing about that user may be recorded. The health check must answer, or the watchdog restarts the app
+// in a loop, and a peer that is not the Supervisor learns nothing more than before.
+func TestIngressGateClosesTheListenerButNotTheHealthCheck(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, ModeLocal)
+	h := ingressChain(t, e)
+	title := "Update the Supervisor"
+	e.svc.o.IngressGate = func(context.Context) (string, string) { return title, "This one is too old." }
+	req := func(path, from string) *httptest.ResponseRecorder {
+		return serveIngress(h, ingressReq{method: http.MethodGet, path: path, from: from, hdr: haAdmin("u1")})
+	}
+	if w := req("/viewer", "172.30.32.2"); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "This one is too old.") {
+		t.Errorf("closed gate: %d %s", w.Code, w.Body)
+	}
+	if w := req("/healthz", "172.30.32.2"); w.Code != http.StatusOK {
+		t.Errorf("health check behind a closed gate: %d", w.Code)
+	}
+	if w := req("/viewer", "10.0.0.9"); w.Code != http.StatusForbidden {
+		t.Errorf("another peer: %d, want 403", w.Code)
+	}
+	title = ""
+	if w := req("/viewer", "172.30.32.2"); w.Code != http.StatusOK {
+		t.Errorf("open gate: %d %s", w.Code, w.Body)
 	}
 }

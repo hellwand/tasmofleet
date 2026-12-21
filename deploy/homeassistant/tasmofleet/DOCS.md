@@ -18,7 +18,8 @@ Supervisor integration (an app repository, update notices) is not there yet; tho
    administrators can open TasmoFleet. There is no TasmoFleet password for this way in and no sign-in page.
 3. This needs **Home Assistant Supervisor 2026.10.4 or later**. An older Supervisor does not strip the user
    headers a browser sends, so the app cannot tell an administrator from somebody who claims to be one.
-   Update the Supervisor before you install the app.
+   TasmoFleet asks the Supervisor for its version and, behind an older one, shows only a page that says to
+   update it.
 
 Home Assistant administrators can view the Users page of TasmoFleet but not change accounts there: their
 accounts belong to Home Assistant. Local TasmoFleet accounts (see the direct port below) are managed on that page by the

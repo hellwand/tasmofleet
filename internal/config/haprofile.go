@@ -47,15 +47,15 @@ var haDefaults = map[string]string{
 	"LOG_FORMAT":      "text",
 }
 
-// inHomeAssistant reports whether the process runs as a Home Assistant app. An empty token counts
-// as not set, like every other empty variable.
-func inHomeAssistant(environ []string) bool {
+// supervisorToken is the token of a Home Assistant app, empty when the process does not run as one. An empty
+// token counts as not set, like every other empty variable.
+func supervisorToken(environ []string) string {
 	for _, kv := range environ {
 		if k, v, ok := strings.Cut(kv, "="); ok && k == supervisorTokenKey && strings.TrimSpace(v) != "" {
-			return true
+			return strings.TrimSpace(v)
 		}
 	}
-	return false
+	return ""
 }
 
 // applyHAProfile fills env (key without prefix) from options.json and the profile defaults. Keys

@@ -2894,9 +2894,12 @@ direct one, for the Home Assistant sidebar. Off unless set; the Home Assistant p
   `X-Ingress-Path`, honoured from that peer only.
 - Identity from the Supervisor's headers (2026.10.4 or later; it strips copies a client sent and sets its
   own). An older Supervisor is not safe: it forwards an `X-Remote-User-Groups` that the client sent, and
-  before 2026.10.2 it has no `panel_admin` check, so a non-admin Home Assistant user can claim `system-admin`
-  and is admitted. The minimum version is not enforced in code yet; ingress must not be offered in a
-  published app until a version gate (Supervisor API) refuses older Supervisors.
+  before 2026.10.2 it has no `panel_admin` check, so a non-admin Home Assistant user can claim `system-admin`.
+  So in the Home Assistant profile the listener asks the Supervisor for its version (`GET http://supervisor/info`,
+  no permission needed in `config.yaml`; `internal/hassupervisor`) on the first request, and while the answer is an
+  older one, unreadable or missing it answers every user with 503 and a page that says what to do, asking again
+  at most every 10 s. A yes is kept until the process ends. `/healthz` stays open, so the watchdog does not
+  restart the app for it. `INGRESS_LISTEN` set by hand outside an app has no gate.
   `X-Remote-User-Id` and `X-Remote-User-Groups` (comma separated) are required, else 403 with a page that
   says to open TasmoFleet from the sidebar or update the Supervisor. The name is
   `X-Remote-User-Display-Name`, else `X-Remote-User-Name`, else the id. The subject is `ha:<id>`, a reserved
@@ -2904,7 +2907,7 @@ direct one, for the Home Assistant sidebar. Off unless set; the Home Assistant p
 - Only Home Assistant administrators (a group element exactly `system-admin`) get in, as admins (product
   decision on #209). Every other Home Assistant user gets 403 with a page that says so; the refusal is audited
   once per 10 minutes and the principals row is rewritten without a role, so jobs and Web Push of a demoted
-  admin fail closed. No outbound call to the Supervisor or Core.
+  admin fail closed. The version question is the only call to the Supervisor; none goes to Core.
 - No session and no cookie: a session cookie of the direct listener, the pre-session login cookie and a
   header-mode identity header are never read here, not even on the anonymous paths (`/healthz`, `/readyz`,
   `/static/`, `/favicon.ico`), which carry no principal and no CSRF token. The CSRF token is an

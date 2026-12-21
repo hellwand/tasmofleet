@@ -38,8 +38,10 @@ Part of the working guide: start at [CLAUDE.md](../../CLAUDE.md).
    administrators" holds only behind Supervisor 2026.10.4 or later, which strips a client's copy of
    `X-Remote-User-Groups` and sets its own. An older Supervisor forwards that header as the client sent
    it, and before 2026.10.2 it has no `panel_admin` check either, so a non-admin Home Assistant user can
-   claim `system-admin` and is admitted. TasmoFleet does not check the Supervisor version yet: ingress
-   must not be offered in a published app until a version gate refuses older Supervisors.
+   claim `system-admin`. So inside a Home Assistant app the ingress listener asks the Supervisor for its
+   version (`internal/hassupervisor`, `auth.Options.IngressGate`) and answers every user with 503 until it
+   is 2026.10.4 or later; a version it cannot get or read counts as too old. Only the anonymous paths
+   (health checks, static files) stay open.
 
 `internal/builder` is in `SAFETY` (#895, #896) because it carries secrets and makes firmware (rules 1 and 4). Build
 profiles, with their Wi-Fi and MQTT passwords, and the builder token go only to `BUILDER_URL`, which an admin sets

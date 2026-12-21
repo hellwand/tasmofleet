@@ -202,8 +202,9 @@ installs behave as described above.
 - Ingress sign-in: the ingress listener accepts connections from `TASMOFLEET_INGRESS_PEER` only and signs
   every request in from the Supervisor's `X-Remote-User-Id`, `X-Remote-User-Display-Name` and
   `X-Remote-User-Groups` headers (Supervisor 2026.10.4 or later; an older Supervisor forwards a groups header
-  the client sent, so a non-admin can claim `system-admin`, and TasmoFleet does not check the version yet:
-  do not use ingress behind an older Supervisor). Only Home Assistant administrators (group
+  the client sent, so TasmoFleet asks the Supervisor for its version and lets nobody in through the sidebar
+  when it is older or does not answer; a listener you switch on yourself with `TASMOFLEET_INGRESS_LISTEN` outside a
+  Home Assistant app has no such check). Only Home Assistant administrators (group
   `system-admin`) get in, as TasmoFleet admins with the subject `ha:<user id>`; every other user gets a page
   that says so. There is no sign-in page, session or cookie on this listener. The direct listener keeps its
   own sign-in (`TASMOFLEET_AUTH_MODE`) and ignores these headers.
