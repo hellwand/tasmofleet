@@ -3418,7 +3418,10 @@ Open (#444):
 marker means the directory was restored, and the copy replaces `tasmofleet.db` (its `-wal` and `-shm` are deleted
 first); a copy with the marker means the process ended in the middle of a backup, and the live database stays. The live files
 are in the backup too, because the Supervisor runs no `backup_pre` for a stopped app, whose files are consistent as they
-are. A copy that fails `quick_check` stops the start with an error. A failing `backup_pre` fails the app's backup.
+are. A copy left over from a backup that was cut off must not get into such a backup (its marker stays out, so a restore
+would prefer it to the newer database): the server removes it when it stops, and while it runs after one hour.
+`--remove` fails when the copy is already gone, and `db snapshot` while a restored copy is not taken yet. Scratch files
+are excluded, because the Supervisor drops an app whose file vanishes while it packs. A copy that fails `quick_check` stops the start with an error. A failing `backup_pre` fails the app's backup.
 
 ---
 

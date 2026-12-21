@@ -56,9 +56,13 @@ func TestDBSnapshotRoundTripBesideTheServer(t *testing.T) {
 			t.Fatal("serve did not take the copy")
 		}
 	}
+	mustCLI(t, dir, "", "db", "snapshot") // a backup that never ends
 	cancel()
 	if err := <-served; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(copied)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the stopped server leaves the copy, and the next backup would pack it: %v", err)
 	}
 	if out := mustCLI(t, dir, "", "user", "list"); !strings.Contains(strings.ToLower(out), "alice") {
 		t.Errorf("the copy is not in use: %s", out)

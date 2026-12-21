@@ -110,7 +110,35 @@ func serve(ctx context.Context, cfg config.Config) error {
 		log, _ := app.NewLogger(cfg)
 		log.Info("restored from a Home Assistant backup: the database copy made for the backup is in use now")
 	}
-	return app.Run(ctx, cfg)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dropStaleCopies(cfg, stop)
+	}()
+	err = app.Run(ctx, cfg)
+	close(stop)
+	<-done
+	return errors.Join(err, snapshot.EndHotBackup(cfg.DataDir)) // a stopped app is packed as it is
+}
+
+// dropStaleCopies removes the database copy of a Home Assistant backup that was cut off (#444).
+func dropStaleCopies(cfg config.Config, stop <-chan struct{}) {
+	log, _ := app.NewLogger(cfg)
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			if dropped, err := snapshot.DropStaleHotBackup(cfg.DataDir, time.Now()); err != nil {
+				log.Warn("the database copy of an interrupted Home Assistant backup could not be removed", "err", err)
+			} else if dropped {
+				log.Warn("a Home Assistant backup was interrupted; its database copy is removed")
+			}
+		}
+	}
 }
 
 // dbCmd is what Home Assistant's Supervisor calls around a backup of the running app (config.yaml, #444).
@@ -124,7 +152,7 @@ func dbCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	if len(args) == 2 {
-		return snapshot.EndHotBackup(cfg.DataDir)
+		return snapshot.CloseHotBackup(cfg.DataDir)
 	}
 	if err := snapshot.BeginHotBackup(ctx, cfg.DataDir, store.CopyDatabase); err != nil {
 		return err

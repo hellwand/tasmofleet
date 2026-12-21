@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, path, body string) {
@@ -137,17 +138,63 @@ func TestAFailedCopyLeavesNothing(t *testing.T) {
 	}
 	// A copy left from a backup that was cut off is replaced, and the end removes everything.
 	write(t, filepath.Join(dir, HotDirName, "tasmofleet.db"), "old")
+	write(t, filepath.Join(dir, HotDirName, HotMarkerName), "")
 	if err := BeginHotBackup(t.Context(), dir, fakeCopy); err != nil {
 		t.Fatal(err)
 	}
 	if got := files(t, dir); got[filepath.Join(HotDirName, "tasmofleet.db")] != "consistent" {
 		t.Errorf("%v", got)
 	}
-	if err := EndHotBackup(dir); err != nil {
+	if err := CloseHotBackup(dir); err != nil {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Errorf("left over: %v %v", entries, err)
+	}
+}
+
+// Why (#444): the Supervisor packs a stopped app without a fresh copy, but it packs a leftover one without its marker, and
+// a restore would then replace the newer database with it. A leftover must be gone soon, and a running backup must not
+// lose its copy.
+func TestALeftoverCopyIsDroppedAndARunningBackupKeepsIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "tasmofleet.db"), "live")
+	if dropped, err := DropStaleHotBackup(dir, time.Now()); dropped || err != nil {
+		t.Errorf("nothing there: %v %v", dropped, err)
+	}
+	if err := BeginHotBackup(t.Context(), dir, fakeCopy); err != nil {
+		t.Fatal(err)
+	}
+	if dropped, err := DropStaleHotBackup(dir, time.Now().Add(59*time.Minute)); dropped || err != nil {
+		t.Errorf("a running backup: %v %v", dropped, err)
+	}
+	if dropped, err := DropStaleHotBackup(dir, time.Now().Add(61*time.Minute)); !dropped || err != nil {
+		t.Errorf("a leftover: %v %v", dropped, err)
+	}
+	write(t, filepath.Join(dir, "tasmofleet.db"), "newer")
+	restored := pack(t, dir)
+	if used, err := FinishHotBackup(t.Context(), restored, fine); used || err != nil || files(t, restored)["tasmofleet.db"] != "newer" {
+		t.Errorf("the leftover replaced the newer database: %v %v", used, err)
+	}
+	// The copy vanished under a backup that is still packed: that backup may hold torn files only, so it must fail.
+	if err := CloseHotBackup(dir); err == nil {
+		t.Error("the backup ends well without its copy")
+	}
+}
+
+// Why: a backup that begins while the first start after a restore still checks the copy would delete the only good
+// database and copy the torn one.
+func TestABackupDoesNotTouchARestoredCopy(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "tasmofleet.db"), "torn")
+	write(t, filepath.Join(dir, HotDirName, "tasmofleet.db"), "good")
+	if err := BeginHotBackup(t.Context(), dir, fakeCopy); err == nil {
+		t.Error("the backup began")
+	}
+	if got := files(t, dir)[filepath.Join(HotDirName, "tasmofleet.db")]; got != "good" {
+		t.Errorf("the restored copy is %q", got)
 	}
 }
 
@@ -161,6 +208,7 @@ func TestConfigExcludesTheMarker(t *testing.T) {
 	}
 	lines := strings.Split(string(b), "\n")
 	for _, want := range []string{
+		`  - "*/tmp/*"`, `  - "*/.tmp-*"`, `  - "*/.snapshot-*"`, // scratch that vanishes while it is packed
 		"backup: hot", `  - "*/` + HotDirName + "/" + HotMarkerName + `"`,
 		"backup_pre: /usr/local/bin/tasmofleet db snapshot", "backup_post: /usr/local/bin/tasmofleet db snapshot --remove",
 	} {
