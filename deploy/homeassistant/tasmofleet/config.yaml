@@ -3,7 +3,7 @@
 # in a Supervisor (docs/runbooks/home-assistant-app.md).
 name: TasmoFleet
 # "dev" in the repository. The tag of `image` is this version, so a published copy of this file
-# carries the release version (the later publish job renders it; nothing publishes it yet).
+# carries the release version (tools/ha-app-render.sh writes it into hellwand/ha-apps).
 version: "dev"
 slug: tasmofleet
 description: Tasmota fleet manager and safe over-the-air updater
@@ -14,7 +14,7 @@ arch:
 # The root variant of the image (Dockerfile target "ha"): /data of an app belongs to root, which
 # the standard image's non-root user cannot write; apparmor.txt limits what that root may do. One multi-arch name, the tag is `version`.
 image: ghcr.io/hellwand/tasmofleet-ha
-# Not stable until the Supervisor integration is in (#444).
+# Not stable until it has run in real installations for a while.
 stage: experimental
 # The way in is the sidebar (ingress, #443): the Supervisor proxies every request of a signed-in Home
 # Assistant user to the app's ingress listener (INGRESS_LISTEN, :8099 in the HA profile), and only

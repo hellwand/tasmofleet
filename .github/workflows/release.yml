@@ -25,6 +25,8 @@
 #          holds back no other job: the release does not depend on it.
 # release  the GitHub release, its notes the CHANGELOG.md section and the archives with SHA256SUMS
 #          attached, only when publish and binaries succeeded.
+# ha-app   the Home Assistant app: its image and the app repository (_ha-publish.yml, #444), only when the release was
+#          made. Nothing waits for it.
 # pages    the static demo, only when the release was made.
 # A tag whose guards or binaries fail publishes no image, no release and no pages.
 #
@@ -225,6 +227,18 @@ jobs:
           # The archives and SHA256SUMS of the job binaries (#472); tools/dist.sh writes nothing else there.
           (cd dist/release && sha256sum -c SHA256SUMS)
           gh release create "$TAG" --verify-tag --title "$title" --notes-file notes.md $pre dist/release/*
+
+  # The Home Assistant app (#444). Like the builder image it holds back nothing.
+  ha-app:
+    name: publish Home Assistant app
+    needs: release
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/_ha-publish.yml
+    secrets:
+      HA_APPS_DEPLOY_KEY: ${{ secrets.HA_APPS_DEPLOY_KEY }}
 
   # The static demo of the released version (pages.yml, also run by hand).
   pages:

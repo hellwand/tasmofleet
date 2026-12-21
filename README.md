@@ -39,7 +39,7 @@ devices, saved as static pages (actions are disabled).
 - **Backups with diff and restore**: scheduled and before every update, compared side by side.
 - **Settings policy with drift**: rules per chip family, tag or device, and "Make compliant" as one transaction.
 - **Your own firmware, optional**: build Tasmota from your own `user_config_override.h` in a separate builder container and offer it to matching devices ([docs/firmware-builder.md](docs/firmware-builder.md)).
-- **Docker** and an **Unraid template**; a **Home Assistant app** is experimental and not published yet.
+- **Docker** and an **Unraid template**; an experimental **Home Assistant app**.
 
 ![A tour: the dashboard, a device behind the latest release, its backups, then its update from review to the running transaction](https://hellwand.github.io/tasmofleet/assets/tour.webp)
 
@@ -125,7 +125,8 @@ The setup link is then in `docker compose logs tasmofleet`. Images are on Docker
 **Unraid**: install **TasmoFleet** from Community Applications (search for it in the Apps tab).
 A manual template is in [deploy/unraid/tasmofleet.xml](deploy/unraid/tasmofleet.xml).
 
-**Home Assistant app**: experimental and not published yet. It opens from the Home Assistant sidebar and
+**Home Assistant app** (experimental): add the repository `https://github.com/hellwand/ha-apps` in the app store of Home
+Assistant and install TasmoFleet from it. It opens from the Home Assistant sidebar and
 signs in Home Assistant administrators; the direct port is off by default. It needs Supervisor 2026.10.4 or
 later. The app and its documentation are in
 [deploy/homeassistant/tasmofleet](deploy/homeassistant/tasmofleet/DOCS.md).

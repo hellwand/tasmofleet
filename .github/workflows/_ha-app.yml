@@ -1,9 +1,8 @@
 # Home Assistant app image (Dockerfile target "ha", deploy/homeassistant): build and smoke test, nothing is
-# pushed (publishing it comes with #444). Reusable; never triggered on its own. It is a workflow of its own,
+# pushed (a release publishes it, _ha-publish.yml). Reusable; never triggered on its own. It is a workflow of its own,
 # not a job of _image.yml, so that a failure is red on its own and never stops the Docker/Unraid image from being
 # published, and never blocks a pull request: pr.yml and main.yml call it, and neither "required" nor ghcr-cleanup
-# wait for it (#522). Not run for a release: the app image is not part of the release yet, and the tagged commit
-# has run this on main.
+# wait for it (#522). Not run for a release: _ha-publish.yml smoke tests the image it pushes.
 # Layers come from the GitHub Actions cache that main.yml's :edge build saves; this workflow saves none.
 name: ha-app
 

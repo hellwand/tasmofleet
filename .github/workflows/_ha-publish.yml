@@ -1,0 +1,125 @@
+# Publishes the Home Assistant app (#444): the image ghcr.io/hellwand/tasmofleet-ha:X.Y.Z (Dockerfile target "ha") and
+# then the app's files in the app repository hellwand/ha-apps, which people add in Home Assistant. Only release.yml calls
+# it, for a tag push; pull requests and main build and test the same image in _ha-app.yml without any write permission.
+# Nothing waits for it: a failure is red on its own and holds back neither the Docker image nor the GitHub release. Both
+# jobs can be run again.
+# The deploy key of the app repository (secret HA_APPS_DEPLOY_KEY, it can write to that repository only) lives in the
+# environment `ha-apps`, which only v* tags can use.
+name: ha-publish
+
+on:
+  workflow_call:
+    secrets:
+      HA_APPS_DEPLOY_KEY:
+        description: Deploy key with write access to hellwand/ha-apps
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Home Assistant app image (publish)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Refuses everything but a tag push. No Docker Hub copy: only Home Assistant pulls this image, from config.yaml.
+      - name: version and tags
+        id: v
+        env:
+          MODE: release
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          OWNER: ${{ github.repository_owner }}
+        run: node scripts/image-tags.mjs tasmofleet-ha
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ha
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          tags: tasmofleet-ha:smoke
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          cache-from: type=gha
+      - name: smoke run, before anything is pushed
+        run: HA_APPARMOR=1 tools/ha-app-smoke.sh tasmofleet-ha:smoke
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ha
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.v.outputs.tags }}
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+          cache-from: type=gha
+
+  repository:
+    name: Home Assistant app repository
+    needs: image
+    if: ${{ !contains(github.ref_name, '-') }} # a pre-release reaches nobody through the app repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: ha-apps
+    # One release at a time writes; tools/ha-app-render.sh refuses to go back to an older version.
+    concurrency:
+      group: ha-apps
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Home Assistant pulls without an account. A new package starts private: then the app would be offered and fail
+      # to install.
+      - name: the image can be pulled by everybody
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG=$RUNNER_TEMP/no-account
+          mkdir -p "$DOCKER_CONFIG"
+          list=$(docker manifest inspect "ghcr.io/hellwand/tasmofleet-ha:${TAG#v}") || {
+            echo "::error::ghcr.io/hellwand/tasmofleet-ha:${TAG#v} cannot be pulled without an account; make the package public and run this job again"
+            exit 1
+          }
+          for arch in amd64 arm64; do jq -e --arg a "$arch" 'any(.manifests[]; .platform.architecture == $a)' <<<"$list" >/dev/null; done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hellwand/ha-apps
+          ssh-key: ${{ secrets.HA_APPS_DEPLOY_KEY }}
+          path: ha-apps
+      - name: write the app and push it
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tools/ha-app-render.sh "${TAG#v}" ha-apps
+          cd ha-apps
+          git add -A
+          if git diff --cached --quiet; then echo "the app repository already has ${TAG#v}"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "TasmoFleet ${TAG#v}"
+          git push
