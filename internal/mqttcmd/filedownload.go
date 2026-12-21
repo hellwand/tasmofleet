@@ -40,10 +40,10 @@ const (
 // from the one we hold; the caller marks it bad and stops trying until it is changed.
 var ErrPasswordRefused = errors.New("mqttcmd: the device refused the MQTT password (Error 1)")
 
-// ErrNoFileTransfer: the device answered a file download (Type 8) with Error 3: its firmware was built without
-// USE_UFILESYS_MQTT (the stock builds), so it sends no files over MQTT. It came in answer to the start: nothing of
+// ErrNoFileTransfer: the device answered a file transfer (Type 8) with Error 3: its firmware was built without
+// USE_UFILESYS_MQTT (the stock builds), so it sends and takes no files over MQTT. It came in answer to the start: nothing of
 // the file was sent. Always wrapped together with ErrTransfer.
-var ErrNoFileTransfer = errors.New("mqttcmd: the firmware sends no files over MQTT (FileDownload Error 3)")
+var ErrNoFileTransfer = errors.New("mqttcmd: the firmware has no file transfer over MQTT (Error 3)")
 
 // ErrFileUnavailable: the device answered a file download (Type 8) with Error 2: the file is not there, is a
 // folder, or the device had no memory for its 4 kB read buffer; the firmware does not say which. Always wrapped

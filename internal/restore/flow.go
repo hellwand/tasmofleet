@@ -82,7 +82,7 @@ func (m *Manager) run(ctx context.Context, j Job, dev model.Device, dmp []byte, 
 	}
 
 	via := m.filesRoute(j, dev)
-	// The files go over HTTP, to the device's address: the identity is checked there, whatever carries the settings.
+	// Files over HTTP go to the device's address: the identity is checked there, whatever carries the settings.
 	identity := func() error { return m.checkIdentity(ctx, dev) }
 	if via.settingsOverMQTT {
 		identity = func() error { return m.checkIdentity(transport.WithPath(ctx, transport.HTTP), dev) }
@@ -96,13 +96,13 @@ func (m *Manager) run(ctx context.Context, j Job, dev model.Device, dmp []byte, 
 	m.send(ctx, &j, dev, target, dmp, fo, ro)
 }
 
-// filesRoute is how the files of job j reach dev: over HTTP always; for a restore whose settings go over MQTT an HTTP
-// that cannot be used leaves the files out instead of failing the run.
+// filesRoute is how the files of job j reach dev: over HTTP; for a restore whose settings go over MQTT over MQTT where
+// the firmware can, and an HTTP that cannot be used leaves the files out instead of failing the run.
 func (m *Manager) filesRoute(j Job, dev model.Device) filesVia {
 	if j.Transport != model.TransportMQTT {
 		return filesVia{}
 	}
-	v := filesVia{settingsOverMQTT: true}
+	v := filesVia{settingsOverMQTT: true, dev: dev}
 	if dev.Address == "" {
 		v.noHTTP = whyFilesNoAddress
 		return v
@@ -648,6 +648,7 @@ func (m *Manager) Assess(ctx context.Context, bid model.BackupID) (Assessment, e
 		via := filesVia{}
 		if path == transport.MQTT {
 			via = m.filesRoute(Job{Transport: model.TransportMQTT}, dev)
+			via.page = true
 		}
 		a.Files = m.assessFiles(ctx, b, dev, via)
 	}

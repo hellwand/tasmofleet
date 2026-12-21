@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -192,10 +193,24 @@ func TestTheRestoreClientKeepsWhatTheRestoreAsksOfIt(t *testing.T) {
 	if _, ok := c.(tasmota.FileSystem); !ok {
 		t.Error("the file access is gone")
 	}
+	// The router knows when a device's HTTP fails; without its answer every restore over MQTT would wait for a timeout.
+	want := errors.New("HTTP is known to fail")
+	g, ok := a.restoreClient(gatedClient{writerClient: writerClient{}, FileSystem: o.cl.(tasmota.FileSystem), err: want}).(interface{ FilesUsable(tasmota.Target) error })
+	if !ok || !errors.Is(g.FilesUsable(tasmota.Target{}), want) {
+		t.Error("the check whether file calls go out is gone")
+	}
 	if _, ok := a.restoreClient(writerClient{}).(tasmota.FileSystem); ok {
 		t.Error("a client without file access gained one")
 	}
 }
+
+type gatedClient struct {
+	writerClient
+	tasmota.FileSystem
+	err error
+}
+
+func (g gatedClient) FilesUsable(tasmota.Target) error { return g.err }
 
 // A replacement sends the old device's backup to a bare address, which has no inventory ID: its own
 // RestoreConfig reports ID 0. The Settings values the tab remembers belong to the inventory entry, and

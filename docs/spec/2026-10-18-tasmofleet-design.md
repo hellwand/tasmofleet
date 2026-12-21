@@ -593,7 +593,7 @@ since #608; the upload of a push stays HTTP while HTTP works). HTTP "not failing
 | Commands (reads)            | MQTT when MQTT is usable (on our broker, topic exclusive, FullTopic matches, last will Online; an unknown own GroupTopic is fine), whatever HTTP's state, except that a device on whose topic another device answered a MAC check (`TopicTakenSince`, #852, until the topic is its own again), whose MQTT read or write just went unanswered (`ReadsUnansweredSince`, 10 min) or whose MQTT connection the router just changed (`ConnChangedSince`, 6.6) is read over HTTP while HTTP is not failing; else HTTP when HTTP is not failing; else None. The router sends a read over HTTP once after MQTT when nothing was published, or when it was published and not answered (timeout) while the caller still waits and HTTP is not failing (that marks the device); never back to MQTT within a call, never a second HTTP request. State, a bare Gpio, Gpios and Modules stay HTTP first (their replies do not match the channel's rules). |
 | Writes                      | MQTT when MQTT is usable with a known own GroupTopic, no other device's unread and no other device found answering on its topic (the strict rule, #852), whatever HTTP's state, except that a device whose MQTT read or write just went unanswered or whose MQTT connection was just changed is changed over HTTP while HTTP is not failing; else HTTP when HTTP is not failing; else None. What a write carries (a secret, a change of the MQTT connection, a template) is no reason for HTTP (6.6), and Make compliant follows the same rule (#606). A write MQTT did not publish goes over HTTP once; one MQTT published and nobody answered is an unknown outcome, never resent (it marks the device like an unanswered read). The power toggle asks the same rule (#605). |
 | Backup                      | MQTT FileDownload when MQTT is usable under the strict rule with a password that is set and not refused, whatever HTTP's state (#607), with the two exceptions of writes (MQTT commands just unanswered, MQTT connection just changed: HTTP while HTTP is not failing); else HTTP `/dl` when HTTP is not failing; else None. The router sends the backup over HTTP once when the FileDownload published nothing; one that published anything never goes on over HTTP. The files archive follows a dump over MQTT where the firmware sends files over MQTT (`FileDownload` Type 8, #924) and the device has no SD card, else it goes over HTTP (12.1). A device that only lacks a usable MQTT password for the FileDownload gets no `/dl` while HTTP does not answer (failing, or silent to one `Status 11` the router asks when no fresh answer is on record): the backup ends at once with "needs an MQTT password" (#997). |
-| Restore                     | MQTT FileUpload Type 2 under the backup's rule (#607); else the HTTP restore upload (`GET /rs` + `POST /u2`) when HTTP is not failing; else None (#430: the firmware server plays no part). The files of the backup go over HTTP either way (12.4). |
+| Restore                     | MQTT FileUpload Type 2 under the backup's rule (#607); else the HTTP restore upload (`GET /rs` + `POST /u2`) when HTTP is not failing; else None (#430: the firmware server plays no part). The files of the backup go over MQTT after a restore over MQTT where the firmware takes them there and no SD card is mounted (#1066), else over HTTP (12.4). |
 | Update, pull                | The device downloads the image from TasmoFleet's firmware server over HTTP either way (base URL set, FWReach not "no"). OtaUrl and Upgrade go over MQTT (DownloadMQTT) under the rule of writes, whatever HTTP's state, with the same two exceptions (MQTT commands just unanswered, MQTT connection just changed: DownloadHTTP while HTTP is not failing) (#608); else DownloadHTTP when HTTP is not failing; else None. No MQTT password is needed. The job pins the path for its whole life (§9.4a): a lost answer is probed over the same path, never resent over the other. |
 | Update, push where possible | HTTP not failing: the engine's decision (PushHTTP, PushSafeboot, or its fallback to the download, which is a pull and follows the row above, kept with its note). HTTP failing and MQTT usable: PushMQTT when the per-transaction "experimental" checkbox is set, the image fits and the password is usable; else DownloadMQTT; else None. No page offers the checkbox today and the engine refuses PushMQTT (`ota/mqttpath.go`, #262), so in practice HTTP failing and MQTT usable gives DownloadMQTT |
 
@@ -2136,6 +2136,9 @@ obeys `tasmota.CheckFSPath` or nothing is published; the header's `File` must be
 `USE_UFILESYS_MQTT`), Error 2 `ErrFileUnavailable`; the whole transfer has 30 s or 8 s plus 1 s per 2982-byte chunk
 of the announced size, whichever is longer.
 
+`mqttcmd.UploadFile` (#1066) writes one file the same way with `FileUpload` Type 8. Error 3 is `ErrNoFileTransfer`,
+Error 2 `ErrNoRoom`, "Failed" after the MD5 `ErrFileNotReplaced`; a lost or unknown last answer is `ErrOutcomeUnknown`.
+
 ### 12.2 decode-config integration
 
 - License LGPL-3.0. Shipped in the image as the unmodified upstream PyInstaller binary
@@ -2243,9 +2246,13 @@ certificate is no secret. Backups do not go into logs or metrics.
   so the one restart of the settings restore already loads `autoexec.be` and the Berry scripts. A new step
   ("Write the files", job state `files`, step 2 of 5) sits between the safety backup and the upload; a
   backup without files, or a restore that cannot write them, passes it at once. Rules:
-  - HTTP only: the stock firmware has no file transfer over MQTT (Type 8 of `FileUpload` needs `USE_UFILESYS_MQTT`;
-    the restore's upload stays on HTTP, #875). A restore routed over MQTT writes the files over HTTP
-    too (#607), to the address resolved at the start, after the identity was checked there over HTTP; when HTTP
+  - The way: a restore over HTTP and a replacement write the files over HTTP. A restore routed over MQTT writes them with
+    `FileUpload` Type 8 (`mqttcmd.UploadFile`, `Router.MQTTUploadFile`, #1066) when the firmware was built with
+    `USE_UFILESYS_MQTT` and no SD card is mounted. It asks once before anything is written (`FileDownload` Type 8 of
+    one file with a limit of one byte; Error 3 means no), and a transfer that began never moves to HTTP. The firmware
+    swaps a file in only after its MD5 matched, so a failure before that leaves the old one; after a lost "Done" or a
+    "Failed" the file is read back, not sent again. An empty file is skipped, because the device ignores a start with
+    Size 0. The page, the finished job and its audit entry name the way. Otherwise the files go over HTTP (#607), to the address resolved at the start, after the identity was checked there over HTTP; when HTTP
     cannot be used (no single address, HTTP known to fail or silent, another MAC) it puts back the settings only.
     A device without a flash file system and firmware older than 14.6.0 put back the settings only; the
     confirmation page says so before the person confirms (`restore.Assessment.Files.Why`), and so does the

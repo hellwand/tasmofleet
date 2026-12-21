@@ -1,6 +1,7 @@
 package mqttcmd
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5" //nolint:gosec // G501: the Tasmota file transfer protocol mandates MD5
 	"crypto/rand"
@@ -18,7 +19,8 @@ import (
 	"github.com/hellwand/tasmofleet/internal/tasmota"
 )
 
-// The two file types the uploader pushes. Nothing else: it must not become a generic file pusher.
+// The two file types Upload pushes; a file of the file system has its own call (UploadFile). Nothing else: it must
+// not become a generic file pusher.
 const (
 	UploadFirmware = 1 // UPL_TASMOTA: OTA firmware (D19, experimental)
 	UploadSettings = 2 // UPL_SETTINGS: a settings dump (restore)
@@ -32,6 +34,11 @@ const (
 // ErrNoRoom: the device answered "Error 2" to FileUpload: the image does not fit its OTA space, or
 // the settings buffer cannot be allocated. Nothing was written. It also matches ErrTransfer.
 var ErrNoRoom = errors.New("mqttcmd: the device has no room for the file (Error 2)")
+
+// ErrFileNotReplaced: the device received a file (Type 8) in full and could not put it in place ("Failed": a write to
+// its file system failed, or the rename did). The old file may be intact or gone: read it before writing again. It
+// also matches ErrTransfer.
+var ErrFileNotReplaced = errors.New("mqttcmd: the device could not store the file (Failed)")
 
 // ErrOutcomeUnknown: every byte was sent but the device never confirmed ("Done" lost, or the
 // connection ended while waiting). The device may well have applied the upload and be restarting.
@@ -58,6 +65,41 @@ func (c *Channel) Upload(ctx context.Context, d model.Device, typ int, name stri
 	if err := checkUpload(d, typ, name, size, r); err != nil {
 		return err
 	}
+	return c.upload(ctx, d, typ, name, size, r, password, progress)
+}
+
+// UploadFile writes one file of d's file system (FileUpload Type 8, USE_UFILESYS_MQTT, arendst/Tasmota#25278) by the
+// same protocol as Upload. The firmware collects the data in /.fileupload and renames that to path only after the MD5
+// matched, so every failure before the MD5 went out, an MD5 mismatch and an "Error N" leave the old file as it was.
+// Only ErrFileNotReplaced and ErrOutcomeUnknown say nothing about it: the caller reads the file back.
+//
+// A firmware without the option answers the start with Error 3 (ErrNoFileTransfer), or with Error 2 (ErrNoRoom) when
+// the file is larger than its OTA space: it checks that first. So a caller asks with DownloadFile whether the option is
+// there, which answers Error 3 whatever the size. The device ignores a start with Size 0, so an empty file is refused
+// here. path obeys tasmota.CheckFSPath and its folder must exist, or the device answers "Failed".
+//
+// The transfer has FileTotal or, for a larger file, ReplyWait plus chunkAllowance per chunk, whichever is longer.
+func (c *Channel) UploadFile(ctx context.Context, d model.Device, password, path string, data []byte) error {
+	if err := tasmota.CheckFSPath(path); err != nil {
+		return fmt.Errorf("%w: the file path cannot be sent in a file transfer command: %w", ErrRefused, err)
+	}
+	if err := checkTopic(d); err != nil {
+		return err
+	}
+	if len(data) == 0 || len(data) > maxUploadSize {
+		return fmt.Errorf("%w: a file of %d bytes cannot be sent with FileUpload", ErrRefused, len(data))
+	}
+	chunks := (len(data) + minUploadChunk - 1) / minUploadChunk
+	ctx, cancel := context.WithTimeout(ctx, max(c.o.FileTotal, c.o.ReplyWait+time.Duration(chunks)*chunkAllowance))
+	defer cancel()
+	return c.upload(ctx, d, fileType, path, int64(len(data)), bytes.NewReader(data), password, nil)
+}
+
+// minUploadChunk is a raw chunk size no device goes below: 1200 bytes of MQTT buffer less a long topic, in base64.
+const minUploadChunk = 600
+
+// upload is the protocol run of Upload and UploadFile; the arguments are checked.
+func (c *Channel) upload(ctx context.Context, d model.Device, typ int, name string, size int64, r io.Reader, password string, progress func(sent int64)) error {
 	id, err := newUploadID()
 	if err != nil {
 		return err
@@ -210,13 +252,22 @@ func uploadErrorStatus(s string, typ int) error {
 		return &deviceResetError{ErrPasswordRefused}
 	case 2:
 		what := "the settings buffer cannot be allocated"
-		if typ == UploadFirmware {
+		switch typ {
+		case UploadFirmware:
 			what = "the image does not fit"
+		case fileType:
+			what = "the file does not fit into its file system"
 		}
 		return &deviceResetError{fmt.Errorf("%w: %w: the device refused: %s (Error 2)", ErrTransfer, ErrNoRoom, what)}
 	case 6:
+		if typ == fileType {
+			return &deviceResetError{transferErr("the device could not open its temporary file (Error 6)")}
+		}
 		return &deviceResetError{transferErr("the device could not prepare the update (Error 6)")}
 	case 3:
+		if typ == fileType {
+			return &deviceResetError{fmt.Errorf("%w: %w", ErrTransfer, ErrNoFileTransfer)}
+		}
 		return &deviceResetError{transferErr("the device refused: the file type is not supported (Error 3)")}
 	case 5:
 		return &deviceResetError{transferErr("the device refused: the command arrived on a group topic (Error 5)")}
@@ -381,6 +432,9 @@ func (c *Channel) runUpload(ctx context.Context, topic, start string, id, typ in
 		return abort, fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 	}
 	if m.UpState == nil {
+		if typ == fileType { // the file may be in place by now
+			return abort, fmt.Errorf("%w: %w", ErrOutcomeUnknown, transferErr("the device answered the MD5 with something other than a status"))
+		}
 		return abort, transferErr("the device answered the MD5 with something other than a status")
 	}
 	switch st := *m.UpState; {
@@ -390,10 +444,14 @@ func (c *Channel) runUpload(ctx context.Context, topic, start string, id, typ in
 		return abort, uploadErrorStatus(st, typ)
 	case st == "Failed" && typ == UploadFirmware:
 		return abort, transferErr("the device rejected the image after the upload (Failed); nothing was switched")
+	case st == "Failed" && typ == fileType:
+		return abort, fmt.Errorf("%w: %w", ErrTransfer, ErrFileNotReplaced)
 	case st == "Failed":
 		return abort, transferErr("the device rejected the settings dump after the upload (Failed)")
 	case strings.EqualFold(st, "MD5 mismatch"):
 		return abort, transferErr("the device computed another MD5 than we sent; nothing was applied")
+	case typ == fileType:
+		return abort, fmt.Errorf("%w: %w", ErrOutcomeUnknown, transferErr("the device ended the transfer (%s)", boundedStatus(st)))
 	default:
 		return abort, transferErr("the device ended the transfer (%s)", boundedStatus(st))
 	}

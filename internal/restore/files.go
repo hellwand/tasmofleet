@@ -55,8 +55,12 @@ type FilesPlan struct {
 	Why string
 	// Note says why the backup holds no files at all (its run note); empty when it has files or
 	// predates the files step.
-	Note    string
-	archive *backup.FilesArchive
+	Note string
+	// OverMQTT: the files go to the device on its topic when its firmware takes them there, else over HTTP (#1066).
+	// Only the run finds out which. NoHTTP then says, on the confirmation page, why HTTP could not carry them.
+	OverMQTT bool
+	NoHTTP   string
+	archive  *backup.FilesArchive
 }
 
 // Restores reports whether the files step writes anything.
@@ -87,6 +91,8 @@ type FilesProgress struct {
 	Files []FileProgress
 	// NotStored are the files the backup lists but does not hold; they stay as they are on the device.
 	NotStored []backup.ManifestSkip
+	// OverMQTT: the files went to the device on its topic (#1066), not over HTTP.
+	OverMQTT bool
 	// Writes counts the uploads that reached the device (each is a flash write there), put-backs included.
 	Writes int
 	// NotUndone names files that were not written because the backup taken before did not hold their
@@ -142,7 +148,7 @@ func (p *progress) snapshot() FilesProgress {
 // track registers the progress of job id, with every planned file waiting.
 func (m *Manager) track(id store.RestoreID, plan FilesPlan) *progress {
 	pr := &progress{m: m, id: id}
-	pr.p.NotStored = plan.NotStored
+	pr.p.NotStored, pr.p.OverMQTT = plan.NotStored, plan.OverMQTT
 	for _, f := range plan.Files {
 		pr.p.Files = append(pr.p.Files, FileProgress{PlannedFile: f, State: FileWaiting})
 	}
@@ -190,15 +196,16 @@ func (pr *progress) lost(name string) {
 	pr.p.Lost = append(pr.p.Lost, name)
 }
 
-// filesVia says how the files of a restore travel: over HTTP, always (Tasmota has no file transfer over MQTT:
-// FileUpload takes firmware and settings only, docs/security/mqtt-transport.md). For a restore whose settings go over
-// MQTT (#607) an HTTP that cannot be used leaves the files out with the reason instead of failing the run; noHTTP says
+// filesVia says how the files of a restore travel: over HTTP, except for a restore whose settings go over MQTT, whose
+// files go there too when the firmware can take them (#1066, filesmqtt.go). For such a restore (#607) an HTTP that cannot be used leaves the files out with the reason instead of failing the run; noHTTP says
 // why HTTP cannot even be asked. sameHost is the HTTP identity check (unauthenticated first) that comes before the
 // first file call of such a restore, so the stored web password goes only to a host that reports this device's MAC.
 type filesVia struct {
 	settingsOverMQTT bool
 	noHTTP           string
 	sameHost         func(context.Context) error
+	dev              model.Device // the device on its topic, for the files over MQTT
+	page             bool         // the confirmation page asks: it also says whether HTTP could carry the files
 }
 
 // filesGate is the Router's check whether file calls for a device go out at all (transport.Router.FilesUsable).
@@ -217,7 +224,9 @@ const (
 // (bare for replacement hardware), version reads its firmware (asked only when needed). A device that cannot be asked is an
 // error (the caller must not guess), except for a restore whose settings go over MQTT, which then leaves the files out;
 // everything else that stops the files is a reason in Why. Such a restore asks the file system question on the
-// device's topic first and over HTTP only when the topic leaves it unanswered (#875).
+// device's topic first and over HTTP only when the topic leaves it unanswered (#875). When the topic answered and no SD
+// card is mounted the files go over MQTT if the firmware can (FilesPlan.OverMQTT); HTTP is then asked only for the page,
+// and by the run once the device said that it cannot (filesStep).
 func (m *Manager) planFiles(ctx context.Context, id model.BackupID, t tasmota.Target, version func(context.Context) (string, error), via filesVia) (FilesPlan, error) {
 	if m.o.Files == nil {
 		return FilesPlan{}, nil
@@ -247,8 +256,8 @@ func (m *Manager) planFiles(ctx context.Context, id model.BackupID, t tasmota.Ta
 	known := false // the device answered the file system question on its topic
 	if via.settingsOverMQTT {
 		// The device on its topic says whether it can hold the files at all (#875, as the backup since #855): no web
-		// password goes with the question, and a device without a file system is asked nothing over HTTP. The files
-		// themselves still go over HTTP, after the HTTP identity check below and again right before the first write.
+		// password goes with the question, and a device without a file system is asked nothing over HTTP. Files that go
+		// over HTTP do so after the HTTP identity check (noFilesOverHTTP) and another one right before the first write.
 		info, err := tasmota.ReadFSInfo(transport.WithPath(ctx, transport.MQTT), m.o.Client, t)
 		switch {
 		case err == nil:
@@ -261,39 +270,24 @@ func (m *Manager) planFiles(ctx context.Context, id model.BackupID, t tasmota.Ta
 				return plan, nil
 			}
 			known = true
+			// FileUpload Type 8 and UfsList would reach a mounted SD card, not the flash, as for a backup.
+			if m.o.MQTTFiles != nil && !info.HasSD {
+				plan.OverMQTT = true
+				if via.page {
+					plan.NoHTTP = m.noFilesOverHTTP(ctx, t, via)
+				}
+				return plan, nil
+			}
 		case ctx.Err() != nil:
 			return FilesPlan{}, ctx.Err()
 		default: // asked over HTTP below, after the identity check, as a read MQTT left unanswered (T2)
 			m.o.Log.Info("restore: file system not read over MQTT", "component", "restore", "err", err)
 		}
 	}
-	if via.noHTTP != "" {
-		plan.Why = via.noHTTP
+	if plan.Why = m.noFilesOverHTTP(ctx, t, via); plan.Why != "" || known {
 		return plan, nil
 	}
-	fs, ok := m.o.Client.(tasmota.FileSystem)
-	if !ok {
-		plan.Why = "TasmoFleet has no file access to the device, so only the settings are restored"
-		return plan, nil
-	}
-	if via.sameHost != nil {
-		if g, ok := m.o.Client.(filesGate); ok && g.FilesUsable(t) != nil {
-			plan.Why = whyFilesNoHTTP // known to fail: asking would only wait for a timeout
-			return plan, nil          //nolint:nilerr // the gate says HTTP is known to fail: the files are left out with the reason
-		}
-		if err := via.sameHost(ctx); err != nil {
-			m.o.Log.Info("restore: files left out, the HTTP identity check failed", "component", "restore", "other_host", errors.Is(err, ErrIdentity))
-			plan.Why = whyFilesNoHTTP
-			if errors.Is(err, ErrIdentity) {
-				plan.Why = whyFilesOtherHost
-			}
-			return plan, nil //nolint:nilerr // over MQTT a failed HTTP check leaves the files out with the reason; the settings go on
-		}
-	}
-	if known {
-		return plan, nil
-	}
-	info, err := fs.FSInfo(ctx, t)
+	info, err := m.o.Client.(tasmota.FileSystem).FSInfo(ctx, t) // noFilesOverHTTP checked the client
 	if err != nil {
 		if via.settingsOverMQTT || errors.Is(err, transport.ErrFilesNeedHTTP) {
 			m.o.Log.Info("restore: files left out, HTTP does not answer", "component", "restore", "err", err)
@@ -302,11 +296,35 @@ func (m *Manager) planFiles(ctx context.Context, id model.BackupID, t tasmota.Ta
 		}
 		return FilesPlan{}, fmt.Errorf("reading the device's file system: %w", err)
 	}
-	plan.Why, err = filesUnsupported(ctx, version, info)
-	if err != nil {
+	if plan.Why, err = filesUnsupported(ctx, version, info); err != nil {
 		return FilesPlan{}, err
 	}
 	return plan, nil
+}
+
+// noFilesOverHTTP says why HTTP cannot carry the files, "" when it can as far as is known before the first file call.
+func (m *Manager) noFilesOverHTTP(ctx context.Context, t tasmota.Target, via filesVia) string {
+	if via.noHTTP != "" {
+		return via.noHTTP
+	}
+	if _, ok := m.o.Client.(tasmota.FileSystem); !ok {
+		return "TasmoFleet has no file access to the device, so only the settings are restored"
+	}
+	if via.sameHost != nil {
+		g, ok := m.o.Client.(filesGate)
+		if failing := ok && g.FilesUsable(t) != nil; failing {
+			return whyFilesNoHTTP // known to fail: asking would only wait for a timeout
+		}
+		if err := via.sameHost(ctx); err != nil {
+			// Over MQTT a failed HTTP check leaves the files out with the reason; the settings go on.
+			m.o.Log.Info("restore: files left out, the HTTP identity check failed", "component", "restore", "other_host", errors.Is(err, ErrIdentity))
+			if errors.Is(err, ErrIdentity) {
+				return whyFilesOtherHost
+			}
+			return whyFilesNoHTTP
+		}
+	}
+	return ""
 }
 
 // filesUnsupported reads the firmware version and says why a device with file system info cannot take the files of a
@@ -349,7 +367,7 @@ func display(p string) string { return strings.TrimPrefix(p, "/") }
 
 // sizeOnDevice lists the file's folder and returns its size (the device says "Successful" after a
 // short write, so every upload is checked).
-func sizeOnDevice(ctx context.Context, fs tasmota.FileSystem, t tasmota.Target, p string) (int64, error) {
+func sizeOnDevice(ctx context.Context, fs fileAccess, t tasmota.Target, p string) (int64, error) {
 	dir, name := path.Split(p)
 	if dir != "/" {
 		dir = strings.TrimSuffix(dir, "/")
@@ -391,6 +409,7 @@ func (m *Manager) undoable(ctx context.Context, pre model.BackupID) undoSet {
 const (
 	whyNoUndo   = "not in the backup taken before, so overwriting it could not be undone"
 	whyNameLong = "the device cannot take this file name (49 byte limit for folder and name)"
+	whyEmpty    = "an empty file cannot be sent over MQTT"
 	whyNoFolder = "folder missing on the device; create it in the device's file manager"
 )
 
@@ -398,11 +417,10 @@ const (
 // because a half-written file is worse than a slow shutdown.
 const putBackTimeout = 2 * time.Minute
 
-// writeFiles puts the plan's files on the device, one after the other (see the package comment of
+// writeFiles puts the plan's files on the device through fs, one after the other (see the package comment of
 // this file). It returns what happened, or a *failedFiles whose text ends the restore with the
 // settings unchanged.
-func (m *Manager) writeFiles(ctx context.Context, j *Job, t tasmota.Target, plan FilesPlan) (*filesOutcome, error) {
-	fs := m.o.Client.(tasmota.FileSystem) // planFiles only plans files for a client that has it
+func (m *Manager) writeFiles(ctx context.Context, j *Job, t tasmota.Target, fs fileAccess, plan FilesPlan) (*filesOutcome, error) {
 	pr := m.track(j.ID, plan)
 	undo := m.undoable(ctx, j.PreBackupID)
 	out := &filesOutcome{plan: plan, check: &filesCheck{want: map[string]string{}}}
@@ -470,6 +488,9 @@ func (m *Manager) writeFiles(ctx context.Context, j *Job, t tasmota.Target, plan
 		case errors.Is(err, tasmota.ErrFolderNotFound), errors.Is(err, tasmota.ErrNotAFolder):
 			skip(whyNoFolder)
 			continue
+		case errors.Is(err, errEmptyOverMQTT):
+			skip(whyEmpty)
+			continue
 		case notSent:
 			// Nothing reached the file: no put-back, no write counted, the old file is intact.
 			return fail(i, FileFailed, m.filesPrefix(pr), display(f.Path)+" was not written, the file on the device is untouched: "+err.Error())
@@ -507,7 +528,7 @@ func (m *Manager) filesPrefix(pr *progress) string {
 }
 
 // putBack writes the old content of a file whose upload failed back, once, and says how it went.
-func (m *Manager) putBack(ctx context.Context, fs tasmota.FileSystem, t tasmota.Target, pr *progress, p string, old []byte, hasOld bool) string {
+func (m *Manager) putBack(ctx context.Context, fs fileAccess, t tasmota.Target, pr *progress, p string, old []byte, hasOld bool) string {
 	if !hasOld {
 		return display(p) + " did not exist before and may now be partly written"
 	}
@@ -538,7 +559,11 @@ func shaOf(b []byte) string {
 // filesSummary is the sentence the finished job keeps for the files step.
 func filesSummary(p FilesProgress) string {
 	w, same, skipped := p.Count(FileWritten), p.Count(FileSame), p.Count(FileSkipped)
-	parts := []string{fmt.Sprintf("%s written (%s)", plural(w, "file", "files"), plural(p.Writes, "flash write", "flash writes"))}
+	via := "over HTTP"
+	if p.OverMQTT {
+		via = "over MQTT"
+	}
+	parts := []string{fmt.Sprintf("%s written (%s) %s", plural(w, "file", "files"), plural(p.Writes, "flash write", "flash writes"), via)}
 	if same > 0 {
 		parts = append(parts, fmt.Sprintf("%d already the same", same))
 	}
@@ -656,6 +681,21 @@ func (m *Manager) filesStep(ctx context.Context, j *Job, t tasmota.Target, versi
 			plan.Why = "the list of files changed since the confirmation, so only the settings are restored"
 		}
 	}
+	if plan.Restores() && plan.OverMQTT {
+		m.step(ctx, j, store.RestoreFiles, "asking the device whether it takes files over MQTT")
+		// No identity question here: the router asks it on the topic before every upload.
+		fs := &mqttFiles{c: m.o.MQTTFiles, dev: via.dev, read: map[string][]byte{}}
+		ok, err := fs.takesFiles(ctx, plan.Files[0].Path)
+		if err != nil {
+			return nil, &failedFiles{failFilesNone + err.Error()}
+		}
+		if ok {
+			return m.writeFiles(ctx, j, t, fs, plan)
+		}
+		m.o.Log.Info("restore: the firmware takes no files over MQTT, writing them over HTTP", "component", "restore", "job", j.ID)
+		plan.OverMQTT = false
+		plan.Why = m.noFilesOverHTTP(ctx, t, via)
+	}
 	if !plan.Restores() {
 		out := &filesOutcome{plan: plan, summary: notWrittenSummary(plan)}
 		m.track(j.ID, FilesPlan{NotStored: plan.NotStored}).setSummary(out.summary)
@@ -676,7 +716,7 @@ func (m *Manager) filesStep(ctx context.Context, j *Job, t tasmota.Target, versi
 		}
 		return nil, &failedFiles{failFilesNone + err.Error()}
 	}
-	return m.writeFiles(ctx, j, t, plan)
+	return m.writeFiles(ctx, j, t, m.o.Client.(tasmota.FileSystem), plan) // noFilesOverHTTP checked the client
 }
 
 // offlinePlan is what the backup says about its files without asking the device: the reason files

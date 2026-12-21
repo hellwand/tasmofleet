@@ -16,7 +16,7 @@ import (
 // sent. (A backup reads files over MQTT through MQTTListFiles and MQTTDownloadFile where the firmware can, #924.)
 var ErrFilesNeedHTTP = errors.New("files need HTTP")
 
-// ErrFilesNotOverMQTT: MQTTListFiles or MQTTDownloadFile sent nothing, because the device is not usable for a
+// ErrFilesNotOverMQTT: MQTTListFiles, MQTTDownloadFile or MQTTUploadFile sent nothing, because the device is not usable for a
 // transfer over MQTT right now (the same rule as the dump's FileDownload: strict MQTT conditions, a password the
 // device has not refused, MQTT settings unchanged since the caller read the device) or the channel has no file
 // transfer. It wraps the reason; the caller decides whether HTTP may carry the files instead.
@@ -27,12 +27,16 @@ type MQTTFileDownloader interface {
 	DownloadFile(ctx context.Context, d model.Device, password, path string, max int64) ([]byte, error)
 }
 
+// MQTTFileUploader is what the command channel offers for FileUpload Type 8 (mqttcmd.Channel.UploadFile).
+type MQTTFileUploader interface {
+	UploadFile(ctx context.Context, d model.Device, password, path string, data []byte) error
+}
+
 var _ tasmota.FileSystem = (*Router)(nil)
 
 // fsHTTP returns the observed HTTP client as a FileSystem, or the error that says why it is none.
-// The FileSystem calls travel over HTTP only, also for a backup or restore pinned to MQTT (#607): a restore under an
-// MQTT pin writes its files over HTTP. A backup that reads its files over MQTT asks MQTTListFiles and MQTTDownloadFile
-// for that (#924). While the device's HTTP is known to fail nothing is sent (each call would only wait for a
+// The FileSystem calls travel over HTTP only, also for a backup or restore pinned to MQTT (#607). One that moves its
+// files over MQTT asks MQTTListFiles, MQTTDownloadFile and MQTTUploadFile for that (#924, #1066). While the device's HTTP is known to fail nothing is sent (each call would only wait for a
 // timeout): ErrFilesNeedHTTP.
 func (r *Router) fsHTTP(ctx context.Context, t tasmota.Target) (tasmota.FileSystem, error) {
 	if err := r.FilesUsable(t); err != nil {
@@ -107,7 +111,7 @@ func (r *Router) UploadFile(ctx context.Context, t tasmota.Target, path string, 
 	return err
 }
 
-// ---- the files of a backup over MQTT (#924)
+// ---- the files of a backup or restore over MQTT (#924, #1066)
 
 // MQTTListFiles lists folder dir of the device over MQTT (UfsList on its topic) and reads the answer by the rules of
 // the HTTP listing (tasmota.ParseUfsList). d is the device as the caller read it before the transfer began (the
@@ -123,7 +127,7 @@ func (r *Router) MQTTListFiles(ctx context.Context, d model.Device, dir string) 
 			return nil, err
 		}
 	}
-	c, err := r.mqttFileDevice(ctx, d)
+	c, err := r.mqttFileDevice(ctx, d, "read its files")
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +145,7 @@ func (r *Router) MQTTListFiles(ctx context.Context, d model.Device, dir string) 
 // is marked like the dump's. It never moves to HTTP: an Error 3 (mqttcmd.ErrNoFileTransfer, the firmware has no file
 // transfer) is the caller's to handle.
 func (r *Router) MQTTDownloadFile(ctx context.Context, d model.Device, path string, max int64) ([]byte, error) {
-	c, err := r.mqttFileDevice(ctx, d)
+	c, err := r.mqttFileDevice(ctx, d, "read its files")
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +163,34 @@ func (r *Router) MQTTDownloadFile(ctx context.Context, d model.Device, path stri
 	return b, err
 }
 
+// MQTTUploadFile writes one file of the device over MQTT (FileUpload Type 8, mqttcmd.Channel.UploadFile) with the
+// device's MqttPassword, under the rules of MQTTDownloadFile and, as for the settings upload (UploadConfig), only after
+// Status 5 on the topic showed that exactly one device answers there and it is the one of d. A refused password is
+// marked like the dump's. It never moves to HTTP.
+func (r *Router) MQTTUploadFile(ctx context.Context, d model.Device, path string, data []byte) error {
+	c, err := r.mqttFileDevice(ctx, d, "write its files")
+	if err != nil {
+		return err
+	}
+	m := r.mqttDoer()
+	up, ok := m.(MQTTFileUploader)
+	if !ok {
+		noteTrace(ctx, None)
+		return fmt.Errorf("%w: MQTT is not connected, or its channel has no file transfer", ErrFilesNotOverMQTT)
+	}
+	if err := r.oneDeviceOnTopic(ctx, m, c.dev, BindingOf(d)); err != nil {
+		return err
+	}
+	err = up.UploadFile(ctx, c.dev, c.pw, path, data)
+	if err == nil || !notPublished(err) {
+		noteTrace(ctx, MQTT)
+	}
+	if errors.Is(err, mqttcmd.ErrPasswordRefused) {
+		r.markPasswordRefused(ctx, c.dev)
+	}
+	return err
+}
+
 // mqttFileCall is what a file call over MQTT sends with: the device as read right before, its password, the channel.
 type mqttFileCall struct {
 	dev model.Device
@@ -169,7 +201,7 @@ type mqttFileCall struct {
 // mqttFileDevice is the check before a file call over MQTT: the transfer rule of the dump (transferBlocker: strict
 // MQTT conditions and the password), the device read fresh and compared with the caller's snapshot d, the password
 // resolved from that read (downloadPassword). Any refusal is ErrFilesNotOverMQTT with nothing sent.
-func (r *Router) mqttFileDevice(ctx context.Context, d model.Device) (mqttFileCall, error) {
+func (r *Router) mqttFileDevice(ctx context.Context, d model.Device, what string) (mqttFileCall, error) {
 	refuse := func(why string) (mqttFileCall, error) {
 		noteTrace(ctx, None)
 		return mqttFileCall{}, fmt.Errorf("%w: %s", ErrFilesNotOverMQTT, why)
@@ -186,13 +218,13 @@ func (r *Router) mqttFileDevice(ctx context.Context, d model.Device) (mqttFileCa
 		return mqttFileCall{}, err
 	}
 	if mqttSettingsChanged(now, d) {
-		return refuse("the device's MQTT settings changed since the backup began")
+		return refuse("the device's MQTT settings changed since it was read")
 	}
 	f, err := r.o.Facts.FactsFor(ctx, now)
 	if err != nil {
 		return mqttFileCall{}, err
 	}
-	if why := transferBlocker(f, "read its files"); why != "" {
+	if why := transferBlocker(f, what); why != "" {
 		return refuse(why)
 	}
 	pw, why := r.downloadPassword(now)

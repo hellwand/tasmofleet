@@ -163,11 +163,20 @@ func restoreConfirmOf(v view, p confirmPage) restoreConfirmView {
 	how := creds + " The upload is plain HTTP on your device network."
 	if p.ViaMQTT {
 		// #607: MQTT first. The broker hands the configuration to every subscriber of the device's topics (T18: the
-		// confirmation carries no broker ACL notice because it says this itself, in plain sight); the files have no way
-		// over MQTT and go over HTTP.
+		// confirmation carries no broker ACL notice because it says this itself, in plain sight). The files go the same
+		// way where the firmware takes them there (#1066), else over HTTP; only the run finds out which.
 		c.Broker = "The configuration travels over your MQTT broker, which also delivers it to every client subscribed to this device's topics, and without a broker ACL that is every client of the broker."
 		how = creds
-		if p.Files.Restores() {
+		switch {
+		case p.Files.Restores() && p.Files.OverMQTT:
+			c.Broker = "The configuration, and with it the files that go over MQTT, travels over your MQTT broker, which also delivers it to every client subscribed to this device's topics, and without a broker ACL that is every client of the broker."
+			how += " Its files go over MQTT when the firmware takes files there (built with USE_UFILESYS_MQTT)"
+			if p.Files.NoHTTP == "" {
+				how += ", otherwise over plain HTTP on your device network."
+			} else {
+				how += "; otherwise only the settings are restored, because HTTP cannot carry the files right now."
+			}
+		case p.Files.Restores():
 			how += " Its files go over plain HTTP on your device network."
 		}
 	}

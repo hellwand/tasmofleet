@@ -33,6 +33,7 @@ type topicFS struct {
 	*credsWatch
 	reply  string
 	gated  bool
+	sd     bool               // an SD card is mounted next to the flash
 	cancel context.CancelFunc // ufsCancel: cancels the caller's context during the question
 
 	mu   sync.Mutex
@@ -52,6 +53,9 @@ func (f *topicFS) Command(ctx context.Context, t tasmota.Target, c string) (json
 		case ufsCancel:
 			f.cancel()
 			return nil, ctx.Err()
+		}
+		if f.sd && c == "UfsType" {
+			return json.RawMessage(`{"UfsType":[1,3]}`), nil
 		}
 	}
 	return f.credsWatch.Command(ctx, t, c)

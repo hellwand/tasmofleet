@@ -152,6 +152,8 @@ type Options struct {
 	//
 	// Uploader sends the dump with FileUpload (the Router); nil: no restore over MQTT.
 	Uploader transport.ConfigUploader
+	// MQTTFiles moves the files of a restore over MQTT (the Router); nil: they always go over HTTP.
+	MQTTFiles MQTTFiles
 	// PathFor says how a restore reaches the device (transport.Choose on the live facts): HTTP
 	// (restore upload), MQTT (FileUpload) or None with the sentence why. The second result is the
 	// path's reason, shown on the confirmation page. nil: always HTTP.

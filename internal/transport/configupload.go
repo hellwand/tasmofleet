@@ -87,7 +87,22 @@ func (r *Router) UploadConfig(ctx context.Context, t tasmota.Target, dump []byte
 		noteTrace(ctx, None)
 		return fmt.Errorf("%w: a restore over MQTT is not possible: %s", tasmota.ErrUnreachable, why)
 	}
-	// Right before the start: the device that answers on this topic is the one that was checked.
+	if err := r.oneDeviceOnTopic(ctx, m, d, bind); err != nil {
+		return err
+	}
+	err = up.Upload(ctx, d, mqttcmd.UploadSettings, "Config.dmp", int64(len(dump)), bytes.NewReader(dump), pw, nil)
+	if err == nil || !notPublished(err) {
+		noteTrace(ctx, MQTT)
+	}
+	if errors.Is(err, mqttcmd.ErrPasswordRefused) {
+		r.markPasswordRefused(ctx, d)
+	}
+	return err
+}
+
+// oneDeviceOnTopic is asked right before the start of an upload: the device that answers on the topic of d is the one
+// that was checked (bind), and it is the only one. ErrIdentityChanged otherwise.
+func (r *Router) oneDeviceOnTopic(ctx context.Context, m MQTTDoer, d model.Device, bind UploadBinding) error {
 	replies, err := r.statusFive(ctx, m, d)
 	if err != nil {
 		return err
@@ -108,14 +123,7 @@ func (r *Router) UploadConfig(ctx context.Context, t tasmota.Target, dump []byte
 		noteTrace(ctx, MQTT)
 		return fmt.Errorf("%w: the device on this topic is not %s any more (or a second device answers on it); nothing was uploaded", ErrIdentityChanged, bind.Name)
 	}
-	err = up.Upload(ctx, d, mqttcmd.UploadSettings, "Config.dmp", int64(len(dump)), bytes.NewReader(dump), pw, nil)
-	if err == nil || !notPublished(err) {
-		noteTrace(ctx, MQTT)
-	}
-	if errors.Is(err, mqttcmd.ErrPasswordRefused) {
-		r.markPasswordRefused(ctx, d)
-	}
-	return err
+	return nil
 }
 
 // macAmong reports whether mac is one of set (separators and case do not matter); an empty mac never matches.

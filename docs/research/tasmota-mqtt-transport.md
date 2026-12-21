@@ -76,6 +76,12 @@ Paths are under `tasmota/`: `F` = `tasmota_xdrv_driver/xdrv_02_1_mqtt_file.ino`,
 - **FIRMWARE_MINIMAL excludes both commands**: `M` 63-65 and 90-92 sit inside `#ifndef FIRMWARE_MINIMAL` (48-70, 82-97), so the minimal ESP8266 image and the ESP32 safeboot image
   (built with `FIRMWARE_MINIMAL`, `tasmota_configurations_ESP32.h`, not re-read here; see the live note of 2026-10-30) answer `{"Command":"Unknown","Input":"FILEUPLOAD ..."}` (the input includes the password, see 1). The second stage of a staged
   ESP8266 update therefore cannot come over Type 1, and neither can a push into safeboot.
+- Type 8 (a file, only with `USE_UFILESYS_MQTT`, arendst/Tasmota#25278, read in the development branch on 2026-12-21): the
+  password first (Error 1), then Error 2 without a file system or when the file is larger than its free space, Error 6 when
+  the temporary file cannot be opened. The data goes to `/.fileupload`, which replaces `File` only after the MD5 matched
+  (LittleFS renames over the old file, FAT removes it first); a rename that fails, such as into a missing folder, ends in
+  `Failed`. No restart. A start with Size 0 is ignored. A build without the option treats Type 8 like Type 1 up to step 3
+  above: Error 2 when Size exceeds `head_room`, else Error 3.
 - `FileUpload 0` (or any non-matching Id): abort, `{"FileUpload":"Aborted"}` (`F` 162-182); for Type 1 `Update.end(true)` runs.
 - Not simulated: binary uploads (`FileUpload<index above 299>`, `F` 211).
 

@@ -650,6 +650,22 @@ func TestRestoreConfirmOverMQTTSaysWhatCrossesTheBroker(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
+	// Why (#1066): where the firmware may take the files over MQTT too, their contents (scripts with tokens, a TLS key)
+	// cross the broker, and what happens otherwise depends on HTTP. Only the run finds out, so the page names both ways.
+	a.Files.OverMQTT = true
+	for noHTTP, want := range map[string]string{
+		"":                                       "otherwise over plain HTTP on your device network",
+		"files need HTTP, which does not answer": "otherwise only the settings are restored, because HTTP cannot carry the files right now",
+	} {
+		a.Files.NoHTTP = noHTTP
+		rs.assess = a
+		_, body = e.do(t, "GET", "/backups/1/restore", "admin", nil)
+		for _, w := range []string{want, "with it the files that go over MQTT", "USE_UFILESYS_MQTT", "broker ACL", "Files written first"} {
+			if !strings.Contains(body, w) {
+				t.Errorf("missing %q", w)
+			}
+		}
+	}
 	rs.assess = restore.Assessment{ViaMQTT: true, PathNote: "over MQTT (FileUpload)", Lockout: true, Detail: "this backup changes Topic; the device's HTTP API does not answer, so TasmoFleet reaches the device only over MQTT and may lose it"}
 	_, body = e.do(t, "GET", "/backups/1/restore", "admin", nil)
 	if !strings.Contains(body, "the device&#39;s HTTP API does not answer") || strings.Contains(body, "Its files go over plain HTTP") {

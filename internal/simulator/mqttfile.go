@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -81,6 +82,18 @@ func (m *mqttFile) reset() { // MqttFilePublish without a buffer
 	m.md5 = ""
 	m.password = nil
 	m.name = ""
+}
+
+// takeName is MqttFileUfsName; File is parsed only under USE_UFILESYS_MQTT.
+func (m *mqttFile) takeName(f fileFields, ufsMQTT bool) {
+	v, ok := f.str("FILE")
+	if !ok || !ufsMQTT {
+		return
+	}
+	if !strings.HasPrefix(v, "/") {
+		v = "/" + v
+	}
+	m.name = v
 }
 
 func newMD5() hash.Hash { return md5.New() } //nolint:gosec // see import
@@ -239,6 +252,7 @@ func (d *simDevice) fileUploadLocked(data string) ([]byte, []outMsg) {
 	if v, ok := f.str("PASSWORD"); ok {
 		m.password = &v
 	}
+	m.takeName(f, d.spec.UfsMQTT)
 	_, cutSilent := d.uploadCutLocked(m, b64 != nil)
 	if cutSilent {
 		return nil, nil
@@ -277,6 +291,13 @@ func (d *simDevice) uploadValidateLocked(o *fileOut, rcvID uint32, payload int) 
 		if m.typ == uplSettings {
 			if m.size > settingsBufferMax {
 				return 2 // SettingsBufferAlloc: Settings supports max size
+			}
+		} else if m.typ == uplUfsFile && d.spec.UfsMQTT {
+			if d.fs == nil || int(m.size+1023)/1024 > d.fs.freeKB() {
+				return 2 // not enough space
+			}
+			if m.name == "" {
+				return 6
 			}
 		} else {
 			rounded := (int(m.size) + flashSector - 1) &^ (flashSector - 1)
@@ -352,6 +373,10 @@ func (d *simDevice) uploadStepLocked(o *fileOut, b64 *string) {
 		d.armLocked("fileupload")
 		d.nextImage = next
 		after = func() { d.reboot(true) }
+	case uplUfsFile: // the temporary file is renamed; into a missing folder that fails. No restart.
+		if failed = !d.fs.dirs[path.Dir(m.name)] || d.fs.dirs[m.name]; !failed {
+			d.fs.put(m.name, m.buf, time.Now())
+		}
 	}
 	m.active = false
 	m.buf = nil
@@ -361,6 +386,9 @@ func (d *simDevice) uploadStepLocked(o *fileOut, b64 *string) {
 	}
 	if len(d.faultsForLocked("fileupload", FaultMQTTUploadLostDone)) > 0 {
 		o.skipFinal = true
+	}
+	if after == nil {
+		return
 	}
 	d.spawn(func() {
 		if d.sleep(secRestartCmd) {
@@ -431,12 +459,7 @@ func (d *simDevice) fileDownloadLocked(data string) ([]byte, []outMsg) {
 		if v, ok := f.str("PASSWORD"); ok {
 			m.password = &v
 		}
-		if v, ok := f.str("FILE"); ok && d.spec.UfsMQTT { // parsed only under USE_UFILESYS_MQTT
-			if !strings.HasPrefix(v, "/") {
-				v = "/" + v // MqttFileUfsName
-			}
-			m.name = v
-		}
+		m.takeName(f, d.spec.UfsMQTT)
 	}
 	o.validate(d.downloadValidateLocked(o, payload))
 	o.finish()

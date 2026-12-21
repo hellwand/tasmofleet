@@ -33,6 +33,17 @@ func TestTheRestoreMarksAChangedMQTTConnectionInTheRouter(t *testing.T) {
 	}
 }
 
+// Why (#1066): the restore's client is wrapped here, so the router's file calls over MQTT must be handed over on their
+// own. Without this wiring every restore would quietly write its files over HTTP, and a device only the broker reaches
+// would get none.
+func TestTheRestoreGetsTheRoutersFilesOverMQTT(t *testing.T) {
+	rt := transport.NewRouter(transport.Options{})
+	a := &runtime{svc: &Services{Client: writerClient{}, Router: rt}}
+	if got := a.restoreOptions().MQTTFiles; got != rt {
+		t.Fatalf("the restore got %v", got)
+	}
+}
+
 // Why (#1005, review): a restore upload that may have reached the device may have changed GroupTopic2 to GroupTopic4
 // (the dump carries them). The restore's hook must reach the store and make the stored list unread, or the other
 // devices' MQTT writes would go on as if the old list were still true. Its read hook must then store what the device

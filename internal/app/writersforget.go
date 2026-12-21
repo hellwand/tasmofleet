@@ -111,6 +111,14 @@ type forgetRestorerFS struct {
 	tasmota.FileSystem
 }
 
+// FilesUsable passes on the router's check whether file calls go out at all, which the restore asks its client for.
+func (f forgetRestorerFS) FilesUsable(t tasmota.Target) error {
+	if g, ok := f.FileSystem.(interface{ FilesUsable(tasmota.Target) error }); ok {
+		return g.FilesUsable(t)
+	}
+	return nil
+}
+
 // restoreUploader is the restore's MQTT route (FileUpload): u, with the upload reported.
 func (a *runtime) restoreUploader(u transport.ConfigUploader) transport.ConfigUploader {
 	return forgetUploader{ConfigUploader: u, written: a.settingsWritten}
