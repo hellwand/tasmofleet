@@ -4,9 +4,13 @@ TasmoFleet manages your Tasmota devices: configuration backups with restore, a s
 a compliance view, safe firmware updates (single devices or in bulk) and fleet-wide commands.
 
 **Status: experimental.** TasmoFleet opens from the Home Assistant sidebar and signs in with your Home Assistant
-user. The MQTT broker, the firmware address and the device networks are not filled in for you, and the
-Supervisor integration (an app repository, update notices) is not there yet; those come later
-([#444](https://github.com/hellwand/tasmofleet/issues/444), [#209](https://github.com/hellwand/tasmofleet/issues/209)).
+user. The MQTT broker, the firmware address and the device networks are not filled in for you yet
+([#209](https://github.com/hellwand/tasmofleet/issues/209)).
+
+## Install
+
+Add the repository `https://github.com/hellwand/ha-apps` in the app store of Home Assistant (menu at the top right,
+**Repositories**), then open **TasmoFleet** in the store and install it. Home Assistant offers new versions as an update.
 
 ## Open the web interface
 
@@ -72,7 +76,6 @@ Settings live in TasmoFleet's own database (System settings page), not in this a
 ## What is still manual
 
 - The device networks, the firmware base URL and the MQTT broker (see First setup above) are entered by hand.
-- The app is not published: install it from a local folder (a copy of this folder next to your other local apps).
 
 ## Configuration
 

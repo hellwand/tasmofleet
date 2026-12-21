@@ -154,6 +154,9 @@ remembers to renew it, and the project page showed the UI of 0.28.0 next to a de
   open an issue, and say so in the release report. The report to the maintainer records the result: the
   version, the pages looked at, the feature that was exercised (what was done, what came out) and anything not
   exercised.
+- **The Home Assistant app** is published by the job `publish Home Assistant app` (`_ha-publish.yml`): the image, then the
+  app repository `hellwand/ha-apps`. Like the builder image it holds back nothing. When it is red, run the failed job again or
+  open an issue, and say so in the release report. Never edit `hellwand/ha-apps` by hand: the next release overwrites it.
 - **Close the release's milestone** (`X.Y` for a minor, the minor's milestone for its patches) once the announcement
   is out and nothing in it is open: move leftover issues to the next milestone, then
   `gh api -X PATCH repos/hellwand/tasmofleet/milestones/<number> -f state=closed` (0.38.0 stayed open for a day because

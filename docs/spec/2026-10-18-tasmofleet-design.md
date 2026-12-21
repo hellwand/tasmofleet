@@ -3404,7 +3404,7 @@ Done (#443):
 
 Open (#444):
 
-- an app repository and more of the Supervisor client than the version question (a published app image `tasmofleet-ha`, `version` rendered by the publish job);
+- more of the Supervisor client than the version question;
 - `map: [addon_config]` in `config.yaml`. The app options stay bootstrap settings only (`/data/options.json`, §16).
   Operational settings (device networks, MQTT, firmware, backups, policy) are set on the System settings page; the first
   start can be preseeded with `tasmofleet settings import` from the app's config directory;
@@ -3422,6 +3422,11 @@ are. A copy left over from a backup that was cut off must not get into such a ba
 would prefer it to the newer database): the server removes it when it stops, and while it runs after one hour.
 `--remove` fails when the copy is already gone, and `db snapshot` while a restored copy is not taken yet. Scratch files
 are excluded, because the Supervisor drops an app whose file vanishes while it packs. A copy that fails `quick_check` stops the start with an error. A failing `backup_pre` fails the app's backup.
+
+**Publishing (#444).** A release pushes `ghcr.io/hellwand/tasmofleet-ha:X.Y.Z` and then writes the app into the app
+repository `hellwand/ha-apps` (`_ha-publish.yml`, `tools/ha-app-render.sh`): one stable channel, no beta. The source stays in
+this repository. The deploy key can write to that repository only and is usable for `v*` tags only. The app is not in the
+repository until its image can be pulled without an account.
 
 **Root and AppArmor (#444).** The app image runs as root, because the Supervisor creates `/data` for root and most apps do
 the same; a switch to another user would have to change the owner of existing data. `apparmor.txt` limits what that root may
