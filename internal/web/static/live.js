@@ -207,6 +207,13 @@
   // The answer to a toggle brings the whole cell, or the whole live region of the device page. While another relay of the
   // device is still out, only the switch that was pressed takes its new state: the rest would put an enabled switch in
   // the place of the one in flight, and a second press would turn that relay back (#1749). The last answer brings it all.
+  var pressed = null; // the relay switch whose toggle was sent last: the one that had the focus
+  document.addEventListener("htmx:beforeSend", function (e) {
+    var el = e.detail && e.detail.requestConfig && e.detail.requestConfig.elt;
+    if (el instanceof Element && /\/power\/\d+$/.test(el.getAttribute("hx-post") || "")) {
+      pressed = el;
+    }
+  });
   document.addEventListener("htmx:beforeSwap", function (e) {
     var d = e.detail,
       sw = d && d.requestConfig && d.requestConfig.elt,
@@ -218,7 +225,18 @@
     var out = Array.prototype.some.call(box.querySelectorAll(".htmx-request"), function (el) {
       return el !== sw && !sw.contains(el);
     });
+    var old = box.querySelector(".error[role=alert]");
     if (!out) {
+      // the last answer draws everything again: the refusal of the other relay stays readable, once
+      if (old && old.dataset.relay && old.dataset.relay !== post) {
+        delete old.dataset.relay;
+        queueMicrotask(function () { // after the swap, which is synchronous
+          var now = box.isConnected ? box : document.querySelector("#devlive .dev-box");
+          if (now && !now.querySelector(".error[role=alert]")) {
+            now.append(old);
+          }
+        });
+      }
       return;
     }
     var doc = new DOMParser().parseFromString(d.serverResponse, "text/html");
@@ -231,17 +249,30 @@
     if (box.matches(".pcell")) {
       cellHeld.set(box, d.serverResponse); // the newest there is, should the other toggle get no answer
     }
-    var old = box.querySelector(".error[role=alert]"),
-      err = doc.querySelector(".dev-box .error[role=alert], body > .error[role=alert]");
-    if (old) {
-      old.remove();
+    var err = doc.querySelector(".dev-box .error[role=alert], body > .error[role=alert]");
+    if (old && (err || old.dataset.relay === post)) {
+      old.remove(); // another relay's refusal stays
     }
     if (err) {
+      err.dataset.relay = post;
       box.append(err);
     }
     d.target = sw;
     d.swapOverride = "outerHTML";
     d.serverResponse = fresh.outerHTML;
+    // The pressed switch lost the focus when it was disabled, and tables.js notes it for the whole cell only (#1568).
+    var a = document.activeElement;
+    if (sw === pressed && (!a || a === document.body || sw.contains(a))) {
+      queueMicrotask(function () {
+        var n = Array.prototype.find.call(box.querySelectorAll("[hx-post]"), function (el) {
+          return el.getAttribute("hx-post") === post;
+        });
+        var b = n && (n.matches("button") ? n : n.querySelector("button"));
+        if (b) {
+          b.focus({ preventScroll: true });
+        }
+      });
+    }
   });
 
   // A toggle that ends without an answer (the connection dropped) swaps nothing, yet the device may have switched:

@@ -1495,13 +1495,15 @@
   // own record: it exists only once refreshHandles has made it). keep is the control being noted: it
   // counts even while it is disabled (a toggled power switch is, from the start of its request), or
   // its place would be lost and the focus would come back to the first switch of the cell, where Space
-  // flips another relay of the device.
+  // flips another relay of the device. The same goes for a switch whose toggle is out (.htmx-request): it is enabled
+  // again in the new content, so without it every switch behind it would be counted one place too early (#1749).
   function ctls(root, keep) {
     return Array.prototype.filter.call(
       root.querySelectorAll(CTL),
       function (c) {
         return (
-          (c === keep || !c.disabled) && !c.classList.contains("colhandle")
+          (c === keep || !c.disabled || c.classList.contains("htmx-request")) &&
+          !c.classList.contains("colhandle")
         );
       },
     );

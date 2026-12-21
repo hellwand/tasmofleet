@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { App, Devenv, startApp, startDevenv, writeTasmoAdminDir } from "../support/stack";
 
@@ -203,4 +203,61 @@ test("the error of one relay is shown while the other relay is still out", async
   await expect(cell.getByRole("alert")).toHaveText("The device is unreachable.");
   await expect(cell.locator("button").nth(0)).toBeEnabled();
   await expect(cell.locator("button").nth(1)).toBeDisabled();
+});
+
+// A press before htmx has taken the switch over is not sent.
+const wired = (sw: Locator) =>
+  expect.poll(() => sw.evaluateAll((bs) => bs.length === 2 && bs.every((b) => "htmx-internal-data" in b && !b.classList.contains("htmx-added")))).toBe(true);
+
+// Why (#1749, review): a person at the keyboard presses relay 1, tabs on and presses relay 2. Whichever answer comes
+// first, the focus must stay on the switch they pressed last, not fall back to the top of the page (#1568).
+test("the relay pressed last keeps the focus when it is answered first", async ({ page }) => {
+  await openList(page);
+  const sw = page.locator("#devtable tbody tr").filter({ hasText: "ov-double-switch" }).locator("td.pcell button");
+  await expect(sw.and(page.locator(":enabled"))).toHaveCount(2, { timeout: 30_000 });
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/devices/*/power/*", async (route) => {
+    if (route.request().url().endsWith("/power/1")) await held;
+    await route.continue();
+  });
+  await wired(sw);
+  await sw.nth(0).focus();
+  await page.keyboard.press("Space");
+  await expect(sw.nth(0), "relay 1 is out").toBeDisabled();
+  await sw.nth(1).focus();
+  await page.keyboard.press("Space");
+  await expect(sw.nth(1), "relay 2 is answered").toBeEnabled({ timeout: 20_000 });
+  await expect(sw.nth(0), "relay 1 is still out").toBeDisabled();
+  await expect(sw.nth(1)).toBeFocused();
+  release();
+  await expect(sw.nth(0)).toBeEnabled({ timeout: 20_000 });
+  await expect(sw.nth(1), "also after the last answer").toBeFocused();
+});
+
+// Why (#1749, review): the second relay's success came a moment after the first one's refusal and wiped it unread.
+test("the error of one relay survives the success of the other", async ({ page }) => {
+  await openList(page);
+  const cell = page.locator("#devtable tbody tr").filter({ hasText: "ov-double-switch" }).locator("td.pcell");
+  await expect(cell.locator("button:enabled")).toHaveCount(2, { timeout: 30_000 });
+  await wired(cell.locator("button"));
+  const html = await cell.innerHTML();
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let calls = 0;
+  await page.route("**/devices/*/power/*", async (route) => {
+    calls++;
+    if (route.request().url().endsWith("/power/2")) {
+      await held;
+      return route.continue();
+    }
+    await expect.poll(() => calls).toBe(2);
+    await route.fulfill({ status: 502, contentType: "text/html", body: html + ' <small class="error" role="alert">The device is unreachable.</small>' });
+  });
+  await cell.locator("button").nth(0).click();
+  await cell.locator("button").nth(1).click();
+  await expect(cell.getByRole("alert")).toHaveText("The device is unreachable.");
+  release();
+  await expect(cell.locator("button").nth(1), "the success is in").toBeEnabled({ timeout: 20_000 });
+  await expect(cell.getByRole("alert")).toHaveText("The device is unreachable.");
 });
