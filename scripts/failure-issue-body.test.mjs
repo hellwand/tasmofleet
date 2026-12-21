@@ -171,7 +171,7 @@ test("a failed job names the step that failed, and not the steps that passed", (
       job(21, "Home Assistant app in a Supervisor (devcontainer)", "failure", 20, [
         ["Set up job", "success"],
         ["Run actions/checkout@v7", "success"],
-        ["install, start, readyz, backup and restore in the Supervisor", "failure"],
+        ["install, ingress, watchdog, hot backup and restore in the Supervisor", "failure"],
         ["Post Run actions/checkout@v7", "success"],
       ]),
     ],
@@ -179,7 +179,7 @@ test("a failed job names the step that failed, and not the steps that passed", (
   assert.equal(r.status, 0, r.stderr);
   assert.match(
     r.stdout,
-    /- Home Assistant app in a Supervisor \(devcontainer\): failed in step `install, start, readyz, backup and restore in the Supervisor`\n/,
+    /- Home Assistant app in a Supervisor \(devcontainer\): failed in step `install, ingress, watchdog, hot backup and restore in the Supervisor`\n/,
   );
   assert.doesNotMatch(r.stdout, /Set up job|checkout/);
   assert.equal(r.unexpected, "");
@@ -199,7 +199,7 @@ test("a job that hit its timeout names the step that was stopped, and its log is
     jobs: [
       job(31, "Home Assistant app in a Supervisor (devcontainer)", "cancelled", 30, [
         ["Set up job", "success"],
-        ["install, start, readyz, backup and restore in the Supervisor", "cancelled"],
+        ["install, ingress, watchdog, hot backup and restore in the Supervisor", "cancelled"],
       ]),
     ],
     logs: {
@@ -212,7 +212,7 @@ test("a job that hit its timeout names the step that was stopped, and its log is
   assert.equal(r.status, 0, r.stderr);
   assert.match(
     r.stdout,
-    /- Home Assistant app in a Supervisor \(devcontainer\): cancelled after 30 min, it hit its job timeout, stopped in step `install, start, readyz, backup and restore in the Supervisor`\n/,
+    /- Home Assistant app in a Supervisor \(devcontainer\): cancelled after 30 min, it hit its job timeout, stopped in step `install, ingress, watchdog, hot backup and restore in the Supervisor`\n/,
   );
   assert.match(r.stdout, /\n {2}- `ha-app-devcontainer-test: FAILED in phase restore`\n/);
 });

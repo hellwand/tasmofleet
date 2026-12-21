@@ -95,6 +95,12 @@ that moment goes on. After a restore the first start uses that copy.
 Restoring a backup restores the encryption key with the database, so stored device passwords keep
 working.
 
+## Security
+
+The app comes with its own AppArmor profile: it can run only its own programs and write only to its own data folder. A
+`decode-config` of your own in that folder is allowed too
+([guide](https://github.com/hellwand/tasmofleet/blob/main/docs/installation.md#your-own-backup-decoder)).
+
 ## Raspberry Pi (aarch64)
 
 The app runs on aarch64, the backup decoder (decoded JSON view and comparison of backups) included.

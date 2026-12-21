@@ -134,7 +134,7 @@ jobs:
             VERSION=ci
             WITH_DECODER=false
           cache-from: type=gha
-      - name: install, start, readyz, backup and restore in the Supervisor
+      - name: install, ingress, watchdog, hot backup and restore in the Supervisor
         run: timeout 1500 tools/ha-app-devcontainer-test.sh tasmofleet-ha:ci
 
   # Registry cleanup: deletes only when the schedule started the run.

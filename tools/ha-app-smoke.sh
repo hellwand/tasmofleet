@@ -10,16 +10,21 @@
 #      (second argument, optional) stays non-root and carries no io.hass.* label
 # /data is a fresh, empty, root-owned volume that is NOT filled from the image (volume-nocopy), like the
 # Supervisor's /data. Without that, the image's own /data (owned by 65532) would hide a missing USER root.
-# Usage: tools/ha-app-smoke.sh <ha-image> [<default-image>]
+# With HA_APPARMOR=1 the app runs under deploy/homeassistant/tasmofleet/apparmor.txt (#444). This loads the profile into the
+# kernel of this machine for the run (sudo apparmor_parser) and also needs an image with the decoder. Checked:
+#   3. the container is confined; the built-in decoder, a decode-config in /data and the backup command work
+#   4. the kernel denied nothing during the whole run
+# Usage: [HA_APPARMOR=1] tools/ha-app-smoke.sh <ha-image> [<default-image>]
 set -eu
 image=${1:?usage: ha-app-smoke.sh <ha-image> [<default-image>]}
 default_image=${2:-}
 name=tf-ha-smoke-$$
 vol=$name-data
+profile=
 cleanup() { docker rm -f -v "$name" >/dev/null 2>&1 || true; docker volume rm -f "$vol" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 work=$(mktemp -d)
-trap 'cleanup; rm -rf "$work"' EXIT
+trap 'cleanup; [ -z "$profile" ] || sudo apparmor_parser -R "$work/profile" || true; rm -rf "$work"' EXIT
 
 # start <options.json body>: creates the container with a fresh volume, copies the file in, starts it.
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -39,25 +44,39 @@ if [ -n "$default_image" ]; then
 fi
 echo "ok: image metadata (ha image: root, io.hass labels; default image: ${default_image:-not checked})"
 
+if [ -n "${HA_APPARMOR:-}" ]; then
+  # Like the Supervisor: exactly one "profile" line, and its name is replaced.
+  src=$(dirname "$0")/../deploy/homeassistant/tasmofleet/apparmor.txt
+  [ "$(grep -c '^profile ' "$src")" = 1 ] || fail "apparmor.txt must hold exactly one line that starts with 'profile '"
+  sed "s/^profile tasmofleet /profile $name /" "$src" >"$work/profile"
+  sudo apparmor_parser -r "$work/profile" || fail "the kernel's parser refuses apparmor.txt"
+  profile=$name
+fi
+
+# ready: waits until /readyz answers 200
+ready() {
+  port=$(docker port "$name" 8080/tcp | head -n1 | sed 's/.*://')
+  for _ in $(seq 1 60); do
+    [ "$(curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:$port/readyz" || true)" != 200 ] || return 0
+    [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || return 1
+    sleep 1
+  done
+  return 1
+}
+
 start() {
   cleanup
   printf '%s' "$1" > "$work/options.json"
   docker volume create "$vol" >/dev/null
-  docker create --name "$name" -e SUPERVISOR_TOKEN=fake-token-for-the-smoke-test \
+  # --init: the Supervisor starts every app with the init process of Docker
+  docker create --name "$name" --init ${profile:+--security-opt "apparmor=$profile"} -e SUPERVISOR_TOKEN=fake-token-for-the-smoke-test \
     --mount "type=volume,src=$vol,dst=/data,volume-nocopy" -p 127.0.0.1::8080 -p 127.0.0.1::8099 "$image" >/dev/null
   docker cp "$work/options.json" "$name:/data/options.json"
   docker start "$name" >/dev/null
 }
 
 start '{"initial_admin_password": "smoke-test-password-1"}'
-port=$(docker port "$name" 8080/tcp | head -n1 | sed 's/.*://')
-ok=
-for _ in $(seq 1 60); do
-  if [ "$(curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:$port/readyz" || true)" = 200 ]; then ok=1; break; fi
-  [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
-  sleep 1
-done
-if [ -z "$ok" ]; then echo "FAIL: /readyz did not answer 200 on the UI port" >&2; docker logs "$name" >&2; exit 1; fi
+if ! ready; then echo "FAIL: /readyz did not answer 200 on the UI port" >&2; docker logs "$name" >&2; exit 1; fi
 logs=$(docker logs "$name" 2>&1)
 case "$logs" in
   *'"level"'*|'{'*) echo "FAIL: the log is JSON, the HA profile must log plain text" >&2; echo "$logs" >&2; exit 1 ;;
@@ -71,6 +90,21 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$iport/healthz" 
 [ "$code" = 403 ] || { echo "FAIL: the ingress listener answered '$code' to a peer that is not the Supervisor, want 403" >&2; docker logs "$name" >&2; exit 1; }
 echo "ok: valid options, /readyz 200, plain-text log, ingress listener 403 to a foreign peer"
 
+if [ -n "$profile" ]; then
+  current=$(sudo cat "/proc/$(docker inspect -f '{{.State.Pid}}' "$name")/attr/current")
+  [ "$current" = "$profile (enforce)" ] || fail "the container is not confined: $current"
+  echo "$logs" | grep 'tasmofleet starting' | grep -q 'decoder=[0-9]' || fail "the built-in decoder does not run under the profile: $logs"
+  docker exec "$name" /usr/local/bin/tasmofleet db snapshot >/dev/null || fail "db snapshot under the profile"
+  docker exec "$name" /usr/local/bin/tasmofleet db snapshot --remove || fail "db snapshot --remove under the profile"
+  docker exec "$name" /usr/local/bin/tasmofleet healthcheck || fail "healthcheck under the profile"
+  docker cp -q "$name:/usr/local/bin/decode-config" "$work/decode-config"
+  docker cp -q "$work/decode-config" "$name:/data/decode-config"
+  docker restart "$name" >/dev/null
+  ready || { docker logs "$name" >&2; fail "/readyz after the restart"; }
+  docker logs "$name" 2>&1 | grep -q 'using the decode-config in the data folder' || { docker logs "$name" >&2; fail "a decode-config in /data does not run under the profile"; }
+  echo "ok: confined, both decoders and the backup command run"
+fi
+
 start '{not json'
 for _ in $(seq 1 30); do
   [ "$(docker inspect -f '{{.State.Running}}' "$name")" = false ] && break
@@ -80,3 +114,9 @@ done
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" != 0 ] || { echo "FAIL: exit code 0 on malformed options.json" >&2; exit 1; }
 docker logs "$name" 2>&1 | grep -q 'options.json' || { echo "FAIL: the error does not name options.json" >&2; docker logs "$name" >&2; exit 1; }
 echo "ok: malformed options.json stops the container, error names the file"
+
+if [ -n "$profile" ]; then
+  denied=$(sudo dmesg | grep 'apparmor="DENIED"' | grep "profile=\"$profile\"" || true)
+  [ -z "$denied" ] || fail "AppArmor denied something the app does: $denied"
+  echo "ok: AppArmor denied nothing"
+fi

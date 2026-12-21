@@ -38,6 +38,11 @@ tools/ha-app-smoke.sh tasmofleet-ha:dev tasmofleet:dev   # second image: docker 
 It also starts the container with the ingress listener published and asks `/healthz` on 8099 from the host: the
 listener must be up in the profile and answer 403, because the host is not the Supervisor (the peer pin).
 
+With `HA_APPARMOR=1` (as in CI) the container runs under `deploy/homeassistant/tasmofleet/apparmor.txt`. The script loads the
+profile into the kernel of the machine with `sudo apparmor_parser` and removes it at the end; it needs an image with the
+decoder. It fails when the container is not confined, when the built-in decoder, a `decode-config` in `/data` or
+`tasmofleet db snapshot` does not run, or when the kernel log has a denial.
+
 What it cannot prove: that a Supervisor accepts `config.yaml`, shows the ingress panel, the ports and the options
 form, installs, restarts, updates and backs up the app, or that Home Assistant's ingress carries a page, a form
 and an upload under its own prefix. That needs a Supervisor (below); the prefix itself is covered by

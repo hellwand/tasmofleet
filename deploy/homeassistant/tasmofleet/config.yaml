@@ -12,7 +12,7 @@ arch:
   - amd64
   - aarch64
 # The root variant of the image (Dockerfile target "ha"): /data of an app belongs to root, which
-# the standard image's non-root user cannot write. One multi-arch name, the tag is `version`.
+# the standard image's non-root user cannot write; apparmor.txt limits what that root may do. One multi-arch name, the tag is `version`.
 image: ghcr.io/hellwand/tasmofleet-ha
 # Not stable until the Supervisor integration is in (#444).
 stage: experimental

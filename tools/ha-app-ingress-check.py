@@ -9,13 +9,14 @@ the end of the run.
 Modes (each prints `ok: ...` lines and exits non-zero with a message on stderr at the first failure):
   onboard  create the owner (the first user) through Core's onboarding
   owner    the owner opens the app through Core and the Supervisor: an ingress session, 200 on a page that only a
-           Home Assistant administrator may open, the redirect and the links keep the ingress path, and the live
+           Home Assistant administrator may open, a POST with the form token is accepted and a forged one refused, the redirect and the links keep the ingress path, and the live
            stream ends at the app's recheck and opens again
   member   a user who is not an administrator is refused by Core, and a session made for that user with Core's own
            Supervisor token is refused by the Supervisor (panel_admin: 403)
 """
 
 import asyncio
+import html
 import json
 import os
 import re
@@ -141,6 +142,47 @@ async def stream_once(http, entry, session):
     return time.monotonic() - started
 
 
+async def unsafe_request(http, entry, session, page):
+    """A POST as the browser sends it from a page of the app, then without the token and from another site.
+
+    The app compares Origin with the Host header, and both have passed two proxies here."""
+    # <body hx-headers='{"X-CSRF-Token": "..."}'>, escaped as an attribute
+    found = re.search(r'"X-CSRF-Token": *"([^"]+)"', html.unescape(page))
+    if not found:
+        fail("the Users page has no request token")
+    same = {
+        "Cookie": "ingress_session=" + session,
+        "Origin": BASE.removesuffix(":80"),
+        "X-CSRF-Token": found.group(1),
+    }
+    # With and without Sec-Fetch-Site: a browser sends it only on HTTPS and localhost, and without it the app
+    # compares Origin with Host.
+    for name, extra, drop, want in (
+        ("a same-origin POST", {"Sec-Fetch-Site": "same-origin"}, None, 204),
+        ("a POST without Sec-Fetch-Site", {}, None, 204),
+        ("a POST without the token", {}, "X-CSRF-Token", 403),
+        (
+            "a POST from another site",
+            {"Sec-Fetch-Site": "cross-site", "Origin": "http://evil.example"},
+            None,
+            403,
+        ),
+    ):
+        headers = {k: v for k, v in {**same, **extra}.items() if k != drop}
+        # Size 0 deletes a saved page size, which this user does not have: nothing changes.
+        answer = await http.post(
+            BASE + entry + "/prefs/pager",
+            data=b'{"size":0}',
+            headers=headers,
+            allow_redirects=False,
+        )
+        if answer.status != want:
+            fail(
+                f"{name} answered {answer.status}, want {want}: {(await answer.text())[:120]!r}"
+            )
+    ok("a form of the app works through Core and the Supervisor, a forged one is refused")
+
+
 async def owner(http, entry):
     token = await access_token(http, OWNER)
     me, session = await websocket(
@@ -174,6 +216,8 @@ async def owner(http, entry):
     ok(
         "the owner opens the Users page through Core and the Supervisor (200, subject ha:<id>, links under the ingress path)"
     )
+
+    await unsafe_request(http, entry, cookie, body)
 
     start = await ingress_get(http, entry, cookie, "/")
     location = start.headers.get("Location", "")

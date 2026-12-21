@@ -1,0 +1,44 @@
+#include <tunables/global>
+
+# What the TasmoFleet app may do on the Home Assistant host (#444). The Supervisor loads this file and gives the profile
+# the app's slug as its name, so it must hold exactly one line that starts with "profile". tools/ha-app-smoke.sh runs the
+# image under it and fails when the kernel denied anything.
+profile tasmofleet flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Devices, the broker and the listeners. The firmware server listens on port 80.
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network netlink raw,
+  capability net_bind_service,
+
+  # The app runs as root; files that a person copied into the data folder may belong to another user.
+  capability dac_override,
+
+  # Stopped by the container runtime; stops a decoder that takes too long.
+  signal (receive),
+  signal (send) peer=@{profile_name},
+
+  # The image holds these programs and no shell. The first one is the init process of the container runtime.
+  /{,usr/}{,s}bin/docker-init rix,
+  /dev/init rix,
+  /usr/local/bin/tasmofleet rix,
+  /usr/local/bin/decode-config rix,
+
+  # The only folder that is written. A decode-config of your own runs from here (docs/installation.md); the decoder
+  # unpacks its libraries into tmp and loads them.
+  /data/ rw,
+  /data/** rwkl,
+  /data/decode-config ix,
+  /data/tmp/** m,
+
+  / r,
+  /etc/** r,
+  /usr/** r,
+  /{,usr/}lib/** mr,
+  @{PROC}/ r,
+  @{PROC}/** r,
+  /sys/** r,
+}

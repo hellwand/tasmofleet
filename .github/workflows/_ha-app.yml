@@ -44,12 +44,12 @@ jobs:
           load: true
           provenance: false
           tags: tasmofleet-ha:smoke
+          # with the decoder: it unpacks and loads libraries, which the AppArmor profile must allow
           build-args: |
             VERSION=ci
-            WITH_DECODER=false
           cache-from: type=gha
       - name: HA app image smoke run (started like the Supervisor starts it)
-        run: tools/ha-app-smoke.sh tasmofleet-ha:smoke tasmofleet:smoke-default
+        run: HA_APPARMOR=1 tools/ha-app-smoke.sh tasmofleet-ha:smoke tasmofleet:smoke-default
       # The aarch64 stage and its io.hass.arch label are cross-built and inspected on every run (no
       # emulation, the container is not started here).
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
