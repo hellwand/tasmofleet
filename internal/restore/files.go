@@ -374,7 +374,7 @@ func sizeOnDevice(ctx context.Context, fs fileAccess, t tasmota.Target, p string
 		// Also after a cancelled restore: the file is there by now, and the job must say what the device holds.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.settle+putBackTimeout)
 		defer cancel()
-		err = f.askAgain(sctx, func() error {
+		err = f.askAgain(func() error {
 			e, found, err := f.entry(sctx, p)
 			if err == nil && (!found || e.Dir) {
 				err = tasmota.ErrFileNotFound
@@ -524,7 +524,11 @@ func (m *Manager) writeFiles(ctx context.Context, j *Job, t tasmota.Target, fs f
 			}
 		}
 		if errors.Is(err, errContentUnknown) {
-			return fail(i, FileFailed, failFilesPartly, display(f.Path)+": "+err.Error())
+			text := display(f.Path) + ": " + err.Error()
+			if hasOld {
+				text += "; the automatic backup taken before this restore holds the old file"
+			}
+			return fail(i, FileFailed, failFilesPartly, text)
 		}
 		if err != nil {
 			why := m.putBack(ctx, fs, t, pr, f.Path, old, hasOld)
@@ -557,8 +561,11 @@ func (m *Manager) putBack(ctx context.Context, fs fileAccess, t tasmota.Target, 
 	if !hasOld {
 		return display(p) + " did not exist before and may now be partly written"
 	}
-	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferLimit(len(old)))
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackLimit(fs, len(old)))
 	defer cancel()
+	if f, ok := fs.(*mqttFiles); ok { // the one put-back must not be wasted on a device that is away for a moment
+		_ = f.askAgain(func() error { _, err := f.ListFiles(bctx, t, "/"); return err }) // no answer: the put-back says so itself
+	}
 	err := fs.UploadFile(bctx, t, p, old)
 	if !errors.Is(err, tasmota.ErrNotSent) {
 		pr.wrote()
@@ -577,6 +584,14 @@ func (m *Manager) putBack(ctx context.Context, fs fileAccess, t tasmota.Target, 
 		return "FILE LOST: " + display(p) + " could not be put back and is lost on the device; restore the automatic backup taken before this restore to get it back"
 	}
 	return display(p) + " was put back as it was"
+}
+
+// putBackLimit is transferLimit, plus the wait for a device that is away over MQTT.
+func putBackLimit(fs fileAccess, n int) time.Duration {
+	if f, ok := fs.(*mqttFiles); ok {
+		return f.settle + transferLimit(n)
+	}
+	return transferLimit(n)
 }
 
 func shaOf(b []byte) string {
@@ -717,7 +732,7 @@ func (m *Manager) filesStep(ctx context.Context, j *Job, t tasmota.Target, versi
 		m.step(ctx, j, store.RestoreFiles, "asking the device whether it takes files over MQTT")
 		// No identity question here: the router asks it on the topic before every upload.
 		fs := &mqttFiles{c: m.o.MQTTFiles, dev: via.dev, read: map[string][]byte{},
-			clock: m.o.Clock, poll: m.o.PollInterval, settle: m.o.RebootTimeout}
+			clock: m.o.Clock, poll: m.o.PollInterval, settle: m.o.RebootTimeout, stop: ctx.Done()}
 		ok, err := fs.takesFiles(ctx, plan.Files[0].Path)
 		if err != nil {
 			return nil, &failedFiles{failFilesNone + err.Error()}

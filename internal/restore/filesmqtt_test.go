@@ -23,15 +23,16 @@ import (
 // reached past the HTTP watch, so requests() holds only what the restore sent over HTTP.
 type type8FS struct {
 	*topicFS
-	e       *flowEnv
-	stock   bool                                     // built without USE_UFILESYS_MQTT: Error 3
-	listErr error                                    // every listing fails with it
-	dlErr   error                                    // every file read fails with it
-	upload  func(p string, data []byte, n int) error // instead of the n-th upload; nil lets it pass
-	offline func() bool                              // the device does not answer listings for now
-	lists   int
-	reads   []string
-	writes  []string
+	e        *flowEnv
+	stock    bool                                     // built without USE_UFILESYS_MQTT: Error 3
+	listErr  error                                    // every listing fails with it
+	dlErr    error                                    // every file read fails with it
+	upload   func(p string, data []byte, n int) error // instead of the n-th upload; nil lets it pass
+	offline  func() bool                              // the device does not answer listings for now
+	lists    int
+	deadline func(time.Time) // of an upload
+	reads    []string
+	writes   []string
 }
 
 func (f *type8FS) MQTTListFiles(ctx context.Context, _ model.Device, dir string) ([]tasmota.FileEntry, error) {
@@ -62,6 +63,9 @@ func (f *type8FS) MQTTDownloadFile(ctx context.Context, _ model.Device, p string
 
 func (f *type8FS) MQTTUploadFile(ctx context.Context, _ model.Device, p string, data []byte) error {
 	f.writes = append(f.writes, p)
+	if d, ok := ctx.Deadline(); ok && f.deadline != nil {
+		f.deadline(d)
+	}
 	if f.upload != nil {
 		if err := f.upload(p, data, len(f.writes)); err != nil {
 			return err
@@ -340,7 +344,7 @@ func TestADeviceThatDropsOffAfterTheUploadIsAskedAgain(t *testing.T) {
 				}
 				return
 			}
-			if done.State != store.RestoreFailed || !strings.Contains(done.Detail, "what it holds now is not known") || strings.Contains(done.Detail, "LOST") {
+			if done.State != store.RestoreFailed || !strings.Contains(done.Detail, "what the device holds now is not known") || strings.Contains(done.Detail, "LOST") {
 				t.Fatalf("job %+v", done)
 			}
 			if len(f.writes) != 1 || len(progressOf(t, e, done.ID).Lost) != 0 {
@@ -412,18 +416,69 @@ func TestTheLimitOfAPutBackGrowsWithTheFile(t *testing.T) {
 	}
 }
 
-// Why: the wait for a device that is away ends with its context too, and a file that is missing after a confirmed upload
-// is an answer, not a reason to ask on.
-func TestAskingAgainEnds(t *testing.T) {
+// Why: a file that is missing after a confirmed upload is an answer, not a reason to ask on.
+func TestAMissingFileIsAnAnswer(t *testing.T) {
 	t.Parallel()
 	e, f, _ := type8Flow(t)
 	fs := &mqttFiles{c: f, read: map[string][]byte{}, clock: clock.Real{}, poll: time.Hour, settle: time.Hour}
 	if _, err := sizeOnDevice(t.Context(), fs, e.target(), "/none"); !errors.Is(err, tasmota.ErrFileNotFound) {
 		t.Errorf("missing file: %v", err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := fs.askAgain(ctx, func() error { return tasmota.ErrTimeout }); !errors.Is(err, errContentUnknown) {
-		t.Errorf("ended context: %v", err)
+}
+
+// Why (review of #1066): the restore is cancelled only when TasmoFleet stops, and MQTT is gone with it. Asking on for the
+// whole wait would hold the shutdown until the container is killed, without the job's own words.
+func TestStoppingTasmoFleetEndsTheWaitForADeviceThatIsAway(t *testing.T) {
+	t.Parallel()
+	for name, status := range map[string]error{"after the lost answer": mqttcmd.ErrOutcomeUnknown, "before the size check": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, f, a := type8Flow(t)
+			e.m.o.RebootTimeout = time.Hour
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			e.m.o.Context = ctx
+			away := false
+			f.offline = func() bool {
+				if away {
+					stop()
+				}
+				return away
+			}
+			f.upload = func(p string, d []byte, _ int) error {
+				away = true
+				if status == nil {
+					return nil
+				}
+				return status
+			}
+			e.startFiles(t, a.ID, 3)
+			ended := make(chan struct{})
+			go func() { e.m.Wait(); close(ended) }()
+			select {
+			case <-ended:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the restore still waits for the device")
+			}
+		})
+	}
+}
+
+// Why (review of #1066): the put-back gets the time its size needs, which a limit made for HTTP cut off, and it waits for
+// a device that is away for a moment: there is only one.
+func TestThePutBackWaitsForTheDeviceAndHasTheTimeItNeeds(t *testing.T) {
+	t.Parallel()
+	e, f, _ := type8Flow(t)
+	old := make([]byte, 30<<10) // fits the simulated file system
+	fs := &mqttFiles{c: f, read: map[string][]byte{}, clock: clock.Real{}, poll: time.Millisecond, settle: time.Minute}
+	f.offline = func() bool { return f.lists < 4 }
+	var left time.Duration
+	f.deadline = func(d time.Time) { left = time.Until(d) }
+	pr := e.m.track(99, FilesPlan{})
+	if got := e.m.putBack(t.Context(), fs, e.target(), pr, "/autoexec.be", old, true); !strings.Contains(got, "was put back as it was") {
+		t.Fatal(got)
+	}
+	if left < transferLimit(len(old)) {
+		t.Errorf("the upload had %v left, it needs %v", left, transferLimit(len(old)))
 	}
 }

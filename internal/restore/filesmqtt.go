@@ -38,9 +38,9 @@ type MQTTFiles interface {
 // errEmptyOverMQTT: the device ignores a FileUpload start with Size 0.
 var errEmptyOverMQTT = errors.New("restore: an empty file cannot be sent over MQTT")
 
-// errContentUnknown: the device stopped answering before it said what became of a file. It holds the old one, the new
-// one or, on a FAT file system, none; claiming a loss, or writing the old one over it, would be a guess.
-var errContentUnknown = errors.New("the device stopped answering, so what it holds now is not known: the old file, the new one or none")
+// errContentUnknown: nobody could say what became of a file, mostly because the device dropped off. Claiming a loss, or
+// writing the old file over what may be the complete new one, would be a guess.
+var errContentUnknown = errors.New("it could not be read back, so what the device holds now is not known")
 
 // mqttFiles is the file system of dev on its topic. dev is the device as the restore read it: the router refuses a
 // call once the device's MQTT settings differ from it.
@@ -54,10 +54,13 @@ type mqttFiles struct {
 	// means a lost connection, and it is back within seconds.
 	clock        clock.Clock
 	poll, settle time.Duration
+	// stop ends the asking: the restore was cancelled, which means TasmoFleet stops, and MQTT stops with it.
+	stop <-chan struct{}
 }
 
-// askAgain runs ask until it gets an answer about the file, or settle has passed (errContentUnknown).
-func (f *mqttFiles) askAgain(ctx context.Context, ask func() error) error {
+// askAgain runs ask, at least once, until it gets an answer about the file; errContentUnknown when settle has passed or
+// the restore was stopped without one.
+func (f *mqttFiles) askAgain(ask func() error) error {
 	for until := f.clock.Now().Add(f.settle); ; {
 		err := ask()
 		if err == nil || errors.Is(err, tasmota.ErrFileNotFound) || errors.Is(err, tasmota.ErrNotAFile) || errors.Is(err, tasmota.ErrFileTooLarge) {
@@ -67,7 +70,7 @@ func (f *mqttFiles) askAgain(ctx context.Context, ask func() error) error {
 			return errContentUnknown
 		}
 		select {
-		case <-ctx.Done():
+		case <-f.stop:
 			return errContentUnknown
 		case <-f.clock.After(f.poll):
 		}
@@ -156,7 +159,7 @@ func (f *mqttFiles) UploadFile(ctx context.Context, t tasmota.Target, p string, 
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.settle+transferLimit(max(len(data), len(old))))
 	defer cancel()
 	var now []byte
-	rerr := f.askAgain(rctx, func() (err error) {
+	rerr := f.askAgain(func() (err error) {
 		now, err = f.DownloadFile(rctx, t, p, backup.MaxFileBytes)
 		return err
 	})
