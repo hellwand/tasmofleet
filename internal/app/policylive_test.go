@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/mqttbus"
 	"github.com/hellwand/tasmofleet/internal/policy"
 	"github.com/hellwand/tasmofleet/internal/settings"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
@@ -175,6 +177,51 @@ func TestMQTTUpdatesFillTheLiveStore(t *testing.T) {
 	}
 	if len(rep.vals.get(0)) != 0 {
 		t.Fatal("a stranger's message was stored")
+	}
+}
+
+// kindBus hands an emitted message to the subscribers of its kind, as the real bus does.
+type kindBus struct {
+	kinds []mqttbus.Kind
+	fn    func(mqttbus.Message)
+}
+
+func (b *kindBus) Subscribe(kinds []mqttbus.Kind, fn func(mqttbus.Message)) func() {
+	b.kinds, b.fn = kinds, fn
+	return func() {}
+}
+
+func (b *kindBus) emit(m mqttbus.Message) {
+	if slices.Contains(b.kinds, m.Kind) {
+		b.fn(m)
+	}
+}
+
+// Why (#781): a device with SetOption4 1 answers a command on stat/<topic>/<COMMAND> and never on RESULT. A setting
+// someone changed on such a device must reach the policy view at once, as on every other device; a retained reply
+// can be arbitrarily old and must not.
+func TestPolicyLiveHearsTheRepliesOfASetOption4Device(t *testing.T) {
+	bus := &kindBus{}
+	ch := make(chan policyUpdate, 8)
+	subscribePolicyUpdates(bus, ch)
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	emit := func(kind mqttbus.Kind, suffix, payload string, retained bool) {
+		bus.emit(mqttbus.Message{Kind: kind, Topic: "plug", Suffix: suffix, Payload: []byte(payload), Retained: retained, At: at})
+	}
+	emit(mqttbus.KindCommand, "SETOPTION", `{"SetOption0":"ON"}`, true)
+	emit(mqttbus.KindCommand, "SETOPTION", `{"SetOption0":"OFF"}`, false)
+	emit(mqttbus.KindResult, "RESULT", `{"SaveData":"1"}`, false)
+	close(ch)
+	var got []policyUpdate
+	for u := range ch {
+		got = append(got, u)
+	}
+	want := []policyUpdate{
+		{topic: "plug", vals: map[string]string{"SetOption0": "0"}, at: at},
+		{topic: "plug", vals: map[string]string{"SaveData": "1"}, at: at},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("updates %+v, want %+v", got, want)
 	}
 }
 

@@ -25,19 +25,7 @@ func (a *runtime) startPolicyLive() {
 	rep := a.policyLive
 	if a.bus != nil {
 		ch := make(chan policyUpdate, 64)
-		a.bus.Subscribe([]mqttbus.Kind{mqttbus.KindStatus, mqttbus.KindResult}, func(m mqttbus.Message) {
-			if m.Retained { // a retained message can be arbitrarily old
-				return
-			}
-			vals := settings.ParseReply(m.Payload)
-			if len(vals) == 0 {
-				return
-			}
-			select {
-			case ch <- policyUpdate{topic: m.Topic, vals: vals, at: m.At}:
-			default: // a burst of replies: the hourly read catches up
-			}
-		})
+		subscribePolicyUpdates(a.bus, ch)
 		a.goBG("policy-mqtt", func() error { rep.applyUpdates(a.bgContext, ch, a.svc.Store.GetDeviceByTopic); return nil })
 	}
 	// The interval is a system setting: a change applies at the next tick, 0 pauses the reads.
@@ -46,6 +34,26 @@ func (a *runtime) startPolicyLive() {
 	// A device whose HTTP API is off and which MQTT cannot read is skipped like an offline one: no read, no error (#645).
 	p := &policyPoller{rep: rep, interval: func() time.Duration { return a.svc.Sys.Snapshot().PolicyLiveInterval }, offline: a.policyReadSkipped, paused: a.livePause.Paused}
 	a.goBG("policy-poll", func() error { p.run(a.bgContext, pollTick); return nil })
+}
+
+// subscribePolicyUpdates feeds the settings the devices announce in their replies, whoever asked, into ch. A device
+// with SetOption4 1 answers on stat/<topic>/<COMMAND> instead of RESULT (KindCommand, #781).
+func subscribePolicyUpdates(bus interface {
+	Subscribe(kinds []mqttbus.Kind, fn func(mqttbus.Message)) func()
+}, ch chan<- policyUpdate) {
+	bus.Subscribe([]mqttbus.Kind{mqttbus.KindStatus, mqttbus.KindResult, mqttbus.KindCommand}, func(m mqttbus.Message) {
+		if m.Retained { // a retained message can be arbitrarily old
+			return
+		}
+		vals := settings.ParseReply(m.Payload)
+		if len(vals) == 0 {
+			return
+		}
+		select {
+		case ch <- policyUpdate{topic: m.Topic, vals: vals, at: m.At}:
+		default: // a burst of replies: the hourly read catches up
+		}
+	})
 }
 
 // policyReadSkipped says the background read leaves the device alone: it is offline, or its HTTP API is off and
