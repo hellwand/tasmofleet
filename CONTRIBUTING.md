@@ -8,7 +8,7 @@ please open an issue before larger changes to agree on the approach.
 - **Bugs:** open an issue with the version, what you did, what you expected and
   what happened. Logs help; remove passwords and addresses you do not want to share.
   The version is shown in the status bar at the bottom of every page and on the About page; it is the first thing to
-  quote. A build from the `edge` image reads like `0.15.2+edge (0123456)`.
+  quote. A build from the `edge` image reads like `0.16.0-edge (0123456)`.
 - **Pull requests:** one topic per PR, against `main`. CI (`.github/workflows/pr.yml`)
   must be green. Run `make check` locally first; for UI changes also `make e2e-core` and the affected e2e specs.
 - **Rules:** [CLAUDE.md](CLAUDE.md) is the working guide for humans and AI agents
