@@ -14,6 +14,7 @@ import (
 
 	"github.com/hellwand/tasmofleet/internal/backup"
 	"github.com/hellwand/tasmofleet/internal/model"
+	"github.com/hellwand/tasmofleet/internal/mqttcmd"
 	"github.com/hellwand/tasmofleet/internal/store"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
 	"github.com/hellwand/tasmofleet/internal/transport"
@@ -348,6 +349,7 @@ func filesUnsupported(ctx context.Context, version func(context.Context) (string
 type filesCheck struct {
 	want   map[string]string // device path -> SHA-256 hex of the backup's content
 	missed []string          // files not written because the restore could not have been undone
+	left   []string          // files not written because MQTT could not carry them or the device had no room
 }
 
 // filesOutcome is what the files step reports to the rest of the run.
@@ -367,7 +369,21 @@ func display(p string) string { return strings.TrimPrefix(p, "/") }
 
 // sizeOnDevice lists the file's folder and returns its size (the device says "Successful" after a
 // short write, so every upload is checked).
-func sizeOnDevice(ctx context.Context, fs fileAccess, t tasmota.Target, p string) (int64, error) {
+func sizeOnDevice(ctx context.Context, fs fileAccess, t tasmota.Target, p string) (size int64, err error) {
+	if f, ok := fs.(*mqttFiles); ok {
+		// Also after a cancelled restore: the file is there by now, and the job must say what the device holds.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.settle+putBackTimeout)
+		defer cancel()
+		err = f.askAgain(sctx, func() error {
+			e, found, err := f.entry(sctx, p)
+			if err == nil && (!found || e.Dir) {
+				err = tasmota.ErrFileNotFound
+			}
+			size = e.Size
+			return err
+		})
+		return size, err
+	}
 	dir, name := path.Split(p)
 	if dir != "/" {
 		dir = strings.TrimSuffix(dir, "/")
@@ -410,10 +426,11 @@ const (
 	whyNoUndo   = "not in the backup taken before, so overwriting it could not be undone"
 	whyNameLong = "the device cannot take this file name (49 byte limit for folder and name)"
 	whyEmpty    = "an empty file cannot be sent over MQTT"
+	whyNoRoom   = "not enough free space on the device: over MQTT the new file needs room next to the old one"
 	whyNoFolder = "folder missing on the device; create it in the device's file manager"
 )
 
-// putBackTimeout bounds the put-back of an old file; it runs even when the restore was cancelled,
+// putBackTimeout bounds the put-back of an old file, plus the time its size needs (transferLimit); it runs even when the restore was cancelled,
 // because a half-written file is worse than a slow shutdown.
 const putBackTimeout = 2 * time.Minute
 
@@ -490,6 +507,11 @@ func (m *Manager) writeFiles(ctx context.Context, j *Job, t tasmota.Target, fs f
 			continue
 		case errors.Is(err, errEmptyOverMQTT):
 			skip(whyEmpty)
+			out.check.left = append(out.check.left, display(f.Path))
+			continue
+		case errors.Is(err, mqttcmd.ErrNoRoom):
+			skip(whyNoRoom)
+			out.check.left = append(out.check.left, display(f.Path))
 			continue
 		case notSent:
 			// Nothing reached the file: no put-back, no write counted, the old file is intact.
@@ -500,6 +522,9 @@ func (m *Manager) writeFiles(ctx context.Context, j *Job, t tasmota.Target, fs f
 			if n, err = sizeOnDevice(ctx, fs, t, f.Path); err == nil && n != int64(len(data)) {
 				err = fmt.Errorf("the device holds %d bytes after the upload, not %d", n, len(data))
 			}
+		}
+		if errors.Is(err, errContentUnknown) {
+			return fail(i, FileFailed, failFilesPartly, display(f.Path)+": "+err.Error())
 		}
 		if err != nil {
 			why := m.putBack(ctx, fs, t, pr, f.Path, old, hasOld)
@@ -532,7 +557,7 @@ func (m *Manager) putBack(ctx context.Context, fs fileAccess, t tasmota.Target, 
 	if !hasOld {
 		return display(p) + " did not exist before and may now be partly written"
 	}
-	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackTimeout)
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferLimit(len(old)))
 	defer cancel()
 	err := fs.UploadFile(bctx, t, p, old)
 	if !errors.Is(err, tasmota.ErrNotSent) {
@@ -543,6 +568,9 @@ func (m *Manager) putBack(ctx context.Context, fs fileAccess, t tasmota.Target, 
 		if n, err = sizeOnDevice(bctx, fs, t, p); err == nil && n != int64(len(old)) {
 			err = errors.New("size differs after the put-back")
 		}
+	}
+	if errors.Is(err, errContentUnknown) {
+		return display(p) + " was sent back, but " + err.Error()
 	}
 	if err != nil {
 		pr.lost(display(p))
@@ -597,6 +625,10 @@ func (m *Manager) verifyFiles(ctx context.Context, fresh []model.Backup, fc *fil
 	ok := true
 	if n := len(fc.missed); n > 0 {
 		parts = append(parts, fmt.Sprintf("%s not written because the backup taken before could not have undone it: %s", plural(n, "file", "files"), strings.Join(fc.missed, ", ")))
+		ok = false
+	}
+	if n := len(fc.left); n > 0 {
+		parts = append(parts, fmt.Sprintf("%s not written, still as before on the device: %s", plural(n, "file", "files"), strings.Join(fc.left, ", ")))
 		ok = false
 	}
 	if len(fc.want) > 0 {
@@ -684,7 +716,8 @@ func (m *Manager) filesStep(ctx context.Context, j *Job, t tasmota.Target, versi
 	if plan.Restores() && plan.OverMQTT {
 		m.step(ctx, j, store.RestoreFiles, "asking the device whether it takes files over MQTT")
 		// No identity question here: the router asks it on the topic before every upload.
-		fs := &mqttFiles{c: m.o.MQTTFiles, dev: via.dev, read: map[string][]byte{}}
+		fs := &mqttFiles{c: m.o.MQTTFiles, dev: via.dev, read: map[string][]byte{},
+			clock: m.o.Clock, poll: m.o.PollInterval, settle: m.o.RebootTimeout}
 		ok, err := fs.takesFiles(ctx, plan.Files[0].Path)
 		if err != nil {
 			return nil, &failedFiles{failFilesNone + err.Error()}

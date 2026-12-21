@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/hellwand/tasmofleet/internal/backup"
+	"github.com/hellwand/tasmofleet/internal/clock"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/mqttcmd"
 	"github.com/hellwand/tasmofleet/internal/tasmota"
@@ -36,6 +38,10 @@ type MQTTFiles interface {
 // errEmptyOverMQTT: the device ignores a FileUpload start with Size 0.
 var errEmptyOverMQTT = errors.New("restore: an empty file cannot be sent over MQTT")
 
+// errContentUnknown: the device stopped answering before it said what became of a file. It holds the old one, the new
+// one or, on a FAT file system, none; claiming a loss, or writing the old one over it, would be a guess.
+var errContentUnknown = errors.New("the device stopped answering, so what it holds now is not known: the old file, the new one or none")
+
 // mqttFiles is the file system of dev on its topic. dev is the device as the restore read it: the router refuses a
 // call once the device's MQTT settings differ from it.
 type mqttFiles struct {
@@ -44,6 +50,34 @@ type mqttFiles struct {
 	// read is the file DownloadFile last returned, by path; no entry: the device had no such file. UploadFile needs it
 	// to say after an unclear end whether the old file is still there.
 	read map[string][]byte
+	// After an upload a device that does not answer is asked again every poll for up to settle: a lost answer mostly
+	// means a lost connection, and it is back within seconds.
+	clock        clock.Clock
+	poll, settle time.Duration
+}
+
+// askAgain runs ask until it gets an answer about the file, or settle has passed (errContentUnknown).
+func (f *mqttFiles) askAgain(ctx context.Context, ask func() error) error {
+	for until := f.clock.Now().Add(f.settle); ; {
+		err := ask()
+		if err == nil || errors.Is(err, tasmota.ErrFileNotFound) || errors.Is(err, tasmota.ErrNotAFile) || errors.Is(err, tasmota.ErrFileTooLarge) {
+			return err
+		}
+		if !f.clock.Now().Before(until) {
+			return errContentUnknown
+		}
+		select {
+		case <-ctx.Done():
+			return errContentUnknown
+		case <-f.clock.After(f.poll):
+		}
+	}
+}
+
+// transferLimit bounds the transfer of a file of n bytes that must not be cut short, on either transport: over MQTT a
+// slow device takes up to a second for a chunk (mqttcmd.UploadFile), so 1 MiB takes minutes.
+func transferLimit(n int) time.Duration {
+	return putBackTimeout + time.Duration(n/600)*time.Second
 }
 
 // takesFiles asks whether the firmware moves files over MQTT, before anything is written: it reads one of the files with
@@ -119,9 +153,16 @@ func (f *mqttFiles) UploadFile(ctx context.Context, t tasmota.Target, p string, 
 		unclear = errors.New("the device could not store the file")
 	}
 	// Also after a cancelled restore: the caller must know whether the old file has to be put back.
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackTimeout)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.settle+transferLimit(max(len(data), len(old))))
 	defer cancel()
-	switch now, rerr := f.DownloadFile(rctx, t, p, backup.MaxFileBytes); {
+	var now []byte
+	rerr := f.askAgain(rctx, func() (err error) {
+		now, err = f.DownloadFile(rctx, t, p, backup.MaxFileBytes)
+		return err
+	})
+	switch {
+	case errors.Is(rerr, errContentUnknown):
+		return rerr
 	case rerr == nil && bytes.Equal(now, data):
 		return nil
 	case rerr == nil && hadOld && bytes.Equal(now, old), errors.Is(rerr, tasmota.ErrFileNotFound) && !hadOld:
@@ -136,7 +177,7 @@ func (f *mqttFiles) entry(ctx context.Context, p string) (e tasmota.FileEntry, o
 	if dir != "/" {
 		dir = strings.TrimSuffix(dir, "/")
 	}
-	list, err := f.c.MQTTListFiles(ctx, f.dev, dir)
+	list, err := f.ListFiles(ctx, tasmota.Target{}, dir)
 	if err != nil && !errors.Is(err, tasmota.ErrNamesSkipped) {
 		return tasmota.FileEntry{}, false, err
 	}

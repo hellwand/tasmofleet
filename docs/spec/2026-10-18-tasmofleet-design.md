@@ -2251,8 +2251,10 @@ certificate is no secret. Backups do not go into logs or metrics.
     `USE_UFILESYS_MQTT` and no SD card is mounted. It asks once before anything is written (`FileDownload` Type 8 of
     one file with a limit of one byte; Error 3 means no), and a transfer that began never moves to HTTP. The firmware
     swaps a file in only after its MD5 matched, so a failure before that leaves the old one; after a lost "Done" or a
-    "Failed" the file is read back, not sent again. An empty file is skipped, because the device ignores a start with
-    Size 0. The page, the finished job and its audit entry name the way. Otherwise the files go over HTTP (#607), to the address resolved at the start, after the identity was checked there over HTTP; when HTTP
+    "Failed" the file is read back (asked again for up to `RebootTimeout` while the device is away), not sent again; a
+    device that stays away leaves its content unknown, which the job says instead of "FILE LOST". An empty file (the
+    device ignores a start with Size 0) and one without room next to the old file (Error 2) are skipped with the reason,
+    and the job is not "verified". The page, the finished job and its audit entry name the way. Otherwise the files go over HTTP (#607), to the address resolved at the start, after the identity was checked there over HTTP; when HTTP
     cannot be used (no single address, HTTP known to fail or silent, another MAC) it puts back the settings only.
     A device without a flash file system and firmware older than 14.6.0 put back the settings only; the
     confirmation page says so before the person confirms (`restore.Assessment.Files.Why`), and so does the

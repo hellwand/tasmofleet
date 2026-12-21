@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hellwand/tasmofleet/internal/mqttbus"
 	"github.com/hellwand/tasmofleet/internal/simulator"
@@ -109,5 +110,23 @@ func TestUploadFileErrorSixIsATransferErrorAboutTheFile(t *testing.T) {
 	err := New(b, fast()).UploadFile(t.Context(), plug(), upPassword, "/a.be", []byte("x"))
 	if !errors.Is(err, ErrTransfer) || errors.Is(err, ErrOutcomeUnknown) || !strings.Contains(err.Error(), "temporary file") {
 		t.Fatal(err)
+	}
+}
+
+// Why: a link that dies in the middle leaves the old file (the firmware renames only after the MD5), a "Done" that is
+// lost says nothing. The caller reads the file back only for the second.
+func TestUploadFileCutInTheMiddleAndALostDone(t *testing.T) {
+	t.Parallel()
+	for kind, unknown := range map[string]bool{simulator.FaultMQTTUploadCut: false, simulator.FaultMQTTUploadLostDone: true} {
+		e := newSimEnv(t, simulator.DeviceSpec{MQTTPassword: upPassword, UfsMQTT: true, Faults: []simulator.Fault{{Kind: kind, Chunks: 1}}})
+		e.waitConnected(t)
+		e.ch = New(e.bus, Options{Gap: 5 * time.Millisecond, ReplyWait: 300 * time.Millisecond})
+		want := bytes.Repeat([]byte("x"), 3000)
+		if err := e.ch.UploadFile(t.Context(), e.dvc, upPassword, "/autoexec.be", want); !errors.Is(err, ErrTransfer) && !unknown || errors.Is(err, ErrOutcomeUnknown) != unknown || err == nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if got, err := e.ch.DownloadFile(t.Context(), e.dvc, upPassword, "/autoexec.be", 1<<20); err != nil || bytes.Equal(got, want) != unknown {
+			t.Errorf("%s: the device holds %d bytes, %v", kind, len(got), err)
+		}
 	}
 }

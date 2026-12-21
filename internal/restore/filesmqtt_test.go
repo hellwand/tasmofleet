@@ -7,7 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hellwand/tasmofleet/internal/backup"
+	"github.com/hellwand/tasmofleet/internal/clock"
 	"github.com/hellwand/tasmofleet/internal/model"
 	"github.com/hellwand/tasmofleet/internal/mqttcmd"
 	"github.com/hellwand/tasmofleet/internal/simulator"
@@ -25,11 +28,17 @@ type type8FS struct {
 	listErr error                                    // every listing fails with it
 	dlErr   error                                    // every file read fails with it
 	upload  func(p string, data []byte, n int) error // instead of the n-th upload; nil lets it pass
+	offline func() bool                              // the device does not answer listings for now
+	lists   int
 	reads   []string
 	writes  []string
 }
 
 func (f *type8FS) MQTTListFiles(ctx context.Context, _ model.Device, dir string) ([]tasmota.FileEntry, error) {
+	f.lists++
+	if f.offline != nil && f.offline() {
+		return nil, tasmota.ErrUnreachable
+	}
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -219,7 +228,7 @@ func TestAStartedTransferThatFailsEndsTheRestoreUnchanged(t *testing.T) {
 func TestWhatFileUploadCannotCarryIsSkippedWithTheReason(t *testing.T) {
 	t.Parallel()
 	e, f, _ := type8Flow(t)
-	fs := &mqttFiles{c: f, read: map[string][]byte{}}
+	fs := &mqttFiles{c: f, read: map[string][]byte{}, clock: clock.Real{}}
 	for p, want := range map[string]error{"/nodir/a.be": tasmota.ErrFolderNotFound, "/tlskey/a.be": tasmota.ErrNotAFolder} {
 		if err := fs.UploadFile(t.Context(), e.target(), p, []byte("x")); !errors.Is(err, want) || !errors.Is(err, tasmota.ErrNotSent) {
 			t.Errorf("%s: %v", p, err)
@@ -246,7 +255,8 @@ func TestAnEmptyFileStaysAsItIsInARestoreOverMQTT(t *testing.T) {
 	f := &type8FS{topicFS: watchTopicFS(t, e, m, ufsPass), e: e}
 	m.o.MQTTFiles = f
 	done := e.finish(t, e.startFiles(t, a.ID, 2).ID)
-	if done.State != store.RestoreDone || !strings.Contains(done.Detail, "1 file written (1 flash write) over MQTT, 1 skipped") {
+	if done.State != store.RestoreDone || done.Verified || !strings.Contains(done.Detail, "1 file written (1 flash write) over MQTT, 1 skipped") ||
+		!strings.Contains(done.Detail, "1 file not written, still as before on the device: ") {
 		t.Fatalf("job %+v", done)
 	}
 	if i := slices.IndexFunc(progressOf(t, e, done.ID).Files, func(f FileProgress) bool { return f.Path == "/empty.txt" && f.Why == whyEmpty }); i < 0 {
@@ -263,7 +273,7 @@ func TestAnEmptyFileStaysAsItIsInARestoreOverMQTT(t *testing.T) {
 func TestAFileThatCannotBeReadOverMQTTIsNeverTakenForAMissingOne(t *testing.T) {
 	t.Parallel()
 	e, f, _ := type8Flow(t)
-	fs := &mqttFiles{c: f, read: map[string][]byte{}}
+	fs := &mqttFiles{c: f, read: map[string][]byte{}, clock: clock.Real{}}
 	for p, want := range map[string]error{"/none": tasmota.ErrFileNotFound, "/lib": tasmota.ErrNotAFile, "/autoexec.be": tasmota.ErrFileTooLarge} {
 		if _, err := fs.DownloadFile(t.Context(), e.target(), p, 3); !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", p, err, want)
@@ -298,5 +308,122 @@ func TestAnUnusableHTTPOnlyLeavesTheFilesOut(t *testing.T) {
 		if as, err := m.Assess(t.Context(), a.ID); err != nil || as.Files.Why != whyFilesNoHTTP {
 			t.Errorf("%s: %+v, %v", name, as.Files, err)
 		}
+	}
+}
+
+// Why (review of #1066): a lost last answer mostly means a lost connection. The device is asked again until it is back, and
+// what it says then counts. When it stays away nothing is known about the file: no "FILE LOST", and the old content is
+// not written over what may be the complete new file.
+func TestADeviceThatDropsOffAfterTheUploadIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"it comes back": true, "it stays away": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, f, a := type8Flow(t)
+			e.m.o.RebootTimeout = 500 * time.Millisecond
+			at := -1
+			f.offline = func() bool { return at >= 0 && (!back || f.lists < at+4) }
+			f.upload = func(p string, d []byte, n int) error {
+				if n > 1 {
+					return nil
+				}
+				if err := e.cl.fs.UploadFile(context.Background(), e.target(), p, d); err != nil {
+					return err
+				}
+				at = f.lists
+				return mqttcmd.ErrOutcomeUnknown
+			}
+			done := e.finish(t, e.startFiles(t, a.ID, 3).ID)
+			if back {
+				if done.State != store.RestoreDone || !strings.Contains(done.Detail, "3 files written (3 flash writes)") {
+					t.Fatalf("job %+v", done)
+				}
+				return
+			}
+			if done.State != store.RestoreFailed || !strings.Contains(done.Detail, "what it holds now is not known") || strings.Contains(done.Detail, "LOST") {
+				t.Fatalf("job %+v", done)
+			}
+			if len(f.writes) != 1 || len(progressOf(t, e, done.ID).Lost) != 0 {
+				t.Errorf("writes %v, lost %v", f.writes, progressOf(t, e, done.ID).Lost)
+			}
+		})
+	}
+}
+
+// Why (review of #1066): "FILE LOST" must be true. A put-back the device confirmed but whose check got no answer is
+// said as that; one that failed while the file is known to be broken is a loss.
+func TestAPutBackOverMQTTSaysOnlyWhatIsKnown(t *testing.T) {
+	t.Parallel()
+	notStored := fmt.Errorf("%w: %w", mqttcmd.ErrTransfer, mqttcmd.ErrFileNotReplaced)
+	for name, lost := range map[string]bool{"the check gets no answer": false, "the put-back is refused": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, f, a := type8Flow(t)
+			e.m.o.RebootTimeout = 100 * time.Millisecond
+			away := false
+			f.offline = func() bool { return away }
+			f.upload = func(p string, _ []byte, n int) error {
+				if n > 1 {
+					if lost {
+						return mqttcmd.ErrTransfer
+					}
+					away = true
+					return nil
+				}
+				if err := e.cl.fs.UploadFile(context.Background(), e.target(), p, []byte("half")); err != nil {
+					return err
+				}
+				return notStored
+			}
+			done := e.finish(t, e.startFiles(t, a.ID, 3).ID)
+			if done.State != store.RestoreFailed || strings.Contains(done.Detail, "FILE LOST") != lost || strings.Contains(done.Detail, "was sent back, but") == lost {
+				t.Fatalf("job %+v", done)
+			}
+		})
+	}
+}
+
+// Why (review of #1066): over MQTT the new file is written next to the old one, so a nearly full device refuses it before
+// anything is touched. Ending the restore there would fail every try the same way and keep the settings back too.
+func TestAFileWithoutRoomIsLeftAndTheRestoreGoesOn(t *testing.T) {
+	t.Parallel()
+	e, f, a := type8Flow(t)
+	f.upload = func(p string, _ []byte, _ int) error {
+		if p == "/autoexec.be" {
+			return fmt.Errorf("%w: %w", mqttcmd.ErrTransfer, mqttcmd.ErrNoRoom)
+		}
+		return nil
+	}
+	done := e.finish(t, e.startFiles(t, a.ID, 3).ID)
+	if done.State != store.RestoreDone || done.Verified || !strings.Contains(done.Detail, "1 file not written, still as before on the device: ") || e.devFile(t, "/autoexec.be") != "drifted /autoexec.be" {
+		t.Fatalf("job %+v", done)
+	}
+}
+
+// Why (review of #1066): the forward upload of 1 MiB may take half an hour on a slow device. A put-back with the two
+// minutes of HTTP would be cut off after the old file is already gone.
+func TestTheLimitOfAPutBackGrowsWithTheFile(t *testing.T) {
+	t.Parallel()
+	if got := transferLimit(int(backup.MaxFileBytes)); got < 20*time.Minute {
+		t.Errorf("1 MiB gets %v", got)
+	}
+	if got := transferLimit(100); got != putBackTimeout {
+		t.Errorf("a small file gets %v", got)
+	}
+}
+
+// Why: the wait for a device that is away ends with its context too, and a file that is missing after a confirmed upload
+// is an answer, not a reason to ask on.
+func TestAskingAgainEnds(t *testing.T) {
+	t.Parallel()
+	e, f, _ := type8Flow(t)
+	fs := &mqttFiles{c: f, read: map[string][]byte{}, clock: clock.Real{}, poll: time.Hour, settle: time.Hour}
+	if _, err := sizeOnDevice(t.Context(), fs, e.target(), "/none"); !errors.Is(err, tasmota.ErrFileNotFound) {
+		t.Errorf("missing file: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := fs.askAgain(ctx, func() error { return tasmota.ErrTimeout }); !errors.Is(err, errContentUnknown) {
+		t.Errorf("ended context: %v", err)
 	}
 }
