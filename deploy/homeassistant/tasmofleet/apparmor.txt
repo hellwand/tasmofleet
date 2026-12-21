@@ -16,6 +16,7 @@ profile tasmofleet flags=(attach_disconnected,mediate_deleted) {
 
   # The app runs as root; files that a person copied into the data folder may belong to another user.
   capability dac_override,
+  capability fowner,
 
   # Stopped by the container runtime; stops a decoder that takes too long.
   signal (receive),

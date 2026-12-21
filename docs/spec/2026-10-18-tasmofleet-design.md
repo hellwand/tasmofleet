@@ -3426,7 +3426,7 @@ are excluded, because the Supervisor drops an app whose file vanishes while it p
 **Root and AppArmor (#444).** The app image runs as root, because the Supervisor creates `/data` for root and most apps do
 the same; a switch to another user would have to change the owner of existing data. `apparmor.txt` limits what that root may
 do: run the two programs of the image and a `decode-config` in `/data`, write below `/data` only, use IP sockets, and no
-capabilities except binding port 80 and reading files of another owner. `tools/ha-app-smoke.sh` runs the image under the
+capabilities except binding port 80 and handling files of another owner. `tools/ha-app-smoke.sh` runs the image under the
 profile in CI and fails when the kernel denied anything.
 
 ---

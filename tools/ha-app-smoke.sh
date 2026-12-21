@@ -116,7 +116,12 @@ docker logs "$name" 2>&1 | grep -q 'options.json' || { echo "FAIL: the error doe
 echo "ok: malformed options.json stops the container, error names the file"
 
 if [ -n "$profile" ]; then
-  denied=$(sudo dmesg | grep 'apparmor="DENIED"' | grep "profile=\"$profile\"" || true)
+  # One denial on purpose, the last one: without it in the kernel log, an empty list below would prove nothing.
+  docker run --rm --security-opt "apparmor=$profile" -e TASMOFLEET_DATA_DIR=/on-purpose "$image" >/dev/null 2>&1 && fail "the profile lets the app write outside /data"
+  sudo dmesg >"$work/dmesg" || fail "the kernel log cannot be read"
+  grep 'apparmor="DENIED"' "$work/dmesg" | grep "profile=\"$profile\"" >"$work/denied" || true
+  grep -q /on-purpose "$work/denied" || fail "the kernel log does not show a denial that must be there, so it cannot show others"
+  denied=$(grep -v /on-purpose "$work/denied" || true)
   [ -z "$denied" ] || fail "AppArmor denied something the app does: $denied"
   echo "ok: AppArmor denied nothing"
 fi
